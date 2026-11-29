@@ -63,6 +63,8 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
     thr->next_waiting_sem = NULL;
     thr->waiting_sem_or_clot = NULL;
     thr->priority = PRIORITY_NORMAL;
+    thr->low_side_recursion_count = 0;
+    thr->recent_user_stack = 0;
     thr->block_return_val = 0;
     thr->wakeup_time_ns = 0;
     thr->affinity_bitmask = -1;     /* all processors */
@@ -146,3 +148,26 @@ void KeEndDelayTermination(void) {
 void KeInitThread(void) { 
     KeRegisterObjectType(OBJ_THREAD, KeCleanupThread);
 }
+
+int KeRegisterLowSideEntry(size_t kernel_resume_esp) {
+	struct thread* thr = KeGetCurrentThread();
+	thr->kernel_stack_top = kernel_resume_esp;
+	if (thr->low_side_recursion_count < 8) {
+		thr->low_side_recursion_count++;
+	} else {
+		return EOVERFLOW;
+	}
+	// TODO: probably check the amount of space left on the kernel stack
+	// and grow it or error out if needed
+	return 0;
+}
+
+void KeProcessResumeHighSide(size_t old_kernel_resume_esp) {
+	struct thread* thr = KeGetCurrentThread();
+    if (thr->low_side_recursion_count == 0) {
+        // TODO: panic
+    }
+	thr->kernel_stack_top = old_kernel_resume_esp;
+	thr->low_side_recursion_count--;
+}
+

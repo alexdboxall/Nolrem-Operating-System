@@ -119,6 +119,9 @@ struct thread;
 void ArchSwitchThread(struct thread* old_thr, struct thread* new_thr);
 void ArchSetupNewThreadEntry(struct thread* thr, void(*entry)(void*), void*);
 
+int ArchCallOnLowSide(void(*entry)(void*), size_t user_stack, void* ctxt, struct thread* curr_thr);
+void ArchResumeHighSide(struct thread* curr_thr, int retv);
+
 /* ---- Debugging -------------------------------------------------------------- */
 
 /* If true, the hardware timer will not call KeAdvanceTimer */

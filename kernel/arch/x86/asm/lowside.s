@@ -1,6 +1,8 @@
 extern KeRegisterLowSideEntry
 extern KeProcessResumeHighSide
 
+section .text
+
 global ArchCallOnLowSide
 ArchCallOnLowSide:
 	push ebx
@@ -48,7 +50,7 @@ ArchCallOnLowSide:
 	pop ebx
 	ret
 
-
+section .kuser
 ArchLowSideEntry:
 	push edx
 	call ebx
@@ -56,6 +58,8 @@ ArchLowSideEntry:
 	int 0x61		; return to high side
 	jmp $
 
+
+section .text
 
 ; This is already on the high side, but it resumes from where it was
 ; 	`current_thr`, `retv` as argument

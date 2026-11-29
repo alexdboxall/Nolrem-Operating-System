@@ -39,7 +39,7 @@ void x86HandleInterrupt(struct x86_regs* r) {
     int num = r->int_no;
 
     if (num == ISR_SYSTEM_CALL) {
-        r->eax = KePerformSystemCall(r->eax, r->edx, r->ecx, r->ebx, r->esi);
+        r->eax = KePerformSystemCall(r->useresp, r->eax, r->edx, r->ecx, r->ebx, r->esi);
         return;
     }
 

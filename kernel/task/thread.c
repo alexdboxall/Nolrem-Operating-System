@@ -64,7 +64,6 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
     thr->waiting_sem_or_clot = NULL;
     thr->priority = PRIORITY_NORMAL;
     thr->low_side_recursion_count = 0;
-    thr->recent_user_stack = 0;
     thr->block_return_val = 0;
     thr->wakeup_time_ns = 0;
     thr->affinity_bitmask = -1;     /* all processors */
@@ -72,9 +71,8 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
     thr->irq_disable_counter = 2;   /* BeginThread does TWO pops to IF state */
     thr->saved_interrupt_enabled = true;
     
-    if (vas == KeGetKernelVas()) {
-        thr->stack_pointer = thr->kernel_stack_top;
-    } else {
+    if (vas != KeGetKernelVas()) {
+		/* Set up the user stack - but we don't use it yet as all user threads start in kernel mode. */
         thr->user_stack_base = (size_t) KeAllocAnonMemory(USTACK_SIZE, VP_WRITE | VP_USER);
         if (thr->user_stack_base == 0) {
             if (entry != NULL) {
@@ -88,8 +86,9 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
             FreeHeap(thr);
             return NULL;
         }
-        thr->stack_pointer = thr->user_stack_base + USTACK_SIZE;
     }
+	thr->stack_pointer = thr->kernel_stack_top;
+    thr->recent_user_stack = thr->user_stack_base + USTACK_SIZE;
 
     if (entry != NULL) {
         /* Skip for initial kernel thread, we're not really entering it. */
@@ -171,3 +170,7 @@ void KeProcessResumeHighSide(size_t old_kernel_resume_esp) {
 	thr->low_side_recursion_count--;
 }
 
+int KeCallOnLowSide(void(*entry)(void*), void* ctxt) {
+	struct thread* thr = KeGetCurrentThread();
+	return ArchCallonLowSide(entry, thr->recent_user_stack, ctxt, thr);
+}

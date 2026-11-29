@@ -113,7 +113,7 @@ int KeRegisterSyscallRange(int range, const ke_syscall_handler_t* table, size_t 
 /* Registers the kernel's own range. */
 void KeInitSyscalls(void);
 
-size_t KePerformSystemCall(size_t call, size_t a, size_t b, size_t c, size_t d);
+size_t KePerformSystemCall(size_t user_esp, size_t call, size_t a, size_t b, size_t c, size_t d);
 
 /*
  * Sets the error that the calling thread can read back with GetLastError().

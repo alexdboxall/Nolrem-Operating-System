@@ -27,7 +27,8 @@ struct thread {
     struct vas* vas;
     size_t kernel_stack_size;
     size_t user_stack_base;
-
+    size_t recent_user_stack;   /* user's esp on system call entry. used to allow nested user -> kernel -> user, so that it uses the most recent u stack, not the top */
+    uint8_t low_side_recursion_count;
     uint8_t state;
     uint8_t priority;
     bool idling;

@@ -7,8 +7,11 @@
 #include <arch.h>
 #include <log.h>
 
-#define KSTACK_SIZE     (1024 * 4)
+#define KSTACK_SIZE     (1024 * 8)
 #define USTACK_SIZE     (1024 * 16)
+
+#define KSTACK_MIN_REMAINING_ON_LOW_RECURSION     (1024 * 4)
+
 
 export size_t KeGetCurrentThreadKernelStackRemaining(void) {
     struct thread* thr = KeGetCurrentThread();
@@ -75,6 +78,7 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
 		/* Set up the user stack - but we don't use it yet as all user threads start in kernel mode. */
         thr->user_stack_base = (size_t) KeAllocAnonMemory(USTACK_SIZE, VP_WRITE | VP_USER);
         if (thr->user_stack_base == 0) {
+			/* Error - need to free any memory we allocated earlier for the kernel stack. */
             if (entry != NULL) {
                 size_t kernel_stack_bottom = thr->kernel_stack_top - thr->kernel_stack_size;
                 if (thr->kernel_stack_size < PAGE_SIZE) {
@@ -156,8 +160,10 @@ int KeRegisterLowSideEntry(size_t kernel_resume_esp) {
 	} else {
 		return EOVERFLOW;
 	}
-	// TODO: probably check the amount of space left on the kernel stack
-	// and grow it or error out if needed
+	size_t kstack_remaining = KeGetCurrentThreadKernelStackRemaining();
+	if (kstack_remaining < KSTACK_MIN_REMAINING_ON_LOW_RECURSION) {
+		return ENOMEM;
+	}
 	return 0;
 }
 

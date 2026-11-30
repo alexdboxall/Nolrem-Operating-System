@@ -61,14 +61,13 @@ export int WmDispatchMessage(struct msg msg) {
     bool err = win->app != WmGetCurrentApp();
     winproc_t proc = win->winclass->proc;
     WmUnlock();
-    if (err) {
-        return EREMOTE;
-    }
     if (WmIsKernelAddress((size_t) proc)) {
         return proc(win, msg);
-    } else {
+    } else if (!remote) {
         // TODO: KeCallOnLowSide to some thunk
         return ENOSYS;
+    } else {
+        return EREMOTE;
     }
 }
 

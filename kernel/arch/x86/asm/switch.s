@@ -5,7 +5,7 @@
 ; Provides the common handler function for all of the different interrupts the
 ; CPU will receive. The specific handlers are generated in x86/cpu/vectors.py.
 ;
-
+section .text
 extern KeGetCpu
 global ArchSwitchThread
 ArchSwitchThread:

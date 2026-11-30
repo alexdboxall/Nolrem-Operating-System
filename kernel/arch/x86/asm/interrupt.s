@@ -6,6 +6,7 @@
 ; CPU will receive. The specific handlers are generated in x86/cpu/vectors.py.
 ;
 
+section .text
 extern x86HandleInterrupt
 
 global InterruptCommonHandler

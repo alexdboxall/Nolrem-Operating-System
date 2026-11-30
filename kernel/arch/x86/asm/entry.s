@@ -128,8 +128,19 @@ KernelEntryPoint:
 	jmp $
 
 
-global IsIntel386
+global ArchGetBootThreadStackBase
+global ArchGetBootThreadStackSize
 
+ArchGetBootThreadStackBase:
+	mov eax, stack_bottom
+	ret
+
+ArchGetBootThreadStackSize:
+	mov eax, stack_top
+	sub eax, stack_bottom
+	ret
+	
+global IsIntel386
 IsIntel386:
     pushfd                      ; Save original EFLAGS
     pushfd                      ; Push EFLAGS again to read into EAX
@@ -158,7 +169,6 @@ IsIntel386:
 .is_i486:
 	clc
     ret
-
 
 Fail386:
 	mov edi, 0xC00B8000

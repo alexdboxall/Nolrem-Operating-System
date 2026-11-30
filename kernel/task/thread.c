@@ -12,13 +12,10 @@
 
 #define KSTACK_MIN_REMAINING_ON_LOW_RECURSION     (1024 * 4)
 
-/* TODO: need to have *ANOTHER* kernel stack variable being the original/true kernel stack top - this way 
- * KeGetCurrentThreadKernelStackRemaining can use it properly, as can cleanup, etc. */
 export size_t KeGetCurrentThreadKernelStackRemaining(void) {
     struct thread* thr = KeGetCurrentThread();
     size_t stack_current = (size_t) &thr;
-    size_t stack_bottom = thr->kernel_stack_top - thr->kernel_stack_size;
-    return stack_current - stack_bottom;
+    return stack_current - thr->kernel_stack_base;
 }
 
 export void KeSetLastUserError(int err) {
@@ -44,7 +41,8 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
          * can tell the reason.
          */
         thr->kernel_stack_top = 0xBEEFBEAD;
-        thr->kernel_stack_size = 0xDEADBEEF;
+        thr->kernel_stack_size = ArchGetBootThreadStackSize();
+		thr->kernel_stack_base = ArchGetBootThreadStackBase();
 
     } else {
         thr->kernel_stack_size = kstack_size;
@@ -58,6 +56,7 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
             FreeHeap(thr);
             return NULL;
         }
+		thr->kernel_stack_base = kernel_stack_bottom;
         thr->kernel_stack_top = kernel_stack_bottom + thr->kernel_stack_size;
     }
     

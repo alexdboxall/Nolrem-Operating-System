@@ -58,7 +58,7 @@ export bool WmIsKernelAddress(size_t addr) {
 export int WmDispatchMessage(struct msg msg) {
     WmLock();
     struct window* win = msg.win;
-    bool err = win->app != WmGetCurrentApp();
+    bool remote = win->app != WmGetCurrentApp();
     winproc_t proc = win->winclass->proc;
     WmUnlock();
     if (WmIsKernelAddress((size_t) proc)) {

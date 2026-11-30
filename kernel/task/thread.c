@@ -12,7 +12,8 @@
 
 #define KSTACK_MIN_REMAINING_ON_LOW_RECURSION     (1024 * 4)
 
-
+/* TODO: need to have *ANOTHER* kernel stack variable being the original/true kernel stack top - this way 
+ * KeGetCurrentThreadKernelStackRemaining can use it properly, as can cleanup, etc. */
 export size_t KeGetCurrentThreadKernelStackRemaining(void) {
     struct thread* thr = KeGetCurrentThread();
     size_t stack_current = (size_t) &thr;

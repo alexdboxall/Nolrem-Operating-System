@@ -122,6 +122,9 @@ void ArchSetupNewThreadEntry(struct thread* thr, void(*entry)(void*), void*);
 int ArchCallOnLowSide(void(*entry)(void*), size_t user_stack, void* ctxt, struct thread* curr_thr);
 void ArchResumeHighSide(struct thread* curr_thr, int retv);
 
+size_t ArchGetBootThreadStackBase(void);
+size_t ArchGetBootThreadStackSize(void);
+
 /* ---- Debugging -------------------------------------------------------------- */
 
 /* If true, the hardware timer will not call KeAdvanceTimer */

@@ -58,7 +58,6 @@ ArchLowSideEntry:
 	int 0x61		; return to high side
 	jmp $
 
-
 section .text
 
 ; This is already on the high side, but it resumes from where it was

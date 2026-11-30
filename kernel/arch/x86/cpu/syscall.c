@@ -82,11 +82,3 @@ export size_t SystemCall4(size_t arg1, size_t arg2, size_t arg3, size_t arg4) {
 
     return result;
 }
-
-export void SystemCallReturnHighSide(int retv) {
-      __asm__ __volatile__ (
-        "int $0x61"
-        :
-        : "a" (retv)
-      );
-}

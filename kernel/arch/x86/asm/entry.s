@@ -126,19 +126,6 @@ KernelEntryPoint:
 	cli
 	hlt
 	jmp $
-
-
-global ArchGetBootThreadStackBase
-global ArchGetBootThreadStackSize
-
-ArchGetBootThreadStackBase:
-	mov eax, stack_bottom
-	ret
-
-ArchGetBootThreadStackSize:
-	mov eax, stack_top
-	sub eax, stack_bottom
-	ret
 	
 global IsIntel386
 IsIntel386:
@@ -187,3 +174,18 @@ Fail386:
 	jmp short .again
 
 fail_386_msg db "Nolrem requires an i486 or later processor", 0
+
+
+section .text
+
+global ArchGetBootThreadStackBase
+global ArchGetBootThreadStackSize
+
+ArchGetBootThreadStackBase:
+	mov eax, stack_bottom
+	ret
+
+ArchGetBootThreadStackSize:
+	mov eax, stack_top
+	sub eax, stack_bottom
+	ret

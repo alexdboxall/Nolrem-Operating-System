@@ -484,6 +484,123 @@ export pageable int CdGetKern(struct font* fn, uint32_t left, uint32_t right) {
     return (int)CdLookupKernByGlyphIndex(fn, left_index, right_index);
 }
 
+#define TEXTLINEOUT_CLIP			        0
+#define TEXTLINEOUT_STOP_BEFORE_CLIP_CHAR	1
+#define TEXTLINEOUT_STOP_BEFORE_CLIP_WORD	2
+
+#define TEXTLINEOUT_BASELINE	    (0 << 2)
+#define TEXTLINEOUT_TOP		        (1 << 2)
+#define TEXTLINEOUT_BOTTOM	        (2 << 2)
+#define TEXTLINEOUT_VCENTER	        (3 << 2)
+
+#define TEXTLINEOUT_LEFT	        (0 << 4)
+#define TEXTLINEOUT_RIGHT	        (1 << 4)
+#define TEXTLINEOUT_HCENTER	        (2 << 4)
+
+#define TEXTLINEOUT_EXCL_LEADING    (1 << 7)
+#define TEXTLINEOUT_PAINTBG	        (1 << 8)
+#define TEXTLINEOUT_USEKERN	        (1 << 9)
+
+#define TEXTLINEOUT_STOP_ON_NEWLINE	(1 << 10)
+#define TEXTLINEOUT_STOP_ON_TAB		(1 << 11)
+#define TEXTLINEOUT_UTF8		    (0 << 12)
+#define TEXTLINEOUT_LATIN1		    (1 << 12)
+
+static int CdDecodeCharacter(int* index, uint32_t* out, const char* str, bool use_utf8) {
+    (void) use_utf8;
+    *out = str[*index];
+    *index += 1;
+    return 0;
+}
+
+
+export int CdGetTextLineBounds(struct font* fn, const char* str, struct point pt, int max_width, struct rect* bounds_out, int flags, int* chars_drawn, int interchar_spacing_addon) {
+    if (fn == NULL) return EINVAL;
+    if (bounds_out == NULL) return EINVAL;
+    int dummy;
+    if (chars_drawn == NULL) {
+        chars_drawn = &dummy;
+    }
+    if (str == NULL) {
+        bounds_out->x = pt.x;
+        bounds_out->y = pt.y;
+        bounds_out->w = 0;
+        bounds_out->h = 0;
+        return 0;
+    }
+
+    bool use_utf8 = !(flags & TEXTLINEOUT_LATIN1);
+    bool stop_newline = !!(flags & TEXTLINEOUT_STOP_ON_NEWLINE);
+    bool stop_tab = !!(flags & TEXTLINEOUT_STOP_ON_TAB);
+    bool use_kern = !!(flags & TEXTLINEOUT_USEKERN);
+    int stopmode = flags & 3;
+    bool use_leading = !(flags & TEXTLINEOUT_EXCL_LEADING);
+    int vt_mode = flags & 0b001100;
+    int hz_mode = flags & 0b110000;
+
+    struct font_metrics fm = CdGetTypefaceMetrics(fn);
+    uint16_t lineheight_px = fm->lineheight_px;
+    uint16_t ascend_px = fm->ascend_px;
+
+    int width_so_far = 0;
+    int written = 0;
+    struct point topleft;
+    struct point bottomright;
+    bool any = false;
+    uint32_t next_c = 0;
+    for (int i = 0; text[i]; ++i) {
+        uint32_t cc;
+        int decode_retv = CdDecodeCharacter(&i, &cc, str, use_utf8);
+        if (decode_retv != 0) {
+            return decode_retv;
+        }
+
+        if (use_kern) {
+            /* We've already advanced i, so this is the next char */
+            if (text[i] == 0) {
+                /* End of string */
+                use_kern = false;
+                
+            } else if (next_c != 0) {
+                /* Going smoothly */
+                c = next_c;
+                next_c = cc;
+                
+            } else {
+                /* Don't have next char yet (e.g. starting up) */
+                int decode_retv = CdDecodeCharacter(&i, &next_c, str, use_utf8);
+                if (decode_retv != 0) {
+                    return decode_retv;
+                }
+                c = cc;
+            }
+            
+        } else {
+            c = cc;
+        }
+        
+        if (c == '\t' && stop_tab) break;
+        if (c == '\n' && stop_newline) break;
+
+        struct glyph_data gd = CdGetGlyphUnderlyingData(fn, c);
+        if (gd.error) {
+            return EBFONT;
+        }
+
+        uint16_t width_px = gd.width_px;
+        uint16_t height_px = gd.height_px;
+        uint16_t advance = gd.advance_px;
+        if (use_kern && next_c != 0) {
+            int kern = int CdGetKern(fn, c, next_c);
+            advance += kern;
+        }
+
+
+        // TODO:
+    }
+    *chars_drawn = written;
+}
+
 static void CdCleanupTypeface(void* _tf) {
     struct typeface* tf = _tf;
     if (tf == NULL) {

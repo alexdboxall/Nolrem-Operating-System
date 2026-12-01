@@ -5,6 +5,9 @@
 #include "../api.h"
 #include "../clipdraw_internal.h"
 
+// TODO: a bunch of locking to prevent race on OMF cursor!
+// maybe can be added to OMF API to have OmfLock and OmfUnlock?
+
 export pageable struct typeface* CdOpenTypeface(const char* file) {
     struct typeface* tf = AllocHeap(sizeof(struct typeface));
     if (tf == NULL) {
@@ -288,14 +291,6 @@ static bool CdAdvanceToGlyphData(struct font* fn, uint32_t c) {
     return !fn->tf->omf.error;
 }
 
-struct glyph_data {
-    uint16_t width_px;
-    uint16_t height_px;
-    uint16_t advance;
-    uint32_t absolute_offset_to_bitmap;
-    bool error;
-};
-
 export pageable uint8_t* CdScaleGlyphData(uint8_t* glyph, int old_w, int old_h, int new_w, int new_h) {
     int c, k, dy;
 
@@ -362,6 +357,29 @@ export pageable uint8_t* CdScaleGlyphData(uint8_t* glyph, int old_w, int old_h, 
     }
 
     return new_glyph;
+}
+
+export struct font_metrics CdGetTypefaceMetrics(struct font* fn) {
+    struct font_metrics retv;
+    retv.lineheight_px = fn->lineheight_px;
+    retv.ascend_px = fn->ascend_px;
+    return retv;
+}
+
+export int CdCopyOutGlyphBitmap(struct font* fn, struct glyph_data* data, uint8_t* out, size_t max_out) {
+    if (fn == NULL || data == NULL || out == NULL) {
+        return EINVAL;
+    }
+    size_t bytes_required = data->height_px * ((data->width_px + 7) >> 3);
+    if (max_out < bytes_required) {
+        return ENOBUFS;
+    }
+    KeOmfJump(&fn->tf->omf, data->absolute_offset_to_bitmap);
+    if (fn->tf->omf.error) {
+        return EBADF;
+    }
+    KeOmfCopyOut(&fn->tf->omf, out, bytes_required);
+    return fn->tf->omf.error ? EBADF : 0;
 }
 
 export struct glyph_data CdGetGlyphUnderlyingData(struct font* fn, uint32_t c) {

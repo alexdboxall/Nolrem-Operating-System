@@ -48,8 +48,7 @@ struct module_instance {
     struct obj_header hdr;
     struct module* mod;        // holds ref to this too
     size_t reloc_base;
-    int num_refs_to_open_deps;
-    struct module_instance* refs_to_open_deps;
+    struct module_instance* open_deps;
 };
 
 // creates a new module if not alreadyopen (with same ver). otherwise, references existing one
@@ -61,7 +60,7 @@ uint16_t KeGetModuleMinorVersion(struct module_instance* mod);
 static void KeCleanupModule(void* _mod);
 
 size_t KeResolveSymbol(struct module_instance* user_of_symbol, const char* sym_name);
-
+int KeApplyRelocation(struct module_instance* mod, struct module_reloc_entry* reloc);
 */
 
 

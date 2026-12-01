@@ -684,6 +684,8 @@ static bool KeHandleFixedFault(struct vas* vas, size_t virt, struct page_origin*
     return true;
 }
 
+/* TODO: Rename to KeVmmMapFrame... KeVmmUnmapFrame */
+
 /*
  * Temporary kernel mapping of a physical frame, for loaders. Unlike
  * ArchGetTemporaryPage() this doesn't pin us to a CPU, so it is safe to block
@@ -703,12 +705,48 @@ export void VmmUnmapFrame(void* virt) {
     KeFreeVirt((size_t) virt, PAGE_SIZE);
 }
 
+/* TODO: Move into a new file */
+struct relocation_page_context {
+    struct module* origin_module;
+};
+
+int KeRelocatableReload(size_t frame, struct virt_loader* vr, struct page_origin* po) {
+    struct relocation_page_context* ctxt = vr->context_p;
+    // po->file, po->file_offset
+
+    void* virt = VmmMapFrame(frame);
+    if (virt == NULL) {
+        return ENOMEM;
+    }
+
+    /* Account for short reads (file size doesn't align to PAGE_SIZE). */
+    memset(virt, 0, PAGE_SIZE);
+
+    struct aio aio;
+    struct transfer tr = KeCreateKernelTransfer(virt, PAGE_SIZE, po->file_offset, TRANSFER_READ);
+    KeCreateIO(&aio, po->file, tr, NULL, NULL);
+    int res = KeReadFile(&aio);
+    if (res == 0) {
+        res = KeWaitIO(&aio, TIMEOUT_INFINITE);
+    }
+    if (res != 0) {
+        VmmUnmapFrame(virt);
+        return res;
+    }
+
+    /* TODO: now need to process relocations */
+    struct module* origin_module = ctxt->origin_module;
+    
+    VmmUnmapFrame(virt);
+    return 0;
+}
+
 /*
  * The default reloader: zero the frame, then read one page from the file at
  * the origin's offset. Signature matches virt_loader::reload_func so custom
  * loaders can chain to it and then post-process the frame.
  */
-int VmmDefaultReload(size_t frame, struct virt_loader* vr, struct page_origin* po) {
+int KeVmmDefaultReload(size_t frame, struct virt_loader* vr, struct page_origin* po) {
     (void) vr;
 
     void* virt = VmmMapFrame(frame);
@@ -736,7 +774,7 @@ static int KeLoadOriginIntoFrame(struct page_origin* origin, size_t frame) {
     if (origin->loader.reload_func != NULL) {
         return origin->loader.reload_func(frame, &origin->loader, origin);
     }
-    return VmmDefaultReload(frame, &origin->loader, origin);
+    return KeVmmDefaultReload(frame, &origin->loader, origin);
 }
 
 /*

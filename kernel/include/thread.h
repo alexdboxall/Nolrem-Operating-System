@@ -26,8 +26,10 @@ struct thread {
     size_t stack_pointer;
     struct vas* vas;
     size_t kernel_stack_size;
+    size_t kernel_stack_base;    /* kernel_stack_top can move on kernel -> user -> kernel nesting (winproc support), this is the actual base, and with kernel_stack_size can give the original top */
     size_t user_stack_base;
-
+    size_t recent_user_stack;   /* user's esp on system call entry. used to allow nested user -> kernel -> user, so that it uses the most recent u stack, not the top */
+    uint8_t low_side_recursion_count;
     uint8_t state;
     uint8_t priority;
     bool idling;

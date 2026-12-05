@@ -1,6 +1,7 @@
 #include <common.h>
 #include <syscall.h>
 #include <errno.h>
+#include <thread.h>
 
 struct syscall_range {
     const ke_syscall_handler_t* table;
@@ -32,7 +33,14 @@ pageable void KeInitSyscalls(void) {
                            sizeof(ke_syscall_table) / sizeof(ke_syscall_table[0]));
 }
 
-size_t KePerformSystemCall(size_t call, size_t a, size_t b, size_t c, size_t d) {
+size_t KePerformSystemCall(size_t user_esp, size_t call, size_t a, size_t b, size_t c, size_t d) {
+    /* 
+     * So that if this system call involves the kernel calling down to a user func (e.g. a winproc), 
+     * the user mode call starts where the user left off, instead of overwriting it from the top of
+     * the frame.
+    */
+    KeGetCurrentThread()->recent_user_stack = user_esp;
+    
     size_t range = call >> SYSCALL_RANGE_BITS;
     size_t index = call & (SYSCALL_RANGE_SIZE - 1);
     if (range >= SYSCALL_NUM_RANGES) {

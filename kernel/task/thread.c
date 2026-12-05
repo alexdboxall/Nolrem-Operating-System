@@ -7,14 +7,15 @@
 #include <arch.h>
 #include <log.h>
 
-#define KSTACK_SIZE     (1024 * 4)
+#define KSTACK_SIZE     (1024 * 8)
 #define USTACK_SIZE     (1024 * 16)
+
+#define KSTACK_MIN_REMAINING_ON_LOW_RECURSION     (1024 * 4)
 
 export size_t KeGetCurrentThreadKernelStackRemaining(void) {
     struct thread* thr = KeGetCurrentThread();
     size_t stack_current = (size_t) &thr;
-    size_t stack_bottom = thr->kernel_stack_top - thr->kernel_stack_size;
-    return stack_current - stack_bottom;
+    return stack_current - thr->kernel_stack_base;
 }
 
 export void KeSetLastUserError(int err) {
@@ -40,7 +41,8 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
          * can tell the reason.
          */
         thr->kernel_stack_top = 0xBEEFBEAD;
-        thr->kernel_stack_size = 0xDEADBEEF;
+        thr->kernel_stack_size = ArchGetBootThreadStackSize();
+		thr->kernel_stack_base = ArchGetBootThreadStackBase();
 
     } else {
         thr->kernel_stack_size = kstack_size;
@@ -54,6 +56,7 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
             FreeHeap(thr);
             return NULL;
         }
+		thr->kernel_stack_base = kernel_stack_bottom;
         thr->kernel_stack_top = kernel_stack_bottom + thr->kernel_stack_size;
     }
     
@@ -63,6 +66,7 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
     thr->next_waiting_sem = NULL;
     thr->waiting_sem_or_clot = NULL;
     thr->priority = PRIORITY_NORMAL;
+    thr->low_side_recursion_count = 0;
     thr->block_return_val = 0;
     thr->wakeup_time_ns = 0;
     thr->affinity_bitmask = -1;     /* all processors */
@@ -70,11 +74,11 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
     thr->irq_disable_counter = 2;   /* BeginThread does TWO pops to IF state */
     thr->saved_interrupt_enabled = true;
     
-    if (vas == KeGetKernelVas()) {
-        thr->stack_pointer = thr->kernel_stack_top;
-    } else {
+    if (vas != KeGetKernelVas()) {
+		/* Set up the user stack - but we don't use it yet as all user threads start in kernel mode. */
         thr->user_stack_base = (size_t) KeAllocAnonMemory(USTACK_SIZE, VP_WRITE | VP_USER);
         if (thr->user_stack_base == 0) {
+			/* Error - need to free any memory we allocated earlier for the kernel stack. */
             if (entry != NULL) {
                 size_t kernel_stack_bottom = thr->kernel_stack_top - thr->kernel_stack_size;
                 if (thr->kernel_stack_size < PAGE_SIZE) {
@@ -86,8 +90,9 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
             FreeHeap(thr);
             return NULL;
         }
-        thr->stack_pointer = thr->user_stack_base + USTACK_SIZE;
     }
+	thr->stack_pointer = thr->kernel_stack_top;
+    thr->recent_user_stack = thr->user_stack_base + USTACK_SIZE;
 
     if (entry != NULL) {
         /* Skip for initial kernel thread, we're not really entering it. */
@@ -145,4 +150,33 @@ void KeEndDelayTermination(void) {
 
 pageable void KeInitThread(void) { 
     KeRegisterObjectType(OBJ_THREAD, KeCleanupThread);
+}
+
+int KeRegisterLowSideEntry(size_t kernel_resume_esp) {
+	struct thread* thr = KeGetCurrentThread();
+	thr->kernel_stack_top = kernel_resume_esp;
+	if (thr->low_side_recursion_count < 8) {
+		thr->low_side_recursion_count++;
+	} else {
+		return EOVERFLOW;
+	}
+	size_t kstack_remaining = KeGetCurrentThreadKernelStackRemaining();
+	if (kstack_remaining < KSTACK_MIN_REMAINING_ON_LOW_RECURSION) {
+		return ENOMEM;
+	}
+	return 0;
+}
+
+void KeProcessResumeHighSide(size_t old_kernel_resume_esp) {
+	struct thread* thr = KeGetCurrentThread();
+    if (thr->low_side_recursion_count == 0) {
+        // TODO: panic
+    }
+	thr->kernel_stack_top = old_kernel_resume_esp;
+	thr->low_side_recursion_count--;
+}
+
+int KeCallOnLowSide(void(*entry)(void*), void* ctxt) {
+	struct thread* thr = KeGetCurrentThread();
+	return ArchCallonLowSide(entry, thr->recent_user_stack, ctxt, thr);
 }

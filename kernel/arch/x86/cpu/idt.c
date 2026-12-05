@@ -69,7 +69,7 @@ pageable void x86InitIdt(void) {
 	}
 	for (int i = 32; i < 256; ++i) {
 		size_t vector = ((size_t)isr_vectors[32]) + 4 * (i - 32) + 6 * ((i - 16) / 32);
-		x86SetIdtEntry(idt, i, vector, i == 96 ? 0xEE : 0x8E);
+		x86SetIdtEntry(idt, i, vector, (i == 96 || i == 97) ? 0xEE : 0x8E);
 	}
 
 	idt->ptr.location = (size_t) &idt->entries;

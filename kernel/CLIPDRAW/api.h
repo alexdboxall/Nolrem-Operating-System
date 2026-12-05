@@ -21,6 +21,19 @@ struct compat_bitmap {
     uint8_t* data;
 };
 
+struct glyph_data {
+    uint16_t width_px;
+    uint16_t height_px;
+    uint16_t advance;
+    uint32_t absolute_offset_to_bitmap;
+    bool error;
+};
+
+struct font_metrics {
+    uint16_t lineheight_px;
+    uint16_t ascend_px;
+};
+
 /*
  * What usermode holds for each kind of object: a handle (see uobj.h), which is not a pointer to the object. The
  * types are only distinct so that a brush can't be passed where a DC is wanted. They are never defined, and

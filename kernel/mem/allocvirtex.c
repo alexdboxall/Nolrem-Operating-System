@@ -90,6 +90,13 @@ export size_t AllocVirtExNoHeap(struct virt_arena* va, size_t bytes) {
     return AllocVirtExImpl(va, bytes, false);
 }
 
+/* Used for dynamic libraries - where a process will attempt to acquire the same range that an existing DLL is already
+ * loaded at so it doesn't need to rebase a new copy
+ */
+export int KeAllocParticularVirtRange(struct virt_arena* va, size_t start, size_t bytes) {
+    return EALREADY;    /* already partially or fully taken */
+}
+
 export void FreeVirtEx(struct virt_arena* va, size_t start_addr, size_t bytes) {
     size_t pages = (bytes + PAGE_SIZE - 1) / PAGE_SIZE;
     size_t end_addr = start_addr + pages * PAGE_SIZE;

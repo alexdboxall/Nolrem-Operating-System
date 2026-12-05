@@ -49,12 +49,26 @@ export int WmPostMessage(struct msg msg) {
     return KePostMessage(win->app->mbox, &msg, TIMEOUT_INSTANT);
 }
 
+export bool WmIsKernelAddress(size_t addr) {
+    if (addr < ARCH_USER_AREA_BASE) return true;
+    if (addr >= ARCH_USER_AREA_LIMIT) return true;
+    return false; 
+}
+
 export int WmDispatchMessage(struct msg msg) {
     WmLock();
     struct window* win = msg.win;
+    bool remote = win->app != WmGetCurrentApp();
     winproc_t proc = win->winclass->proc;
     WmUnlock();
-    return proc(win, msg);
+    if (WmIsKernelAddress((size_t) proc)) {
+        return proc(win, msg);
+    } else if (!remote) {
+        // TODO: KeCallOnLowSide to some thunk
+        return ENOSYS;
+    } else {
+        return EREMOTE;
+    }
 }
 
 export int WmPostOrDispatchMessage(struct msg msg, bool local) {

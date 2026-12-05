@@ -2,6 +2,8 @@ global ArchSetupNewThreadEntry
 
 ; void ArchSetupNewThreadEntry(struct thr* thr, void(*entry)(void*), void* ctxt);
 
+section .text
+
 ArchSetupNewThreadEntry:
     ; Follow calling convention to let us touch any registers.
     push ebx

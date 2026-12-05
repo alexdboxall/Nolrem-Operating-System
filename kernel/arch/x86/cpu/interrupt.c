@@ -7,11 +7,12 @@
 #include <syscall.h>
 #include <scheduler.h>
 
-#define ISR_SYSTEM_CALL 96
-#define ISR_PAGE_FAULT  14
-#define ISR_NMI         2
-#define ISR_INVALID_OP  6
-#define ISR_DIV_ERR     0
+#define ISR_SYSTEM_CALL         96
+#define ISR_RETURN_HIGHSIDE     97
+#define ISR_PAGE_FAULT          14
+#define ISR_NMI                 2
+#define ISR_INVALID_OP          6
+#define ISR_DIV_ERR             0
 
 bool ArchAreInterruptsEnabled(void) {
     unsigned long flags;
@@ -39,7 +40,12 @@ void x86HandleInterrupt(struct x86_regs* r) {
     int num = r->int_no;
 
     if (num == ISR_SYSTEM_CALL) {
-        r->eax = KePerformSystemCall(r->eax, r->edx, r->ecx, r->ebx, r->esi);
+        r->eax = KePerformSystemCall(r->useresp, r->eax, r->edx, r->ecx, r->ebx, r->esi);
+        return;
+    }
+
+    if (num == ISR_RETURN_HIGHSIDE) {
+        r->eax = ArchResumeHighSide(KeGetCurrentThread(), r->eax);
         return;
     }
 

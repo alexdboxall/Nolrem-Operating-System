@@ -177,9 +177,3 @@ void KeMarkPageableSegmentsDiscardable(void);
 
 void* KeAllocVmmHeap(size_t bytes);
 void KeFreeVmmHeap(void* ptr);
-
-#ifdef COMPILE_KERNEL
-/* Used by mem/allocvirtex.c, which is shared with usermode. See spinlock.h. */
-#define AllocVmmHeap(bytes) KeAllocVmmHeap(bytes)
-#define FreeVmmHeap(ptr) KeFreeVmmHeap(ptr)
-#endif

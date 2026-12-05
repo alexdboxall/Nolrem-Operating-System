@@ -62,7 +62,7 @@ export int WmReturnDC(struct dc* dc) {
     return 0;
 }
 
-void WmInitDcCache(void) {
+pageable void WmInitDcCache(void) {
     dc_cache_mtx = KeCreateMutex();
     if (dc_cache_mtx == NULL) {
         KePanic(PANIC_OUT_OF_MEMORY);       /* boot time; every DC goes through this lock */

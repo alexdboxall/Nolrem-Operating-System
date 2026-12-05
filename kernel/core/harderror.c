@@ -5,7 +5,7 @@
 
 static _Atomic(ke_hard_error_handler_t) hard_error_handler = NULL;
 
-export void KeSetHardErrorHandler(ke_hard_error_handler_t handler) {
+export pageable void KeSetHardErrorHandler(ke_hard_error_handler_t handler) {
     atomic_store(&hard_error_handler, handler);
 }
 

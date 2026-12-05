@@ -3,7 +3,7 @@
 #include <timeconv.h>
 #include <arch.h>
 
-void ArchInit(void) {
+pageable void ArchInit(void) {
     x86InitGdt();
     x86InitIdt();
     x86InitTss();
@@ -14,6 +14,6 @@ void ArchInit(void) {
     Ps2Init();
 }
 
-void ArchInit2(void) {
+pageable void ArchInit2(void) {
     FloppyInit();
 }

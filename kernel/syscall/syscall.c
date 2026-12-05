@@ -9,7 +9,7 @@ struct syscall_range {
 
 static struct syscall_range syscall_ranges[SYSCALL_NUM_RANGES];
 
-export int KeRegisterSyscallRange(int range, const ke_syscall_handler_t* table, size_t count) {
+export pageable int KeRegisterSyscallRange(int range, const ke_syscall_handler_t* table, size_t count) {
     if (range < 0 || range >= SYSCALL_NUM_RANGES || table == NULL || count > SYSCALL_RANGE_SIZE) {
         return EINVAL;
     }
@@ -27,7 +27,7 @@ static const ke_syscall_handler_t ke_syscall_table[] = {
     KE_SYSCALLS(KE_SYSCALL_ENTRY)
 };
 
-void KeInitSyscalls(void) {
+pageable void KeInitSyscalls(void) {
     KeRegisterSyscallRange(SYSCALL_RANGE_KE, ke_syscall_table,
                            sizeof(ke_syscall_table) / sizeof(ke_syscall_table[0]));
 }

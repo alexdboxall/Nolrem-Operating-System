@@ -64,7 +64,7 @@ int WmDesktopWinProc(struct window* win, struct msg msg) {
     }
 }
 
-void WmInitDesktopWindowSubsystem() {
+pageable void WmInitDesktopWindowSubsystem() {
     desktop_app = WmCreateApp();
     desktop_brush = CdCreateSolidBrush(DESKTOP_COLOUR);
     WmCreateWindowClass(".DESKTOP", WmDesktopWinProc, CS_ALLCLIENT);

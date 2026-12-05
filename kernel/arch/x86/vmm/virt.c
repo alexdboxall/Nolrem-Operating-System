@@ -68,7 +68,7 @@ bool ArchTryHandleSpecialPageFault(size_t virt) {
 }
 
 
-void ArchSwitchToVas(struct vas* vas) {
+pageable void ArchSwitchToVas(struct vas* vas) {
     asm volatile ("mov %0, %%cr3" : : "r" (vas->arch_data));
 }
 
@@ -167,7 +167,7 @@ void ArchMapKernelPageDirectly(size_t phys, size_t virt) {
     x86SetPte(KeGetCurrentVas(), virt, (phys & ~0xFFF) | PAGE_PRESENT | PAGE_WRITE);
 }
 
-void ArchInitVas(struct vas* vas, bool first) {
+pageable void ArchInitVas(struct vas* vas, bool first) {
     if (first) {
         kernel_page_tables_phys[0] = ((size_t) &boot_page_table1) - ARCH_KRNL_MAPPING_BASE;
         vas->arch_data = SubVoidPtr((void*) &boot_page_directory, ARCH_KRNL_MAPPING_BASE);

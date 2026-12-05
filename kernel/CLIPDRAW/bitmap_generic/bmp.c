@@ -85,7 +85,7 @@ uint32_t BmpDecodePixel(const uint8_t* row_ptr, int col, uint16_t bpp,
     return (0xFFu << 24) | ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
 }
 
-uint32_t BmpGetPixel(const bmp_info_t* info, int x, int y) {
+pageable uint32_t BmpGetPixel(const bmp_info_t* info, int x, int y) {
     if (!info->pixels) return 0xFF000000; // RLE source - use a bmp_row_cursor_t instead
     int actual_row = info->top_down ? y : (info->height - 1 - y);
     const uint8_t* row_ptr = info->pixels + (size_t)actual_row * info->row_stride;

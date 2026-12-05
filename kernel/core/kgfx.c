@@ -6,7 +6,7 @@
 
 static struct graphics_driver kgfx_driver = {0};
 
-export void KeRegisterPrimaryGraphicsDriver(struct graphics_driver drv) {
+export pageable void KeRegisterPrimaryGraphicsDriver(struct graphics_driver drv) {
     kgfx_driver = drv;
 }
 

@@ -348,7 +348,7 @@ struct graphics_capabilities VGAGetCapabilities(struct graphics_driver*) {
     return caps;
 }
 
-void VgaInit() {
+pageable void VgaInit() {
     VgaReadGlyphs();
     VgaSwitchToMode12h();
     VgaInitPalette();

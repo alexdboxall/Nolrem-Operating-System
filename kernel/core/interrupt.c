@@ -10,6 +10,6 @@ void KeHandleInterrupt(int num, irqcontext_t ctxt) {
     }
 }
 
-void KeRegisterInterruptHandler(int num, void(*handler)(irqcontext_t)) {
+pageable void KeRegisterInterruptHandler(int num, void(*handler)(irqcontext_t)) {
     irq_handlers[num] = handler;
 }

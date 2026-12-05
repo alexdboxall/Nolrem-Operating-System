@@ -39,7 +39,7 @@ static char type_strings[__DISKUTIL_NUM_TYPES][6] = {
  * Initialises the disk utility functions. Must be called before any partitions
  * are created or any drive names are generated.
  */
-void KeInitDiskUtil(void) {
+pageable void KeInitDiskUtil(void) {
     KeInitSpinlock(&lock);
     memset(type_table, 0, sizeof(type_table));
 }
@@ -51,7 +51,7 @@ void KeInitDiskUtil(void) {
  * 
  * Returns 0 on success, else EINVAL.
  */
-static pageable int KeAppendNumberToString(char* str, int num) {
+static int KeAppendNumberToString(char* str, int num) {
     if (str == NULL || num >= 1000) {
         return EINVAL;
     }
@@ -80,7 +80,7 @@ static pageable int KeAppendNumberToString(char* str, int num) {
  * drv1, etc.) Each call to this function will return a different string. The 
  * caller is responsible for freeing the returned string.
  */
-export pageable char* KeGenerateNewMountedDiskName() {
+export char* KeGenerateNewMountedDiskName() {
     char name[16];
     strcpy(name, "drv");
 
@@ -99,7 +99,7 @@ export pageable char* KeGenerateNewMountedDiskName() {
  * (e.g. raw-hd0, raw-hd1, raw-fd0). Each call to this function will return a 
  * different string. The caller is responsible for freeing the returned string.
  */
-export pageable char* KeGenerateNewRawDiskName(int type) {
+export char* KeGenerateNewRawDiskName(int type) {
     char name[16] = "raw-";
 
     if (type >= __DISKUTIL_NUM_TYPES || type < 0) {
@@ -171,7 +171,7 @@ export pageable void KeCreateDiskPartitions(struct file* disk) {
     FreeHeap(partitions);       /* just the array: the partition files themselves are permanent */
 }
 
-export void KeInitDiskPartitionHelper(struct disk_partition_helper* helper) {
+export pageable void KeInitDiskPartitionHelper(struct disk_partition_helper* helper) {
     helper->num_partitions = 0;
 }
 

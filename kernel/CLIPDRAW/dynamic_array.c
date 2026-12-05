@@ -6,7 +6,7 @@
 
 #include "dynamic_array.h"
 
-struct dynamic_array CdCreateDynamicArray(int data_size, int initial_allocation) {
+pageable struct dynamic_array CdCreateDynamicArray(int data_size, int initial_allocation) {
     struct dynamic_array da;
     if (initial_allocation < 1) {
         initial_allocation = 1;
@@ -21,7 +21,7 @@ struct dynamic_array CdCreateDynamicArray(int data_size, int initial_allocation)
     return da;
 }
 
-struct dynamic_array CdCopyDynamicArray(struct dynamic_array old) {
+pageable struct dynamic_array CdCopyDynamicArray(struct dynamic_array old) {
     struct dynamic_array da = old;
     da.array = old.array == 0 ? 0 : (size_t) AllocHeap(old.allocated * old.data_size);
     if (da.array == 0) {
@@ -37,7 +37,7 @@ void CdFreeDynamicArray(struct dynamic_array da) {
     FreeHeap(DA_GET_ARRAY(da));
 }
 
-int CdInsertDynamicArray(struct dynamic_array* da, void* data) {
+pageable int CdInsertDynamicArray(struct dynamic_array* da, void* data) {
     if (da->used >= da->allocated) {
         /* The counts are 16 bit, so stop at the most they can say rather than wrapping round to 0. */
         uint32_t new_allocated = da->allocated == 0 ? 8 : (uint32_t) da->allocated * 2;
@@ -59,7 +59,7 @@ int CdInsertDynamicArray(struct dynamic_array* da, void* data) {
     return 0;
 }
 
-void CdSortDynamicArray(struct dynamic_array* da, int (*comparator)(void* d1, void* d2, int n)) {
+pageable void CdSortDynamicArray(struct dynamic_array* da, int (*comparator)(void* d1, void* d2, int n)) {
     if (!da || da->used <= 1) {
         return;
     }
@@ -82,7 +82,7 @@ void CdSortDynamicArray(struct dynamic_array* da, int (*comparator)(void* d1, vo
     }
 }
 
-void* CdFindInDynamicArray(struct dynamic_array* da, void* data, int (*comparator)(void* d1, void* d2, int n)) {
+pageable void* CdFindInDynamicArray(struct dynamic_array* da, void* data, int (*comparator)(void* d1, void* d2, int n)) {
     for (int i = 0; i < da->used; ++i) {
         if (!comparator(data, AddVoidPtr(da->array, da->data_size * i), da->data_size)) {
             return AddVoidPtr(da->array, da->data_size * i);

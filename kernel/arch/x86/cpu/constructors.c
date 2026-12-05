@@ -1,4 +1,5 @@
 
+#include <common.h>
 #include <log.h>
 
 typedef void initfunc_t(void);
@@ -9,7 +10,7 @@ __attribute__ ((constructor)) void x86DummyGlobalConstructor(void) {
 
 }
  
-void ArchCallGlobalConstructors() {
+pageable void ArchCallGlobalConstructors() {
     for (initfunc_t** p = start_ctors; p != end_ctors; p++) {
         (*p)();
     }

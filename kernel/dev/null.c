@@ -27,7 +27,7 @@ static const struct vnode_operations dev_ops = {
     .write          = KeNullReadWrite,
 };
 
-void KeInitNullDevice(void) {
+pageable void KeInitNullDevice(void) {
     struct vnode* node = KeCreateVnode(dev_ops, (struct stat) {
         .st_mode = S_IFCHR | S_IRWXU | S_IRWXG | S_IRWXO,
         .st_nlink = 1,

@@ -76,7 +76,7 @@ static void FatDriverThread(void* _fat) {
     }
 }
 
-int FatStartDriver(struct fat* fat) {
+pageable int FatStartDriver(struct fat* fat) {
     fat->table_lock = KeCreateMutex();
     if (fat->table_lock == NULL) {
         return ENOMEM;

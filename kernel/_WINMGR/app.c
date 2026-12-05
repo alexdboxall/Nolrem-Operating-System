@@ -236,7 +236,7 @@ export int WmAppGetMessage(struct app* app, struct msg* msg_out, bool peek) {
     }
 }
 
-struct app* WmCreateApp(void) {
+pageable struct app* WmCreateApp(void) {
     struct app* app = AllocHeap(sizeof(struct app));
     if (app == NULL) {
         return NULL;
@@ -267,6 +267,6 @@ static void WmCleanupApp(void* _app) {
     FreeHeap(app);
 }
 
-void WmInitAppSubsystem(void) {
+pageable void WmInitAppSubsystem(void) {
     KeRegisterObjectType(OBJ_APP, WmCleanupApp);
 }

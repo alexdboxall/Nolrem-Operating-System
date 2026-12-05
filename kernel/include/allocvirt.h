@@ -10,7 +10,7 @@ struct virt_arena {
     struct spinlock lock;
 };
 
-void InitVirtArena(struct virt_arena* va, size_t start, size_t bytes);
+int KeInitVirtArena(struct virt_arena* va, size_t start, size_t bytes);
 void KeInitKernelVirtArena(void);
 struct virt_arena* KeGetKernelVirtArena(void);
 

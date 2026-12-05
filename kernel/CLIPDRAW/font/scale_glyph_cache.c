@@ -19,7 +19,7 @@ static _Atomic uint32_t num_cached = 0;
 static struct glyph_cache_entry* scaled_font_cache = NULL;
 static struct spinlock lock;
 
-export pageable uint8_t* CdGetCacheScaledGlyph(struct font* font, font_style_id style, uint32_t c, int* index_out) {
+export uint8_t* CdGetCacheScaledGlyph(struct font* font, font_style_id style, uint32_t c, int* index_out) {
     if (c < 0x20 || c > 0x7F || index_out == NULL) {
         return NULL;
     }
@@ -47,7 +47,7 @@ export pageable uint8_t* CdGetCacheScaledGlyph(struct font* font, font_style_id 
     return NULL;
 }
 
-export pageable void CdReleaseCachedScaledGlyph(int index) {
+export void CdReleaseCachedScaledGlyph(int index) {
     KeAcquireSpinlock(&lock);
     if (scaled_font_cache != NULL && index >= 0 && index < NUM_CACHED_GLYPHS && scaled_font_cache[index].in_use > 0) {
         uint8_t remaining = --scaled_font_cache[index].in_use;
@@ -87,7 +87,7 @@ void CdPurgeScaledGlyphCacheIfNeeded(void) {
     KeReleaseSpinlock(&lock);
 }
 
-export pageable void CdSuggestAddScaledGlyphToCache(struct font* font, font_style_id style, uint32_t c, uint8_t* bitmap, size_t size) {
+export void CdSuggestAddScaledGlyphToCache(struct font* font, font_style_id style, uint32_t c, uint8_t* bitmap, size_t size) {
     if (c < 0x20 || c > 0x7F || KeIsMemoryRunningLow()) {
         return;
     }
@@ -149,6 +149,6 @@ export pageable void CdSuggestAddScaledGlyphToCache(struct font* font, font_styl
     KeReleaseSpinlock(&lock);
 }
 
-void CdInitScaledGlyphCache(void) {
+pageable void CdInitScaledGlyphCache(void) {
     KeInitSpinlock(&lock);
 }

@@ -270,7 +270,7 @@ export void KePurgeOldVnodes(void) {
     }
 }
 
-void KeInitVnodeTable(void) {
+pageable void KeInitVnodeTable(void) {
     KeInitSpinlock(&lock);
     root = NULL;
 }

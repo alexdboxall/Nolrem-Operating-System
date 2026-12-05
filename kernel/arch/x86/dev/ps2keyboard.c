@@ -153,7 +153,7 @@ static void Ps2KeyboardIrqHandler(struct x86_regs*) {
     }
 }
 
-static int Ps2KeyboardGetScancodeSet(void) {
+static pageable int Ps2KeyboardGetScancodeSet(void) {
     if (Ps2DeviceWrite(0xF0, false) != 0) return -1;
     if (Ps2DeviceWrite(0x00, false) != 0) return -1;
 
@@ -166,7 +166,7 @@ static int Ps2KeyboardGetScancodeSet(void) {
     return -1;
 }
 
-static int Ps2KeyboardSetScancodeSet(int num) {
+static pageable int Ps2KeyboardSetScancodeSet(int num) {
     if (Ps2DeviceWrite(0xF0, false) != 0) return -1;
     if (Ps2DeviceWrite((uint8_t)num, false) != 0) return -1;
     
@@ -174,7 +174,7 @@ static int Ps2KeyboardSetScancodeSet(int num) {
     return (result == num) ? 0 : -1;
 }
 
-void Ps2InitKeyboard(void) {    
+pageable void Ps2InitKeyboard(void) {    
     /* Read controller config to check translation bit. */
     uint8_t config = Ps2ControllerGetConfiguration();
     bool translation_on = (config & (1 << 6)) != 0;

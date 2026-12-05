@@ -241,7 +241,7 @@ void KeProcessIrqPostMessage(void) {
     }
 }
 
-static void KeSetupInitialThread(void) {
+static pageable void KeSetupInitialThread(void) {
     struct thread* thr = KeFindNextThread();
     current_thread = thr;
     current_thread->state = THREAD_STATE_RUNNING;
@@ -447,7 +447,7 @@ export void KeSchedule(void) {
     KeReleaseScheduler();
 }
 
-void KeInitScheduler(void) {
+pageable void KeInitScheduler(void) {
     sched_prevent_count = 0;
     KeInitSpinlock(&sched_lock);
     KeCreateThread(KeGetKernelVas(), NULL, NULL);

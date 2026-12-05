@@ -4,7 +4,7 @@
 
 static _Atomic(ke_mouse_handler_t) mouse_handler = NULL;
 
-export void KeSetMouseHandler(ke_mouse_handler_t handler) {
+export pageable void KeSetMouseHandler(ke_mouse_handler_t handler) {
     atomic_store(&mouse_handler, handler);
 }
 

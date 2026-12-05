@@ -67,7 +67,7 @@ static uint32_t x86ReadPitCount(void) {
 	return count;
 }
 
-void x86InitPit(int hertz) { 
+pageable void x86InitPit(int hertz) { 
 	uint32_t divisor = X86_PIT_FREQUENCY / hertz;
 	outb(PIT_COMMAND, PIT_CMD_CH0_RATE);
 	outb(PIT_CHANNEL0, divisor & 0xFF);

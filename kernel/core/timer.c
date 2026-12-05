@@ -108,7 +108,7 @@ bool KeAddThreadToSleepQueue(bool relative, uint64_t ns, bool need_sched_lock) {
     return true;
 }
 
-void KeInitTimer(void) {
+pageable void KeInitTimer(void) {
     KeInitSpinlock(&timer_spinlock);
 }
 

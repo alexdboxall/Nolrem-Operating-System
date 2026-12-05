@@ -17,7 +17,7 @@ static void CdCleanupUserRegion(void* _ur) {
 // ie. we don't call FreeRegion() on the original region after this
 // On failure this still takes ownership: the region is freed, so callers never have anything to clean up.
 // A 'bad' region means whatever made it ran out of memory, so that is reported rather than handed out as a handle.
-struct uregion* CdRegionToUserRegion(struct region rgn) {
+pageable struct uregion* CdRegionToUserRegion(struct region rgn) {
     if (CdIsRegionBad(rgn)) {
         KeSetLastUserError(ENOMEM);
         return NULL;
@@ -36,7 +36,7 @@ struct uregion* CdRegionToUserRegion(struct region rgn) {
 // The same, but then gives the new region object its handle for usermode, which is what a system call wants.
 // So this makes the one thing that usermode holds, and the object under it is only kept alive by the handle.
 // Fails (ENOMEM, as above) for a bad region, or if there is no memory for the handle.
-struct user_obj_ref* CdRegionToUserHandle(struct region rgn) {
+pageable struct user_obj_ref* CdRegionToUserHandle(struct region rgn) {
     return KeCreateUserRef(CdRegionToUserRegion(rgn));
 }
 
@@ -45,6 +45,6 @@ struct region CdUserRegionToRegion(struct uregion* urgn) {
     return urgn->rgn;
 }
     
-void CdInitUserRegionSubsystem(void) {
+pageable void CdInitUserRegionSubsystem(void) {
     KeRegisterObjectType(OBJ_REGION, CdCleanupUserRegion);
 }

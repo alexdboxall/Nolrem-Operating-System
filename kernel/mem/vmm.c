@@ -163,11 +163,11 @@ export struct vas* KeGetCurrentVas(void) {
 
 static bool virt_initialised = false;
 
-bool KeIsVirtInitialised(void) {
+pageable bool KeIsVirtInitialised(void) {
     return virt_initialised;
 }
 
-export struct vas* KeCreateVas(void) {
+export pageable struct vas* KeCreateVas(void) {
     struct vas* vas = AllocHeap(sizeof(struct vas));
     if (vas == NULL) {
         return NULL;
@@ -177,22 +177,21 @@ export struct vas* KeCreateVas(void) {
     vas->lock = KeCreateMutex();
     vas->va = AllocHeap(sizeof(struct virt_arena));
     vas->mappings = KeAllocVmmHeap(MAPPINGS_PER_LEVEL * sizeof(struct virt_page***));
-    if (vas->lock == NULL || vas->va == NULL || vas->mappings == NULL) {
+    int res = KeInitVirtArena(vas->va, ARCH_USER_AREA_BASE, ARCH_USER_AREA_LIMIT);
+
+    if (vas->lock == NULL || vas->va == NULL || vas->mappings == NULL || res != 0) {
         if (vas->mappings != NULL) KeFreeVmmHeap(vas->mappings);
         if (vas->va != NULL)       FreeHeap(vas->va);
         if (vas->lock != NULL)     KeDerefObject(vas->lock);
         FreeHeap(vas);
         return NULL;
     }
-
-    InitVirtArena(vas->va, ARCH_USER_AREA_BASE, ARCH_USER_AREA_LIMIT);
     memset(vas->mappings, 0, MAPPINGS_PER_LEVEL * sizeof(struct virt_page***));
-
     ArchInitVas(vas, false);
     return vas;
 }
 
-void KeCreateInitialVas(void) {
+pageable void KeCreateInitialVas(void) {
     struct vas* vas = KeAllocPermanentHeap(sizeof(struct vas));
     assert(vas != NULL);
     KeInitObject(vas, OBJ_VAS);
@@ -491,7 +490,7 @@ static void KeCleanupVirtPage(void* _vp) {
     KeFreeVmmHeap(vp);
 }
 
-void KeInitVmm(void) {
+pageable void KeInitVmm(void) {
     KeRegisterObjectType(OBJ_PAGE_ORIGIN, KeCleanupPageOrigin);
     KeRegisterObjectType(OBJ_VAS, KeCleanupVas);
     KeRegisterObjectType(OBJ_PAGE_VIRT, KeCleanupVirtPage);

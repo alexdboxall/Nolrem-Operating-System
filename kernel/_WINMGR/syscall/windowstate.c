@@ -13,7 +13,7 @@ pageable size_t SysRaiseWindowToTop(size_t handle, size_t, size_t, size_t) {
     return 0;
 }
 
-pageable size_t SysIsWindowAncestor(size_t ancestor_handle, size_t handle, size_t, size_t) {
+size_t SysIsWindowAncestor(size_t ancestor_handle, size_t handle, size_t, size_t) {
     struct window* ancestor = WmSysWindow(ancestor_handle, NULL);
     if (ancestor == NULL) {
         return 0;
@@ -55,7 +55,7 @@ pageable size_t SysInvalidateWindow(size_t handle, size_t, size_t, size_t) {
     return 0;
 }
 
-pageable size_t SysInvalidateWindowRect(size_t handle, size_t rect_ptr, size_t, size_t) {
+size_t SysInvalidateWindowRect(size_t handle, size_t rect_ptr, size_t, size_t) {
     if (KeIsOutOfMemory()) {
         return WmSysFail(ENOMEM);
     }

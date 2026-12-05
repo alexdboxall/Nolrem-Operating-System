@@ -45,7 +45,7 @@ int CdActualPaintRectWithBrush(struct dc* dc, int x1, int y1, int x2, int y2,
     return 0;
 }
 
-int CdActualBitmapBlit(struct dc* dc, struct compat_bitmap* bitmap, struct rect src, struct point dest) {
+pageable int CdActualBitmapBlit(struct dc* dc, struct compat_bitmap* bitmap, struct rect src, struct point dest) {
     struct graphics_driver* drv = CdGetOutputDriver(dc);
     drv->blit_compatible_bitmap(drv, bitmap, src, dest);
     return 0; 

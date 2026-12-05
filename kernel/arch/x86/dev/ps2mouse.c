@@ -22,7 +22,7 @@ static uint8_t mouse_packet_size = 3;
 static bool mouse_has_wheel = false;
 static bool mouse_has_5buttons = false;
 
-static int Ps2MouseSetSampleRate(uint8_t rate) {
+static pageable int Ps2MouseSetSampleRate(uint8_t rate) {
     int res = Ps2DeviceWrite(PS2_MOUSE_CMD_SET_SAMPLE_RATE, true);
     if (res != 0) {
         return res;
@@ -38,7 +38,7 @@ static int Ps2MouseGetId(uint8_t* out) {
     return Ps2DeviceRead(out);
 }
 
-static bool Ps2MouseTryEnableWheel(void) {
+static pageable bool Ps2MouseTryEnableWheel(void) {
     if (Ps2MouseSetSampleRate(200) != 0) return false;
     if (Ps2MouseSetSampleRate(100) != 0) return false;
     if (Ps2MouseSetSampleRate(80) != 0) return false;
@@ -50,7 +50,7 @@ static bool Ps2MouseTryEnableWheel(void) {
     return id == PS2_MOUSE_ID_SCROLL_WHEEL;
 }
 
-static bool Ps2MouseTryEnable5Button(void) {
+static pageable bool Ps2MouseTryEnable5Button(void) {
     if (Ps2MouseSetSampleRate(200) != 0) return false;
     if (Ps2MouseSetSampleRate(200) != 0) return false;
     if (Ps2MouseSetSampleRate(80) != 0) return false;
@@ -123,7 +123,7 @@ static void Ps2MouseIrqHandler(struct x86_regs*) {
     }
 }
 
-void Ps2InitMouse(void) {
+pageable void Ps2InitMouse(void) {
     /* Enable port 2. */
     Ps2ControllerEnableDevice(true);
 

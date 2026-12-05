@@ -121,7 +121,7 @@ export void KeLogPrintf(const char* format, ...) {
     va_end(args);
 }
 
-void KeInitLog(void) {
+pageable void KeInitLog(void) {
     uint16_t* vram = (uint16_t*) (0xC0000000 + 0xB8000);
     memset(vram, 0, 2 * 25 * 80);
 

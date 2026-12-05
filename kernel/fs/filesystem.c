@@ -22,12 +22,12 @@ struct filesystem {
 static struct filesystem* registered_filesystems = NULL;
 static struct mutex fs_table_lock;
 
-void KeInitFilesystemTable(void) {
+pageable void KeInitFilesystemTable(void) {
     KeInitStaticMutex(&fs_table_lock);
     FatInit();
 }
 
-export int KeRegisterFilesystem(char* fs_name, fs_mount_creator mount) {
+export pageable int KeRegisterFilesystem(char* fs_name, fs_mount_creator mount) {
     if (fs_name == NULL || mount == NULL) {
         return EINVAL;
     }

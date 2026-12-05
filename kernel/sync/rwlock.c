@@ -175,7 +175,7 @@ export int KeReleaseRwLockWriteChecked(struct rwlock* rw) {
     return KeReleaseMutexPairChecked(&rw->gate, &rw->room);
 }
 
-export void KeInitStaticRwLock(struct rwlock* rw) {
+export pageable void KeInitStaticRwLock(struct rwlock* rw) {
     KeInitObject(rw, OBJ_RWLOCK);
     KeInitStaticMutex(&rw->gate);
     KeInitStaticMutex(&rw->room);
@@ -206,6 +206,6 @@ export struct rwlock* KeCreateRwLock(void) {
     return rw;
 }
 
-void KeInitRwLock(void) {
+pageable void KeInitRwLock(void) {
     KeRegisterObjectType(OBJ_RWLOCK, KeCleanupRwLock);
 }

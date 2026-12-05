@@ -43,7 +43,7 @@ export int KeNextDevId(void) {
 	return atomic_fetch_add(&next_dev_id, 1);
 }
 
-void KeInitVfs(void) {
+pageable void KeInitVfs(void) {
     mount_list_lock = KeCreateMutex();
 	mounted_file_list = NULL;
 }

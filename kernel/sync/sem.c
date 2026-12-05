@@ -59,7 +59,7 @@ void KeDestroyStaticSem(struct sem* sem) {
     KeAbandonSem(sem);
 }
 
-void KeInitSem(void) {
+pageable void KeInitSem(void) {
     KeRegisterObjectType(OBJ_SEM, KeCleanupSem);
     KeRegisterObjectType(OBJ_WAITCLOT, KeCleanupWaitClot);
 }
@@ -72,7 +72,7 @@ export void KeInitStaticSem(struct sem* sem, int max, int initial) {
     sem->waiting_list_end = NULL;
 }
 
-export struct sem* KeCreateSem(int max, int initial) {
+export pageable struct sem* KeCreateSem(int max, int initial) {
     struct sem* sem = AllocHeap(sizeof(struct sem));
     if (sem == NULL) {
         return NULL;

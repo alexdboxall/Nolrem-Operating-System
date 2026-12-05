@@ -1,7 +1,7 @@
 #include <common.h>
 #include "wmsyscall_internal.h"
 
-pageable struct app* WmSysGetApp(void) {
+struct app* WmSysGetApp(void) {
     struct app* app = WmGetAppObjForProcess();
     if (app == NULL) {
         KeSetLastUserError(EACCES);
@@ -17,7 +17,7 @@ static void WmSysSetError(int* err, int value) {
     }
 }
 
-pageable struct window* WmSysWindow(size_t handle, int* err) {
+struct window* WmSysWindow(size_t handle, int* err) {
     struct window* win = KeValidateUserObjectAndAtomicallyRef((void*) handle, OBJ_WINDOW);
     if (win == NULL) {
         WmSysSetError(err, EINVAL);
@@ -33,7 +33,7 @@ pageable struct window_class* WmSysClass(size_t handle, int* err) {
     return wc;
 }
 
-pageable struct window* WmSysOwnWindow(size_t handle, int* err) {
+struct window* WmSysOwnWindow(size_t handle, int* err) {
     struct app* app = WmSysGetApp();
     if (app == NULL) {
         WmSysSetError(err, EACCES);
@@ -53,7 +53,7 @@ pageable struct window* WmSysOwnWindow(size_t handle, int* err) {
     return win;
 }
 
-pageable size_t WmSysWindowHandle(struct window* win) {
+size_t WmSysWindowHandle(struct window* win) {
     return (size_t) KeCreateUserRef(win);
 }
 
@@ -61,14 +61,14 @@ pageable size_t WmSysClassHandle(struct window_class* wc) {
     return (size_t) KeCreateUserRef(wc);
 }
 
-pageable struct window* WmSysRefWindow(struct window* win) {
+struct window* WmSysRefWindow(struct window* win) {
     if (win != NULL) {
         KeRefObject(win);
     }
     return win;
 }
 
-pageable bool WmSysCheckRect(struct rect r) {
+bool WmSysCheckRect(struct rect r) {
     if (r.x < -WINDOW_MAX_COORD || r.x > WINDOW_MAX_COORD ||
         r.y < -WINDOW_MAX_COORD || r.y > WINDOW_MAX_COORD ||
         r.w < 0 || r.w > WINDOW_MAX_COORD ||
@@ -79,7 +79,7 @@ pageable bool WmSysCheckRect(struct rect r) {
     return true;
 }
 
-pageable int WmSysReadRect(size_t user_ptr, struct rect* out) {
+int WmSysReadRect(size_t user_ptr, struct rect* out) {
     struct rect r;
     struct transfer tr = KeCreateTransferReadingFromUser((const void*) user_ptr, sizeof(struct rect), 0);
     int res = KePerformTransfer(&r, &tr, sizeof(struct rect));
@@ -94,7 +94,7 @@ pageable int WmSysReadRect(size_t user_ptr, struct rect* out) {
     return 0;
 }
 
-pageable int WmSysWriteRect(size_t user_ptr, struct rect rect) {
+int WmSysWriteRect(size_t user_ptr, struct rect rect) {
     struct transfer tr = KeCreateTransferWritingToUser((void*) user_ptr, sizeof(struct rect), 0);
     int res = KePerformTransfer(&rect, &tr, sizeof(struct rect));
     if (res != 0) {
@@ -111,7 +111,7 @@ pageable bool WmSysClassIsUsable(struct window_class* wc) {
     return true;
 }
 
-pageable size_t WmSysFail(int err) {
+size_t WmSysFail(int err) {
     KeSetLastUserError(err);
     return (size_t) err;
 }

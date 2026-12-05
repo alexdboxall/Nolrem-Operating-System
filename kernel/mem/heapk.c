@@ -103,7 +103,7 @@ void* KeHeapRequestMemory(size_t* size) {
     return retv;
 }
 
-void KeInitBootstrapHeap(void) {
+pageable void KeInitBootstrapHeap(void) {
     memset(bootstrap_heap, 0xEE, sizeof(bootstrap_heap));
     KeInitSpinlock(&heap_lock);
     InitHeapEx(&kernel_heap, KeHeapRequestMemory, KeHeapReturnMemory);

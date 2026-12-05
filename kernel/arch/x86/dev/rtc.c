@@ -22,7 +22,7 @@ static uint8_t x86BcdToBinary(uint8_t val) {
     return (val & 0xF) + (val >> 4) * 10;
 }
 
-static uint8_t x86BinaryToBcd(uint8_t val) {
+static pageable uint8_t x86BinaryToBcd(uint8_t val) {
     return (val % 10) + ((val / 10) << 4);
 }
 
@@ -36,7 +36,7 @@ static int x86Convert12HourTo24(int hour, bool pm) {
     return hour;
 }
 
-static int x86Convert24HourTo12(int hour, bool* pm) {
+static pageable int x86Convert24HourTo12(int hour, bool* pm) {
     *pm = hour >= 12;
     hour %= 12;
     if (hour == 0) {
@@ -49,7 +49,7 @@ static int x86Convert24HourTo12(int hour, bool* pm) {
  * ACPI.SYS will set this with the correct value if one exists.
  */
 export int x86_rtc_century_register = -1;
-static int x86GetCenturyRegister(void) {
+static pageable int x86GetCenturyRegister(void) {
     return x86_rtc_century_register;
 }
 
@@ -59,7 +59,7 @@ static int x86GetCenturyGuess(int low_year) {
     return year / 100;
 }
 
-static int x86GetCentury(int low_year, bool rtc_in_bcd_mode) {
+static pageable int x86GetCentury(int low_year, bool rtc_in_bcd_mode) {
     int guess = x86GetCenturyGuess(low_year);
 
     int century_reg = x86GetCenturyRegister();
@@ -75,7 +75,7 @@ static int x86GetCentury(int low_year, bool rtc_in_bcd_mode) {
     }
 }
 
-static void x86SetCentury(int century, bool rtc_in_bcd_mode) {
+static pageable void x86SetCentury(int century, bool rtc_in_bcd_mode) {
     int century_reg = x86GetCenturyRegister();
     if (century_reg != -1) {
         if (rtc_in_bcd_mode) {
@@ -85,12 +85,12 @@ static void x86SetCentury(int century, bool rtc_in_bcd_mode) {
     }
 }
 
-static bool x86AreTimesEqual(struct ostime a, struct ostime b) {
+static pageable bool x86AreTimesEqual(struct ostime a, struct ostime b) {
     return a.sec == b.sec && a.min == b.min && a.hour == b.hour &&
            a.day == b.day && a.month == b.month && a.year == b.year;
 }
 
-static void x86ReadTimeState(struct ostime* t)
+static pageable void x86ReadTimeState(struct ostime* t)
 {
     t->microsec = 0;
     t->sec = x86ReadCmos(RTC_SECOND);
@@ -118,7 +118,7 @@ static void x86ReadTimeState(struct ostime* t)
     t->year += x86GetCentury(t->year, bcd) * 100;
 }
 
-static void x86WriteTimeState(struct ostime t)
+static pageable void x86WriteTimeState(struct ostime t)
 {
     uint8_t reg_b = x86ReadCmos(0x0B);
     bool bcd = !(reg_b & 0x04);
@@ -149,7 +149,7 @@ static void x86WriteTimeState(struct ostime t)
     x86WriteCmos(RTC_YEAR, t.year);
 }
 
-export uint64_t ArchGetUtcTime(int64_t timezone_offset) {    
+export pageable uint64_t ArchGetUtcTime(int64_t timezone_offset) {    
     struct ostime time;
     struct ostime prev;
 
@@ -170,7 +170,7 @@ export uint64_t ArchGetUtcTime(int64_t timezone_offset) {
     return TimeStructToValue(time) - timezone_offset;
 }
 
-export int ArchSetUtcTime(uint64_t time, int64_t timezone_offset) {
+export pageable int ArchSetUtcTime(uint64_t time, int64_t timezone_offset) {
     time += timezone_offset;
     
     struct ostime rtime = TimeValueToStruct(time);

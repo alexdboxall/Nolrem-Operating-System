@@ -34,7 +34,7 @@ static void KeCleanupVnode(void* _node) {
     FreeHeap(node);
 }
 
-void KeInitVnode(void) {
+pageable void KeInitVnode(void) {
     KeRegisterObjectType(OBJ_VNODE, KeCleanupVnode);
 }
 
@@ -87,7 +87,7 @@ int VnodeTruncate(struct aio* aio) {
     return node->ops.truncate(aio);
 }
 
-int VnodeIoctl(struct vnode* node, int command, void* buffer) {
+pageable int VnodeIoctl(struct vnode* node, int command, void* buffer) {
     KeCheckVnode(node);
     if (node->ops.ioctl == NULL) {
         if (command == TCGETS || command == TCSETS || command == TCSETSW || command == TCSETSF ||

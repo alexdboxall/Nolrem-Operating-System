@@ -3,7 +3,7 @@
 #include <errno.h>
 #include <ctype.h>
 
-static bool FatIsValidSFNCharacter(char c) {
+static pageable bool FatIsValidSFNCharacter(char c) {
     if (isalnum(c)) return true;
     const char* other_valid = "!#$%&'()-@^_`{}~";
     for (int i = 0; other_valid[i]; ++i) {
@@ -14,7 +14,7 @@ static bool FatIsValidSFNCharacter(char c) {
     return false;
 }
 
-static const char* FatGetShortFileExtensionStart(const char* lfn) {
+static pageable const char* FatGetShortFileExtensionStart(const char* lfn) {
     const char* long_ext_start = NULL;
     for (int i = 0; lfn[i]; ++i) {
         if (lfn[i] == '.') {
@@ -27,7 +27,7 @@ static const char* FatGetShortFileExtensionStart(const char* lfn) {
     return long_ext_start;
 }
 
-static void FatGetShortFileExtension(const char* long_ext_start, char* ext_out) {
+static pageable void FatGetShortFileExtension(const char* long_ext_start, char* ext_out) {
     strcpy(ext_out, "   ");
     if (long_ext_start == NULL) {
         return;
@@ -42,7 +42,7 @@ static void FatGetShortFileExtension(const char* long_ext_start, char* ext_out) 
     }
 }
 
-static int FatGetShortFileMainName(const char* lfn, const char* ext_start, char* name_out) {
+static pageable int FatGetShortFileMainName(const char* lfn, const char* ext_start, char* name_out) {
     memset(name_out, ' ', 8);
 
     int name_written = 0;
@@ -55,7 +55,7 @@ static int FatGetShortFileMainName(const char* lfn, const char* ext_start, char*
     return name_written;
 }
 
-export int FatGetShortFilename(const char* lfn, int clash_num, char* sfn_out) {
+export pageable int FatGetShortFilename(const char* lfn, int clash_num, char* sfn_out) {
     const char* long_ext_start = FatGetShortFileExtensionStart(lfn);
     FatGetShortFileExtension(long_ext_start, sfn_out + 8);
     int main_len = FatGetShortFileMainName(lfn, long_ext_start, sfn_out);

@@ -143,6 +143,6 @@ void KeEndDelayTermination(void) {
     KeReleaseScheduler();
 }
 
-void KeInitThread(void) { 
+pageable void KeInitThread(void) { 
     KeRegisterObjectType(OBJ_THREAD, KeCleanupThread);
 }

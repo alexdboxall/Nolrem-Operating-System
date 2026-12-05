@@ -12,7 +12,7 @@ static const ke_syscall_handler_t wm_syscall_table[] = {
  * Hands the window manager's system calls to the kernel. Everything else about them (the numbers, the
  * prototypes, this table) comes from WM_SYSCALLS in syscall.h.
  */
-void WmInitSyscalls(void) {
+pageable void WmInitSyscalls(void) {
     KeRegisterSyscallRange(SYSCALL_RANGE_WM, wm_syscall_table,
                            sizeof(wm_syscall_table) / sizeof(wm_syscall_table[0]));
 }

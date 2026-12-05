@@ -133,7 +133,7 @@ static void WmCleanupWindow(void* _win) {
     FreeHeap(win);
 }
 
-void WmInitWindowSubsystem(void) {
+pageable void WmInitWindowSubsystem(void) {
     KeRegisterObjectType(OBJ_WINDOW, WmCleanupWindow);
 }
 
@@ -634,7 +634,7 @@ extern void WmInitDesktopWindowSubsystem();
 extern void WmInitAppSubsystem();
 extern void WmInitWindowSubsystem();
 
-export void WmInit(void) {
+export pageable void WmInit(void) {
     KeInitSpinlock(&winmgr_lock);
     /*
      * The kernel owns the system message box and the hardware hooks; this is

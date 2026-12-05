@@ -7,11 +7,11 @@
 #include <cpu.h>
 #include <machine/x86.h>
 
-static void x86LoadTss(uint16_t tss_selector) {
+static pageable void x86LoadTss(uint16_t tss_selector) {
     asm volatile("ltr %0" : : "r" (tss_selector));
 }
 
-void x86InitTss(void) {
+pageable void x86InitTss(void) {
     platform_cpu_data_t* cpu_data = KeGetCpu()->platform_specific;
     
     cpu_data->tss = KeAllocPermanentHeap(sizeof(struct tss));

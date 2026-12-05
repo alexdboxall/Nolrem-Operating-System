@@ -20,7 +20,7 @@ int ArchGetCpuNum(void) {
     return (int) val;
 }
 
-void ArchInitPlatformSpecificData(struct cpu_data* cpu) {
+pageable void ArchInitPlatformSpecificData(struct cpu_data* cpu) {
     cpu->platform_specific = KeAllocPermanentHeap(sizeof(platform_cpu_data_t));
     if (cpu->platform_specific == NULL) {
         KePanic(PANIC_OUT_OF_MEMORY);

@@ -125,7 +125,7 @@ int FatDiskZero(struct file* disk, uint64_t offset, uint64_t length) {
 * The largest cluster number whose FAT entry lies entirely inside a FAT that is
 * 'fat_bytes' long.
 */
-static uint64_t FatTableCapacity(int type, uint64_t fat_bytes) {
+static pageable uint64_t FatTableCapacity(int type, uint64_t fat_bytes) {
     switch (type) {
     case FAT_TYPE_16:
         return fat_bytes / 2 - 1;

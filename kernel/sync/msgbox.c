@@ -32,7 +32,7 @@ static void KeCleanupMsgbox(void* _mbox) {
     FreeHeap(mbox);
 }
 
-void KeInitMessageBox(void) {
+pageable void KeInitMessageBox(void) {
     KeRegisterObjectType(OBJ_MSGBOX, KeCleanupMsgbox);
 }
 
@@ -40,7 +40,7 @@ void KeInitMessageBox(void) {
 
 static struct msgbox* system_mbox = NULL;
 
-export void KeInitSystemMessageBox(void) {
+export pageable void KeInitSystemMessageBox(void) {
     system_mbox = KeCreateMessageBox(sizeof(struct msg), SYSTEM_MSGBOX_SIZE);
     if (system_mbox == NULL) {
         KePanic(PANIC_OUT_OF_MEMORY);
@@ -51,7 +51,7 @@ export struct msgbox* KeGetSystemMessageBox(void) {
     return system_mbox;
 }
 
-export struct msgbox* KeCreateMessageBox(size_t message_size, size_t max_count) {
+export pageable struct msgbox* KeCreateMessageBox(size_t message_size, size_t max_count) {
     struct msgbox* mbox = AllocHeap(sizeof(struct msgbox));
     if (mbox == NULL) {
         return NULL;

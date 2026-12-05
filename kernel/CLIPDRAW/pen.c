@@ -13,7 +13,7 @@ static void CdCleanupPen(void* _pn) {
     FreeHeap(pn);
 }
 
-export struct pen* CdCreateCustomPen(colour_t colour, int width, int height, uint8_t* rows_bitmap) {
+export pageable struct pen* CdCreateCustomPen(colour_t colour, int width, int height, uint8_t* rows_bitmap) {
     if (height < 1 || height > 8 || width < 1 || width > 8) {
         return NULL;
     }
@@ -47,7 +47,7 @@ export struct pen* CdCopyPen(struct pen* pen) {
     return pn;
 }
 
-export struct pen* CdCreatePatternedPen(colour_t colour, int thickness, int pattern) {
+export pageable struct pen* CdCreatePatternedPen(colour_t colour, int thickness, int pattern) {
     if (pattern < 0 || pattern > _HIGHEST_USED_PEN_TYPE) {
         return NULL;
     }
@@ -203,7 +203,7 @@ export struct user_obj_ref* CdGetStockPenHandle(int type) {
     }
 }
 
-export struct user_obj_ref* CdFindStockPenHandle(struct pen* pen) {
+export pageable struct user_obj_ref* CdFindStockPenHandle(struct pen* pen) {
     for (int i = 0; i < _NUM_STOCK_PENS; ++i) {
         if (stock_pens[i] == pen) {
             return stock_pen_handles[i];
@@ -221,7 +221,7 @@ export bool CdIsStockPen(struct pen* pen) {
     return false;
 }
 
-void CdInitPenSubsystem(void) {
+pageable void CdInitPenSubsystem(void) {
     uint8_t double_pattern[3] = {0xFF, 0x00, 0xFF};
 
     KeRegisterObjectType(OBJ_PEN, CdCleanupPen);

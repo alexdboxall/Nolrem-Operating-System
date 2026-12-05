@@ -8,7 +8,7 @@
  * CPUID has a different register to save with position independent code (EBX),
  * so it goes through this rather than being asked for directly.
  */
-static void x86Cpuid(uint32_t leaf, uint32_t* a, uint32_t* b, uint32_t* c, uint32_t* d) {
+static pageable void x86Cpuid(uint32_t leaf, uint32_t* a, uint32_t* b, uint32_t* c, uint32_t* d) {
     uint32_t ra, rb, rc, rd;
     __asm__ volatile (
         "xchgl %%ebx, %1\n\t"
@@ -25,7 +25,7 @@ static void x86Cpuid(uint32_t leaf, uint32_t* a, uint32_t* b, uint32_t* c, uint3
  * don't have it. The way to tell is the ID flag in EFLAGS: it can be changed on
  * CPUs that have CPUID, and not on those that don't.
  */
-bool x86HasCpuid(void) {
+pageable bool x86HasCpuid(void) {
     uint32_t before, after;
     __asm__ volatile (
         "pushfl\n\t"                    /* to put back at the end */
@@ -44,7 +44,7 @@ bool x86HasCpuid(void) {
     return ((before ^ after) & X86_EFLAGS_ID) != 0;
 }
 
-bool x86HasTsc(void) {
+pageable bool x86HasTsc(void) {
     if (!x86HasCpuid()) {
         return false;
     }
@@ -62,7 +62,7 @@ bool x86HasTsc(void) {
  * Without CPUID it is taken to be a 486. It can't be a 386, as the entry code
  * stops those, and every Pentium has CPUID.
  */
-int x86GetCpuFamily(void) {
+pageable int x86GetCpuFamily(void) {
     if (!x86HasCpuid()) {
         return 4;
     }

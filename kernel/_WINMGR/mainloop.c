@@ -336,7 +336,7 @@ static void TestDiskRead(void*) {
     }
 }*/
 
-export _Noreturn void WmMainloop(void) {
+export pageable _Noreturn void WmMainloop(void) {
     KeSetThreadPriority(KeGetCurrentThread(), PRIORITY_MAX);
 
     struct msg msg;

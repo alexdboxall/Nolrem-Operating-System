@@ -16,14 +16,14 @@ export struct cpu_data* KeGetCpu(void) {
     return &cpus[ArchGetCpuNum()];
 }
 
-void KeInitCpuTable(void) {
+pageable void KeInitCpuTable(void) {
     for (int i = 0; i < ARCH_MAX_CPUS; ++i) {
         cpus[i].cpu_num = i;
     }
     ArchInitPlatformSpecificData(&cpus[0]); 
 }
 
-export int KeRegisterNewCpu() {
+export pageable int KeRegisterNewCpu() {
     int idx = num_cpus_reported_started++;
     ArchInitPlatformSpecificData(&cpus[idx]);
     return idx;

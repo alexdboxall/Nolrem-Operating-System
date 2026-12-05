@@ -25,7 +25,7 @@ struct gdt_ptr
 } __attribute__((packed));
 
 
-static struct gdt_entry x86CreateGdtEntry(size_t base, size_t limit, uint8_t access, uint8_t gran)
+static pageable struct gdt_entry x86CreateGdtEntry(size_t base, size_t limit, uint8_t access, uint8_t gran)
 {
 	return (struct gdt_entry) {
 		.base_low 			  = base & 0xFFFF, 
@@ -48,7 +48,7 @@ struct gdt
 	struct gdt_ptr ptr;
 };
 
-static struct gdt* x86GetGdt(void) {
+static pageable struct gdt* x86GetGdt(void) {
 	return KeGetCpu()->platform_specific->gdt;
 }
 
@@ -67,7 +67,7 @@ void x86LoadGdt(size_t gdtPtr) {
     );
 }
 
-void x86InitGdt(void) {
+pageable void x86InitGdt(void) {
 	platform_cpu_data_t* cpu_data = KeGetCpu()->platform_specific;
 
 	cpu_data->gdt = KeAllocPermanentHeap(sizeof(struct gdt));
@@ -89,7 +89,7 @@ void x86InitGdt(void) {
 	x86LoadGdt((size_t) &gdt->ptr);
 }
 
-uint16_t x86AddTssToGdt(struct tss* tss) {
+pageable uint16_t x86AddTssToGdt(struct tss* tss) {
 	struct gdt* gdt = x86GetGdt();
 	gdt->entries[5] = x86CreateGdtEntry((size_t) tss, sizeof(struct tss) - 1, 0x89, 0x0);
 	return 5 * 0x8;

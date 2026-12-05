@@ -35,7 +35,7 @@ void x86WriteCmos(uint8_t reg, uint8_t data) {
     KeReleaseSpinlock(&cmos_spinlock);
 } 
 
-void x86SetNmiEnable(bool enable) {
+pageable void x86SetNmiEnable(bool enable) {
     nmi_on = enable;
 
     /*
@@ -44,7 +44,7 @@ void x86SetNmiEnable(bool enable) {
     (void) x86ReadCmos(0x10);
 }
 
-void x86InitCmos(void) {
+pageable void x86InitCmos(void) {
     KeInitSpinlock(&cmos_spinlock);
     x86SetNmiEnable(true);
 }

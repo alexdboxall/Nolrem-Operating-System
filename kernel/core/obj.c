@@ -6,7 +6,7 @@
 
 static void(*objtype_cleanup_handlers[OBJ_MAX_TYPES])(void*);
 
-export void KeRegisterObjectType(uint8_t type, void(*cleanup_func)(void*)) {
+export pageable void KeRegisterObjectType(uint8_t type, void(*cleanup_func)(void*)) {
     objtype_cleanup_handlers[type] = cleanup_func;
 }
 

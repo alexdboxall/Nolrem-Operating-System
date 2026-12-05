@@ -75,7 +75,7 @@ static inline void VgaWaitVRetraceReset(void) {
     inb(VGA_INSTAT_READ);
 }
 
-void VgaInitPalette(void) {
+pageable void VgaInitPalette(void) {
     VgaWaitVRetraceReset();
     for (uint8_t i = 0; i < 16; i++) {
         outb(VGA_ATTR_INDEX, i);

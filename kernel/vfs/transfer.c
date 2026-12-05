@@ -55,7 +55,7 @@ static int KeCopyOutOfKernel(const void* kernel_addr, void* user_addr, size_t si
  * as part of a larger operation which fails, in which case the transfer can be
  * reverted so the larger operation can be retried correctly.
  */
-int KeRevertTransfer(struct transfer* untrusted, uint64_t amount) {
+pageable int KeRevertTransfer(struct transfer* untrusted, uint64_t amount) {
     untrusted->length_remaining += amount;
     untrusted->offset -= amount;
     untrusted->address = ((uint8_t*) untrusted->address) - amount;
@@ -110,7 +110,7 @@ export int KePerformTransfer(void* trusted, struct transfer* untrusted, uint64_t
     return 0;
 }  
 
-export int KeWriteStringToUsermode(const char* trusted_string, char* untrusted, uint64_t max_length) {
+export pageable int KeWriteStringToUsermode(const char* trusted_string, char* untrusted, uint64_t max_length) {
     struct transfer tr = KeCreateTransferWritingToUser(untrusted, max_length, 0);
     int result;
 
@@ -129,7 +129,7 @@ export int KeWriteStringToUsermode(const char* trusted_string, char* untrusted, 
     return KePerformTransfer(&zero, &tr, 1);
 }
 
-export int KeReadStringFromUsermode(char* trusted, const char* untrusted, uint64_t max_length) {
+export pageable int KeReadStringFromUsermode(char* trusted, const char* untrusted, uint64_t max_length) {
     struct transfer tr = KeCreateTransferReadingFromUser(untrusted, max_length, 0);
     size_t i = 0;
 
@@ -149,7 +149,7 @@ export int KeReadStringFromUsermode(char* trusted, const char* untrusted, uint64
     return 0;
 }
 
-export int KeWriteWordToUsermode(size_t* location, size_t value) {
+export pageable int KeWriteWordToUsermode(size_t* location, size_t value) {
     struct transfer io = KeCreateTransferWritingToUser(location, sizeof(size_t), 0);
     int res = KePerformTransfer(&value, &io, sizeof(size_t));
     if (io.length_remaining != 0) {
@@ -158,7 +158,7 @@ export int KeWriteWordToUsermode(size_t* location, size_t value) {
     return res;
 }
 
-export int KeWriteU64ToUsermode(uint64_t* location, uint64_t value) {
+export pageable int KeWriteU64ToUsermode(uint64_t* location, uint64_t value) {
     struct transfer io = KeCreateTransferWritingToUser(location, sizeof(uint64_t), 0);
     int res = KePerformTransfer(&value, &io, sizeof(uint64_t));
     if (io.length_remaining != 0) {
@@ -167,7 +167,7 @@ export int KeWriteU64ToUsermode(uint64_t* location, uint64_t value) {
     return res;
 }
 
-export int KeReadWordFromUsermode(size_t* location, size_t* output) {
+export pageable int KeReadWordFromUsermode(size_t* location, size_t* output) {
     struct transfer io = KeCreateTransferReadingFromUser(location, sizeof(size_t), 0);
     int res = KePerformTransfer(output, &io, sizeof(size_t));
     if (io.length_remaining != 0) {

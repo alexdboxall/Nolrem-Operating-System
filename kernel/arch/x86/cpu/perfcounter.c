@@ -32,7 +32,7 @@ static uint32_t cpu_khz = 0;
  * the way and the PIT counter is only read at the times that we want it to be.
  * Returns 0 if the answer doesn't look right.
  */
-static uint64_t x86MeasureTscHz(void) {
+static pageable uint64_t x86MeasureTscHz(void) {
     size_t flags = ArchLockToCpu();
 
     uint64_t pit_start = x86GetPitCounter();
@@ -60,7 +60,7 @@ static uint64_t x86MeasureTscHz(void) {
  * on a bit of luck with the cache, so it is a rough guide, so it is given to
  * the nearest megahertz.
  */
-static uint32_t x86EstimateCpuKhz(void) {
+static pageable uint32_t x86EstimateCpuKhz(void) {
     size_t flags = ArchLockToCpu();
 
     uint32_t trips = 1u << 10;
@@ -89,7 +89,7 @@ static uint32_t x86EstimateCpuKhz(void) {
     return (uint32_t) (((khz + 500) / 1000) * 1000);
 }
 
-void x86InitPerformanceCounter(void) {
+pageable void x86InitPerformanceCounter(void) {
     const char* how;
 
     uint64_t tsc_hz = x86HasTsc() ? x86MeasureTscHz() : 0;

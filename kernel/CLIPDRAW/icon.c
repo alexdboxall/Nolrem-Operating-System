@@ -85,6 +85,6 @@ static void CdCleanupIcon(void* _ico) {
     FreeHeap(ico);
 }
 
-void CdInitIconSubsystem(void) {
+pageable void CdInitIconSubsystem(void) {
     KeRegisterObjectType(OBJ_ICON, CdCleanupIcon);
 }

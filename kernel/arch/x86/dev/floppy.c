@@ -707,7 +707,7 @@ static const struct vnode_operations dev_ops = {
     .follow         = FloppyFollow,
 };
 
-static bool FloppyDetect(void) {
+static pageable bool FloppyDetect(void) {
     /*
      * Lowest bit of offset 0x10 into the BIOS Data Area tells us if the BIOS
      * detected any floppy drives.
@@ -755,7 +755,7 @@ void FloppyDriverThread(void* _flp) {
     }
 }
 
-void FloppyInit(void) {
+pageable void FloppyInit(void) {
     if (!FloppyDetect()) {
         return;
     }

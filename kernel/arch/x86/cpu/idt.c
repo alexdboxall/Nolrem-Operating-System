@@ -35,7 +35,7 @@ struct idt
 	struct idt_ptr ptr;
 };
 
-static void x86SetIdtEntry(struct idt* idt, int num, size_t isr_addr, uint8_t type)
+static pageable void x86SetIdtEntry(struct idt* idt, int num, size_t isr_addr, uint8_t type)
 {
 	idt->entries[num].isr_offset_low = (isr_addr & 0xFFFF);
 	idt->entries[num].isr_offset_high = (isr_addr >> 16) & 0xFFFF;
@@ -44,7 +44,7 @@ static void x86SetIdtEntry(struct idt* idt, int num, size_t isr_addr, uint8_t ty
 	idt->entries[num].type = type;
 }
 
-void x86LoadIdt(size_t idtPtr) {
+pageable void x86LoadIdt(size_t idtPtr) {
     __asm__ volatile (
         "lidt (%0)"
         :
@@ -53,7 +53,7 @@ void x86LoadIdt(size_t idtPtr) {
     );
 }
 
-void x86InitIdt(void) {
+pageable void x86InitIdt(void) {
 	platform_cpu_data_t* cpu_data = KeGetCpu()->platform_specific;
 
 	cpu_data->idt = KeAllocPermanentHeap(sizeof(struct idt));

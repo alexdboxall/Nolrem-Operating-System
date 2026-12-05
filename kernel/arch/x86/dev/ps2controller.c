@@ -58,7 +58,7 @@ static void Ps2ControllerWrite(uint8_t data) {
  * Core write-with-parameter: both bytes are always written, even if the
  * wait fails between them. Never return partway through this sequence.
  */
-static void Ps2ControllerWrite2(uint8_t data1, uint8_t data2) {
+static pageable void Ps2ControllerWrite2(uint8_t data1, uint8_t data2) {
     Ps2ControllerWrite(data1);
     if (Ps2Wait(true) != 0) {
         KeLogPrintf("  (retrying after wait timeout) param 0x%X\n", data2);
@@ -78,7 +78,7 @@ static int Ps2ControllerRead(uint8_t* out) {
     return 0;
 }
 
-void Ps2ControllerFlushOutputBuffer(void) {
+pageable void Ps2ControllerFlushOutputBuffer(void) {
     for (int i = 0; i < PS2_FLUSH_MAX_BYTES; ++i) {
         if (!(inb(0x64) & PS2_STATUS_BIT_OUT_FULL)) {
             return;
@@ -165,7 +165,7 @@ void Ps2ControllerEnableDevice(bool port2) {
     Ps2ControllerWrite(port2 ? 0xA8 : 0xAE);
 }
 
-int Ps2ControllerTestPort(bool port2) {
+pageable int Ps2ControllerTestPort(bool port2) {
     uint8_t result;
     Ps2ControllerWrite(port2 ? 0xA9 : 0xAB);
     if (Ps2ControllerRead(&result) != 0) {
@@ -178,7 +178,7 @@ int Ps2ControllerTestPort(bool port2) {
     return 0;
 }
 
-void Ps2ControllerSetIrqEnable(bool enable, bool port2) {
+pageable void Ps2ControllerSetIrqEnable(bool enable, bool port2) {
     uint8_t config = Ps2ControllerGetConfiguration();
 
     if (enable) {
@@ -190,7 +190,7 @@ void Ps2ControllerSetIrqEnable(bool enable, bool port2) {
     Ps2ControllerSetConfiguration(config);
 }
 
-void Ps2Init(void) {
+pageable void Ps2Init(void) {
     Ps2ControllerDisableDevice(false);
     Ps2ControllerDisableDevice(true);
     Ps2ControllerFlushOutputBuffer();

@@ -42,7 +42,7 @@ static int CdPaintBitmapPartialCallback(struct rect r, void* _ctxt, int rv, bool
     return rv;
 }
 
-export int CdPaintBitmapPartial(struct dc* dc, struct compat_bitmap* bitmap, struct point dest, struct rect src_rect) {
+export pageable int CdPaintBitmapPartial(struct dc* dc, struct compat_bitmap* bitmap, struct point dest, struct rect src_rect) {
     struct context ctxt;
     ctxt.dc = dc;
     ctxt.dest = dest;
@@ -66,7 +66,7 @@ export int CdPaintBitmapPartial(struct dc* dc, struct compat_bitmap* bitmap, str
     return retv;
 }
 
-export int CdPaintBitmap(struct dc* dc, struct compat_bitmap* bitmap, struct point dest) {
+export pageable int CdPaintBitmap(struct dc* dc, struct compat_bitmap* bitmap, struct point dest) {
     return CdPaintBitmapPartial(dc, bitmap, dest, (struct rect) {
         .x = 0, 
         .y = 0, 

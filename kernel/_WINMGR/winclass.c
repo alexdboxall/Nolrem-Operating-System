@@ -86,7 +86,7 @@ export struct window_class* WmOpenWindowClass(const char* _name) {
     return NULL;
 }
 
-void WmInitWindowClassSubsystem() {
+pageable void WmInitWindowClassSubsystem() {
     KeInitSpinlock(&winclass_lock);
     classes = NULL;
     WmCreateWindowClass(".DEFAULT", WmDefaultWindowProcedure, 0);

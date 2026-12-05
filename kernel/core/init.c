@@ -36,7 +36,7 @@
 
 #include <_test.h>
 
-export _Noreturn void KeInitKernelResidentPortion(void) {
+export pageable _Noreturn void KeInitKernelResidentPortion(void) {
     extern void CdInit();
     extern void WmInit();
     extern _Noreturn void WmMainloop();

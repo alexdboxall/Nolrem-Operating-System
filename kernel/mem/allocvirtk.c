@@ -6,8 +6,8 @@
 
 static struct virt_arena krnl_va;
 
-void KeInitKernelVirtArena(void) {
-    InitVirtArena(&krnl_va, ARCH_KRNL_VIRT_RANGE_BASE, ARCH_KRNL_VIRT_RANGE_BYTES);
+pageable void KeInitKernelVirtArena(void) {
+    KeInitVirtArena(&krnl_va, ARCH_KRNL_VIRT_RANGE_BASE, ARCH_KRNL_VIRT_RANGE_BYTES);
 }
 
 export size_t KeAllocVirt(size_t bytes) {

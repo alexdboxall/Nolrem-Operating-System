@@ -19,7 +19,7 @@ pageable size_t SysGetDesktopWindow(size_t, size_t, size_t, size_t) {
     return WmSysFoundWindow(WmSysRefWindow(WmGetDesktop()));
 }
 
-pageable size_t SysGetForegroundWindow(size_t, size_t, size_t, size_t) {
+size_t SysGetForegroundWindow(size_t, size_t, size_t, size_t) {
     if (KeIsOutOfMemory()) {
         KeSetLastUserError(ENOMEM);
         return 0;
@@ -31,7 +31,7 @@ pageable size_t SysGetForegroundWindow(size_t, size_t, size_t, size_t) {
     return WmSysFoundWindow(win);
 }
 
-pageable size_t SysGetRelatedWindow(size_t handle, size_t relation, size_t, size_t) {
+size_t SysGetRelatedWindow(size_t handle, size_t relation, size_t, size_t) {
     if (relation != WINDOW_PARENT && relation != WINDOW_FIRST_CHILD && relation != WINDOW_NEXT_SIBLING) {
         KeSetLastUserError(EINVAL);
         return 0;

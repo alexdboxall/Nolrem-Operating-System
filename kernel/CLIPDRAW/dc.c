@@ -138,7 +138,7 @@ void CdCleanupDc(void* _dc) {
     FreeHeap(dc);
 }
 
-void CdInitDcSubsystem(void) {
+pageable void CdInitDcSubsystem(void) {
     KeRegisterObjectType(OBJ_DC, CdCleanupDc);
 }
 

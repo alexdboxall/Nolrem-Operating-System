@@ -35,7 +35,7 @@ static void KeCleanupModule(void* _mod) {
     FreeHeap(mod);
 }
 
-void KeInitModule(void) {
+pageable void KeInitModule(void) {
     KeRegisterObjectType(OBJ_MODULE, KeCleanupModule);  
     KeInitSpinlock(&modlock); 
 }

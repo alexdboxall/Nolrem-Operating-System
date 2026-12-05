@@ -46,6 +46,6 @@ static void KeCleanupFile(void* _file) {
     FreeHeap(file);
 }
 
-void KeInitFile(void) {
+pageable void KeInitFile(void) {
     KeRegisterObjectType(OBJ_FILE, KeCleanupFile);
 }

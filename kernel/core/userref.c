@@ -16,11 +16,11 @@ static void KeCleanupUserRef(void* _ref) {
     KeFreeHeap(ref);
 }
 
-void KeInitUserRefType(void) {
+pageable void KeInitUserRefType(void) {
     KeRegisterObjectType(OBJ_USER_REF, KeCleanupUserRef);
 }
 
-export pageable struct user_obj_ref* KeCreateUserRef(void* obj) {
+export struct user_obj_ref* KeCreateUserRef(void* obj) {
     if (obj == NULL) {
         return NULL;
     }
@@ -50,7 +50,7 @@ export void KeMarkUserRefPermanent(struct user_obj_ref* ref) {
     ref->permanent = true;
 }
 
-export pageable int KeUserRef(struct user_obj_ref* ref) {
+export int KeUserRef(struct user_obj_ref* ref) {
     if (ref->permanent) {
         return 0;
     }
@@ -67,7 +67,7 @@ export pageable int KeUserRef(struct user_obj_ref* ref) {
     return retv;
 }
 
-export pageable int KeUserDeref(struct user_obj_ref* ref) {
+export int KeUserDeref(struct user_obj_ref* ref) {
     if (ref->permanent) {
         return 0;
     }

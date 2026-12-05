@@ -4,6 +4,7 @@
 #include <allocvirt.h>
 #include <heap.h>
 #include <vmm.h>
+#include <errno.h>
 #include <panic.h>
 
 /* 
@@ -20,15 +21,16 @@ struct virt_range {
     struct virt_range* next;
 };
  
-export void InitVirtArena(struct virt_arena* va, size_t start, size_t bytes) {
-    va->free_list_head = AllocVmmHeap(sizeof(struct virt_range));
+export pageable int KeInitVirtArena(struct virt_arena* va, size_t start, size_t bytes) {
+    va->free_list_head = KeAllocVmmHeap(sizeof(struct virt_range));
     if (va->free_list_head == NULL) {
-        KePanic(PANIC_OUT_OF_MEMORY);       /* boot time: an arena with nothing in it is useless */
+        return ENOMEM;
     }
     va->free_list_head->start_addr = start;
     va->free_list_head->pages = (bytes + PAGE_SIZE - 1) / PAGE_SIZE;
     va->free_list_head->next = NULL;
     InitSpinlock(&va->lock);
+    return 0;
 }
 
 /*
@@ -61,7 +63,7 @@ static size_t AllocVirtExImpl(struct virt_arena* va, size_t bytes, bool may_free
                     va->free_list_head = curr->next;
                 }
                 ReleaseSpinlock(&va->lock);
-                FreeVmmHeap(curr);
+                KeFreeVmmHeap(curr);
                 return retv;
 
             } else {
@@ -97,7 +99,7 @@ export void FreeVirtEx(struct virt_arena* va, size_t start_addr, size_t bytes) {
      * arena lock, not while holding it: if the VMM heap is full, growing it allocates from this arena
      * (VmmSpecialHeapGetMemory), which takes the arena lock, and we would be waiting on ourselves.
      */
-    struct virt_range* spare = AllocVmmHeap(sizeof(struct virt_range));
+    struct virt_range* spare = KeAllocVmmHeap(sizeof(struct virt_range));
 
     AcquireSpinlock(&va->lock);
 
@@ -115,15 +117,15 @@ export void FreeVirtEx(struct virt_arena* va, size_t start_addr, size_t bytes) {
         prev->pages += pages + curr->pages;
         prev->next = curr->next;
         ReleaseSpinlock(&va->lock);
-        FreeVmmHeap(curr);
-        if (spare != NULL) FreeVmmHeap(spare);
+        KeFreeVmmHeap(curr);
+        if (spare != NULL) KeFreeVmmHeap(spare);
         return;
     }
 
     if (merged_left) {
         prev->pages += pages;
         ReleaseSpinlock(&va->lock);
-        if (spare != NULL) FreeVmmHeap(spare);
+        if (spare != NULL) KeFreeVmmHeap(spare);
         return;
     }
 
@@ -131,7 +133,7 @@ export void FreeVirtEx(struct virt_arena* va, size_t start_addr, size_t bytes) {
         curr->start_addr = start_addr;
         curr->pages += pages;
         ReleaseSpinlock(&va->lock);
-        if (spare != NULL) FreeVmmHeap(spare);
+        if (spare != NULL) KeFreeVmmHeap(spare);
         return;
     }
 

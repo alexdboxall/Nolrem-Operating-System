@@ -12,7 +12,7 @@ static const ke_syscall_handler_t cd_syscall_table[] = {
  * Hands CLIPDRAW's system calls to the kernel. Everything else about them (the
  * numbers, the prototypes, this table) comes from CD_SYSCALLS in syscall.h.
  */
-void CdInitSyscalls(void) {
+pageable void CdInitSyscalls(void) {
     KeRegisterSyscallRange(SYSCALL_RANGE_CD, cd_syscall_table,
                            sizeof(cd_syscall_table) / sizeof(cd_syscall_table[0]));
 }

@@ -15,7 +15,7 @@
 #define ICW1_INIT       0x10
 #define ICW4_8086       0x01
 
-static void x86IoWait(void) {
+static pageable void x86IoWait(void) {
     x86IoDelay();
 }
 
@@ -42,7 +42,7 @@ bool x86IsIrqPending(int irq) {
 * use interrupts 0 through 15, which isn't very good as it conflicts with the
 * interrupt numbers for the CPU exceptions. 
 */
-static void x86RemapPic(int offset) {
+static pageable void x86RemapPic(int offset) {
     uint8_t mask1 = inb(PIC1_DATA);
     uint8_t mask2 = inb(PIC2_DATA);
 
@@ -72,7 +72,7 @@ static void x86RemapPic(int offset) {
  * Set which IRQ numbers are disabled. `disabled_irqs` is a bitfield, with a set
  * bit indicating a disabled IRQ line. 0x0000 enables all, 0xFFFF disables all.
  */
-void x86DisablePicLines(uint16_t disabled_irqs) {
+pageable void x86DisablePicLines(uint16_t disabled_irqs) {
     static uint16_t prev = 0xFFFF;
     if (prev != disabled_irqs) {
         outb(PIC1_DATA, disabled_irqs & 0xFF);
@@ -81,7 +81,7 @@ void x86DisablePicLines(uint16_t disabled_irqs) {
     }
 }
 
-void x86InitPic(void) {
+pageable void x86InitPic(void) {
     x86RemapPic(PIC_IRQ_BASE);
     x86DisablePicLines(0x0000);
 }

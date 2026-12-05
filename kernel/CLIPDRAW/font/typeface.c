@@ -484,7 +484,7 @@ static void CdCleanupFont(void* _fn) {
     FreeHeap(fn);
 }
 
-void CdInitTypefaceSubsystem(void) {
+pageable void CdInitTypefaceSubsystem(void) {
     KeRegisterObjectType(OBJ_TYPEFACE, CdCleanupTypeface);
     KeRegisterObjectType(OBJ_FONT, CdCleanupFont);
 

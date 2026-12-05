@@ -61,12 +61,12 @@ _Static_assert(CPZ_ENTRY_END < (1 << 3), "types are 3 bits");
 #define ENTRY_TYPE(e)       ((unsigned) ((e) >> 29))
 #define ENTRY_OFFSET(e)     ((size_t) ((e) & 0x1FFFFFFFu))
 
-static uint32_t KeLoadLE32(const uint8_t* p) {
+static pageable uint32_t KeLoadLE32(const uint8_t* p) {
     return (uint32_t) p[0] | ((uint32_t) p[1] << 8) | ((uint32_t) p[2] << 16) | ((uint32_t) p[3] << 24);
 }
 
 /* On success: 'pages' pages in the table and the original is 'size' bytes long (<= pages * 4096). */
-static int KeCpzParseHeader(const uint8_t header[CPZ_HEADER_SIZE], size_t* pages, size_t* size) {
+static pageable int KeCpzParseHeader(const uint8_t header[CPZ_HEADER_SIZE], size_t* pages, size_t* size) {
     if (header[0] != 'C' || header[1] != 'P' || header[2] != 'Z' || header[3] != 0) {
         return EINVAL;
     }
@@ -85,13 +85,13 @@ static size_t KeCpzTableBytes(size_t pages) {
 }
 
 /* The table is little-endian on disk; this converts what was just read, in place. */
-static void KeCpzLoadTable(uint32_t* table, size_t pages) {
+static pageable void KeCpzLoadTable(uint32_t* table, size_t pages) {
     for (size_t i = 0; i <= pages; ++i) {
         table[i] = KeLoadLE32((const uint8_t*) &table[i]);
     }
 }
 
-static int KeCpzValidateTable(const uint32_t* table, size_t pages) {
+static pageable int KeCpzValidateTable(const uint32_t* table, size_t pages) {
     if (pages == 0) {
         return EINVAL;
     }
@@ -159,7 +159,7 @@ static void KeCleanupCpzImage(void* _img) {
     FreeHeap(img);
 }
 
-void KeInitCpzImages(void) {
+pageable void KeInitCpzImages(void) {
     KeRegisterObjectType(OBJ_CPZ_INST, KeCleanupCpzImage);
 }
 
@@ -404,7 +404,7 @@ static int KeCpzDecodePage(struct file* file, const struct cpz_page* page, uint8
  * read's error: a file that could not be read is NOT "not CPZ", and the caller must not go on to treat it as plain data.
  * A file shorter than 3 bytes is simply not CPZ. This says nothing about whether the rest is sound: KeOpenCpzImage() decides that.
  */
-export int KeCheckCpzSignature(struct file* file, bool* is_cpz) {
+export pageable int KeCheckCpzSignature(struct file* file, bool* is_cpz) {
     uint8_t sig[3] = { 0, 0, 0 };
     *is_cpz = false;
     if (file == NULL) {
@@ -418,7 +418,7 @@ export int KeCheckCpzSignature(struct file* file, bool* is_cpz) {
     return 0;
 }
 
-export struct cpz_image* KeOpenCpzImage(struct file* file) {
+export pageable struct cpz_image* KeOpenCpzImage(struct file* file) {
     if (file == NULL) {
         return NULL;
     }
@@ -520,7 +520,7 @@ static int KeCpzReload(size_t frame, struct virt_loader* vr, struct page_origin*
     return res;
 }
 
-export void* KeAllocCompressedFileMemory(struct cpz_image* image, size_t offset, size_t bytes, int flags) {
+export pageable void* KeAllocCompressedFileMemory(struct cpz_image* image, size_t offset, size_t bytes, int flags) {
     if (image == NULL || bytes == 0 || offset % PAGE_SIZE != 0) {
         return NULL;
     }

@@ -48,7 +48,7 @@ static void CdCleanupCursor(void* _cur) {
     FreeHeap(cur);
 }
 
-struct cursor* CdCreateCursor(void* file_data, size_t length) {
+pageable struct cursor* CdCreateCursor(void* file_data, size_t length) {
     struct cursor* cur = AllocHeap(sizeof(struct cursor));
     if (cur == NULL) {
         return NULL;
@@ -403,7 +403,7 @@ export int CdSetStandardCursor(int index) {
     return CdSetCursor(standard_cursor, (size_t) index);
 }
 
-void CdInitMouseSubsystem(void) {
+pageable void CdInitMouseSubsystem(void) {
     KeInitSpinlock(&video_lock);
     KeRegisterObjectType(OBJ_CURSOR, CdCleanupCursor);
     standard_cursor = CdCreateCursor(standard_mouse_file, sizeof(standard_mouse_file));

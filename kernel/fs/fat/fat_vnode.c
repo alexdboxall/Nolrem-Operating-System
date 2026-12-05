@@ -260,7 +260,7 @@ int FatMountCreator(struct file* raw_device, struct file** out) {
     return 0;
 }
 
-void FatInit(void) {
+pageable void FatInit(void) {
     int res = KeRegisterFilesystem("fat", FatMountCreator);
     if (res != 0) {
         KeLogPrintf("[fat]: couldn't register the filesystem (error %d)\n", res);

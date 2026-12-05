@@ -15,7 +15,7 @@ static void CdCleanupBrush(void* _br) {
     FreeHeap(br);
 }
 
-static struct brush* CdCreateBrush(colour_t primary, colour_t secondary, uint8_t* pattern, int type) {
+static pageable struct brush* CdCreateBrush(colour_t primary, colour_t secondary, uint8_t* pattern, int type) {
     struct brush* br = AllocHeap(sizeof(struct brush));
     if (br == NULL) {
         return NULL;
@@ -49,7 +49,7 @@ export struct brush* CdCopyBrush(struct brush* old_br) {
     return br;
 }
 
-export struct brush* CdCreatePatternedBrush(colour_t primary, colour_t secondary, int pattern) {
+export pageable struct brush* CdCreatePatternedBrush(colour_t primary, colour_t secondary, int pattern) {
     if (pattern < 0 || pattern >= BRUSH_PATTERN_CUSTOM) {
         return NULL;
     }
@@ -154,7 +154,7 @@ export struct user_obj_ref* CdGetStockBrushHandle(int type) {
     }
 }
 
-export struct user_obj_ref* CdFindStockBrushHandle(struct brush* br) {
+export pageable struct user_obj_ref* CdFindStockBrushHandle(struct brush* br) {
     for (int i = 0; i < NUM_STOCK_BRUSHES; ++i) {
         if (stock_brushes[i] == br) {
             return stock_brush_handles[i];
@@ -172,7 +172,7 @@ export bool CdIsStockBrush(struct brush* br) {
     return false;
 }
 
-void CdInitBrushSubsystem(void) {
+pageable void CdInitBrushSubsystem(void) {
     KeRegisterObjectType(OBJ_BRUSH, CdCleanupBrush);
     stock_brushes[STOCK_BRUSH_BLACK] = CdCreateSolidBrush(BlackColour());
     stock_brushes[STOCK_BRUSH_WHITE] = CdCreateSolidBrush(WhiteColour());

@@ -31,3 +31,5 @@ uint16_t KeOmfRead16LE(struct open_mapped_file* omf);
 uint32_t KeOmfRead32LE(struct open_mapped_file* omf);
 uint16_t KeOmfRead16AndAdvanceLE(struct open_mapped_file* omf);
 uint32_t KeOmfRead32AndAdvanceLE(struct open_mapped_file* omf);
+
+int KeOmfCopyOut(struct open_mapped_file* omf, uint8_t* out, size_t bytes);

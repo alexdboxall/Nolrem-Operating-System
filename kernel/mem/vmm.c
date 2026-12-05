@@ -735,6 +735,7 @@ int KeRelocatableReload(size_t frame, struct virt_loader* vr, struct page_origin
 
     /* TODO: now need to process relocations */
     struct module* origin_module = ctxt->origin_module;
+    (void) origin_module;
     
     VmmUnmapFrame(virt);
     return 0;

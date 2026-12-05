@@ -137,26 +137,6 @@ export int KeOmfCopyOut(struct open_mapped_file* omf, uint8_t* out, size_t bytes
     return 0;
 }
 
-    KeOmfCopyOut(&fn->tf->omf, out, bytes_required);
-
-export int KeOmfCopyOut(struct open_mapped_file* omf, uint8_t* out, size_t bytes) {
-    if (omf->error) {
-        return EBADF;
-    }
-
-    if (omf->cursor > omf->len || bytes > omf->len - omf->cursor) {
-        omf->error = true;
-        return EFAULT;
-    }
-
-    if (bytes > 0) {
-        memcpy(out, AddVoidPtr(omf->ptr, omf->cursor), bytes);
-        omf->cursor += bytes;
-    }
-
-    return 0;
-}
-
 export pageable uint8_t KeOmfRead8(struct open_mapped_file* omf) {
     if (omf->error || omf->cursor >= omf->len) {
         omf->error = true;

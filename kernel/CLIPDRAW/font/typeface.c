@@ -539,8 +539,8 @@ export int CdGetTextLineBounds(struct font* fn, const char* str, struct point pt
     int hz_mode = flags & 0b110000;
 
     struct font_metrics fm = CdGetTypefaceMetrics(fn);
-    uint16_t lineheight_px = fm->lineheight_px;
-    uint16_t ascend_px = fm->ascend_px;
+    uint16_t lineheight_px = fm.lineheight_px;
+    uint16_t ascend_px = fm.ascend_px;
 
     int width_so_far = 0;
     int written = 0;
@@ -548,16 +548,16 @@ export int CdGetTextLineBounds(struct font* fn, const char* str, struct point pt
     struct point bottomright;
     bool any = false;
     uint32_t next_c = 0;
-    for (int i = 0; text[i]; ++i) {
+    for (int i = 0; str[i]; ++i) {
         uint32_t cc;
         int decode_retv = CdDecodeCharacter(&i, &cc, str, use_utf8);
         if (decode_retv != 0) {
             return decode_retv;
         }
-
+        uint32_t c;
         if (use_kern) {
             /* We've already advanced i, so this is the next char */
-            if (text[i] == 0) {
+            if (str[i] == 0) {
                 /* End of string */
                 use_kern = false;
                 
@@ -589,16 +589,31 @@ export int CdGetTextLineBounds(struct font* fn, const char* str, struct point pt
 
         uint16_t width_px = gd.width_px;
         uint16_t height_px = gd.height_px;
-        uint16_t advance = gd.advance_px;
+        uint16_t advance = gd.advance;
         if (use_kern && next_c != 0) {
-            int kern = int CdGetKern(fn, c, next_c);
+            int kern = CdGetKern(fn, c, next_c);
             advance += kern;
         }
 
+        (void) width_px;
+        (void) height_px;
+        (void) any;
+        (void) bottomright;
+        (void) topleft;
+        (void) width_so_far;
+        (void) ascend_px;
+        (void) lineheight_px;
+        (void) hz_mode;
+        (void) vt_mode;
+        (void) use_leading;
+        (void) stopmode;
+        (void) max_width;
+        (void) interchar_spacing_addon;
 
         // TODO:
     }
     *chars_drawn = written;
+    return 0;
 }
 
 static void CdCleanupTypeface(void* _tf) {

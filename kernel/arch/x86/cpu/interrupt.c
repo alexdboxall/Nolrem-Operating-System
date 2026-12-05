@@ -1,6 +1,8 @@
 
 #include <common.h>
 #include <log.h>
+#include <arch.h>
+#include <thread.h>
 #include <machine/x86.h>
 #include <interrupt.h>
 #include <vmm.h>

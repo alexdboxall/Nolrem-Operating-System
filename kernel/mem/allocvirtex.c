@@ -44,7 +44,7 @@ export pageable int KeInitVirtArena(struct virt_arena* va, size_t start, size_t 
  * valid list entry: nothing can be allocated from it, and when the range that
  * was handed out is freed again, FreeVirtEx merges it straight back into it.
  */
-static size_t AllocVirtExImpl(struct virt_arena* va, size_t bytes, bool may_free_node) {
+static size_t KeAllocVirtExImpl(struct virt_arena* va, size_t bytes, bool may_free_node) {
     size_t pages = (bytes + PAGE_SIZE - 1) / PAGE_SIZE;
 
     AcquireSpinlock(&va->lock);
@@ -81,23 +81,26 @@ static size_t AllocVirtExImpl(struct virt_arena* va, size_t bytes, bool may_free
     return 0; // no range large enough
 }
 
-export size_t AllocVirtEx(struct virt_arena* va, size_t bytes) {
-    return AllocVirtExImpl(va, bytes, true);
+export size_t KeAllocVirtEx(struct virt_arena* va, size_t bytes) {
+    return KeAllocVirtExImpl(va, bytes, true);
 }
 
 /* For the VMM heap's grow callback only: never touches the VMM heap, see above. */
-export size_t AllocVirtExNoHeap(struct virt_arena* va, size_t bytes) {
-    return AllocVirtExImpl(va, bytes, false);
+export size_t KeAllocVirtExNoHeap(struct virt_arena* va, size_t bytes) {
+    return KeAllocVirtExImpl(va, bytes, false);
 }
 
 /* Used for dynamic libraries - where a process will attempt to acquire the same range that an existing DLL is already
  * loaded at so it doesn't need to rebase a new copy
  */
 export int KeAllocParticularVirtRange(struct virt_arena* va, size_t start, size_t bytes) {
+    (void) va;
+    (void) start;
+    (void) bytes;
     return EALREADY;    /* already partially or fully taken */
 }
 
-export void FreeVirtEx(struct virt_arena* va, size_t start_addr, size_t bytes) {
+export void KeFreeVirtEx(struct virt_arena* va, size_t start_addr, size_t bytes) {
     size_t pages = (bytes + PAGE_SIZE - 1) / PAGE_SIZE;
     size_t end_addr = start_addr + pages * PAGE_SIZE;
 

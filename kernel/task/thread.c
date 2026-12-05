@@ -4,6 +4,7 @@
 #include <scheduler.h>
 #include <heap.h>
 #include <vmm.h>
+#include <errno.h>
 #include <arch.h>
 #include <log.h>
 
@@ -178,5 +179,5 @@ void KeProcessResumeHighSide(size_t old_kernel_resume_esp) {
 
 int KeCallOnLowSide(void(*entry)(void*), void* ctxt) {
 	struct thread* thr = KeGetCurrentThread();
-	return ArchCallonLowSide(entry, thr->recent_user_stack, ctxt, thr);
+	return ArchCallOnLowSide(entry, thr->recent_user_stack, ctxt, thr);
 }

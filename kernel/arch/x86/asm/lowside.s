@@ -15,7 +15,7 @@ ArchCallOnLowSide:
 	mov edx, [esp + 4 * 4 + 12]	; Context
 	mov esi, [esp + 4 * 4 + 16]	; Current thr
 	
-	push dword ptr [esi + 8]	; old kernel stack top
+	push dword [esi + 8]		; old kernel stack top
 
 	; after the IRETD, the kernel stack will be the same as it is here
 	; we want the stack to go back to this afterward
@@ -55,8 +55,8 @@ ArchLowSideEntry:
 	push edx
 	call ebx
 	add esp, 4
-	int 0x61		; return to high side
-	jmp $
+	int 0x61		; return to high side (should never return)
+	int3			; die
 
 section .text
 
@@ -67,13 +67,14 @@ section .text
 global ArchResumeHighSide
 ArchResumeHighSide:
 	mov ebx, [esp + 4]		; EBX = curr thread
-	mov eax, [esp + 8]		; EAX = retv
+	mov edi, [esp + 8]		; EDI = retv (can't be in EAX yet due to the `CALL`)
 	mov esp, [ebx + 8]		; ESP = kernel_stack_top
 
 	; old kernel stack top acts is next on stack, acts as arg.
 	call KeProcessResumeHighSide
 	add esp, 4
 
+	mov eax, edi			; move return value over now that EAX is safe to use
 	pop ebp
 	pop edi
 	pop esi

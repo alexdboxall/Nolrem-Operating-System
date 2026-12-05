@@ -5,6 +5,7 @@
 #include <string.h>
 #include <log.h>
 #include <errno.h>
+#include <arch.h>
 #include "winmgr_internal.h"
 #include "../CLIPDRAW/api.h"
 
@@ -58,7 +59,7 @@ export bool WmIsKernelAddress(size_t addr) {
 export int WmDispatchMessage(struct msg msg) {
     WmLock();
     struct window* win = msg.win;
-    bool remote = win->app != WmGetCurrentApp();
+    bool remote = win->app != WmGetAppObjForProcess();
     winproc_t proc = win->winclass->proc;
     WmUnlock();
     if (WmIsKernelAddress((size_t) proc)) {

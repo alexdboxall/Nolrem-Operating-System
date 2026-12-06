@@ -76,7 +76,7 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
     thr->idling = false;
     thr->irq_disable_counter = 2;   /* BeginThread does TWO pops to IF state */
     thr->saved_interrupt_enabled = true;
-	KeInitStaticMutex(thr->termination_wait_gate);
+	KeInitStaticMutex(&thr->termination_wait_gate);
     
     if (vas != KeGetKernelVas()) {
 		/* Set up the user stack - but we don't use it yet as all user threads start in kernel mode. */
@@ -144,6 +144,20 @@ static void KeCleanupThread(void* _thr) {
     FreeHeap(thr);
 }
 
+export int KeWaitForThreadTermination(struct thread* thr, int64_t timeout) {
+	/* caller needs to already own a ref to `thr`. which it must, otherwise how did it get `thr`? */
+	
+	/* we've got the ref now, so the thread can't be 'deleted', but it might have terminated */
+	int res = KeAcquireMutex(&thr->termination_wait_gate, timeout);
+	if (res == 0) {
+		/* The thread terminated, or was already terminated! Release so someone else can pass the gate. */
+		KeReleaseMutex(&thr->termination_wait_gate);
+		return 0;
+	} else {
+		return res;
+	}
+}
+
 export int KeTerminateThread(struct thread* thr) {
 	KeAcquireScheduler();
 	if (thr->state == THREAD_STATE_TERMINATED) {
@@ -156,18 +170,25 @@ export int KeTerminateThread(struct thread* thr) {
 		return 0;
 	}
 	if (thr != KeGetCurrentThread()) {
+		/* It might be blocked in the kernel for kernel stuff. We can't just rip that out and terminate non-gracefully.
+		 * Instead, force wake it, and then next time it is 'safe' it will check the TF_MARKED_TERMINATION flag and stop. */
 		if (thr->state == THREAD_STATE_BLOCKED) {
-			goto terminate_now;
-		} else {
-			thr->flags |= TF_MARKED_TERMINATION;
-			KeReleaseScheduler();
-			return 0;
+			KeUnblockThread(thr, EINTR);
 		}
+		thr->flags |= TF_MARKED_TERMINATION;
+		KeReleaseScheduler();
+		return 0;
 	}
 	KeBlockThread();
-terminate_now:
 	thr->state = THREAD_STATE_TERMINATED;		/* KeBlockThread sets to THREAD_STATE_BLOCKED, overwrite that */ 
+	if (thr->waiting_sem_or_clot != NULL) {
+        KeCancelSems(thr);
+    }
+    if (thr->wakeup_time_ns != 0) {
+        KeCancelTimer(thr);
+    }
 	KeReleaseMutex(&thr->termination_wait_gate);
+	/* actually, a lot of the cleanup can move here - the real CleanupThread is really just to cleanup things that might be waiting for it - all the 'big' data can go now */
 	KeDerefObject(thr);							/* the one that was created in KeCreateThread! */
 												/* TODO: if this reaches 0, somehow can we do the cleanup outside the scheduler lock? the problem is after KeReleaseScheduler the thread
 												   is terminated. maybe could push to a queue and someone else does it? */

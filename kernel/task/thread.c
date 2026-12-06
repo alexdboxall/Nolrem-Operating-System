@@ -129,19 +129,17 @@ export void KeSetThreadPriority(struct thread* thr, uint8_t priority) {
 
 static void KeCleanupThread(void* _thr) {
     struct thread* thr = _thr;
-	/* TODO: cleanup everything else */
-	/*		 
-	- (later) remove process reference
-	- break any sem waits
-	- break any timer waits
-	*/
+    FreeHeap(thr);
+}
+
+/* called by mainloop thr on SYSMSG_THREAD_TERM */
+void KeCleanupTerminatedThread(struct thread* thr) {
 	KeDerefObject(thr->vas);
 	if (thr->user_stack_base != 0) {
 		KeFreeMemory(thr->user_stack_base);
 	}
-	
-	/* TODO: push to some other thread (low priority bg? mainloop?) to kill the stack */
-    FreeHeap(thr);
+	/* TODO: bye-bye kernel stack too */
+	KeDerefObject(thr);		/* the one added on KeCreateThread */
 }
 
 export int KeWaitForThreadTermination(struct thread* thr, int64_t timeout) {
@@ -200,15 +198,8 @@ export int KeTerminateThread(struct thread* thr) {
 	KeBlockThread();
 	thr->flags &= ~TF_MARKED_TERMINATION;
 	thr->state = THREAD_STATE_TERMINATED;		/* KeBlockThread sets to THREAD_STATE_BLOCKED, overwrite that */ 
-	if (thr->waiting_sem_or_clot != NULL) {
-        KeCancelSems(thr);
-    }
-    if (thr->wakeup_time_ns != 0) {
-        KeCancelTimer(thr);
-    }
+	/* send SYSMSG_THREAD_TERM */
 	KeReleaseMutex(&thr->termination_wait_gate);
-	/* actually, a lot of the cleanup can move here - the real CleanupThread is really just to cleanup things that might be waiting for it - all the 'big' data can go now */
-	KeDerefObject(thr);							/* the one that was created in KeCreateThread! */
 												/* TODO: if this reaches 0, somehow can we do the cleanup outside the scheduler lock? the problem is after KeReleaseScheduler the thread
 												   is terminated. maybe could push to a queue and someone else does it? */
 	KeReleaseScheduler();

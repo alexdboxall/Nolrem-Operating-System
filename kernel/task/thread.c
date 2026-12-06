@@ -76,6 +76,7 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
     thr->idling = false;
     thr->irq_disable_counter = 2;   /* BeginThread does TWO pops to IF state */
     thr->saved_interrupt_enabled = true;
+	KeInitStaticMutex(thr->termination_wait_gate);
     
     if (vas != KeGetKernelVas()) {
 		/* Set up the user stack - but we don't use it yet as all user threads start in kernel mode. */
@@ -143,23 +144,35 @@ static void KeCleanupThread(void* _thr) {
     FreeHeap(thr);
 }
 
-export int KeTerminateThread(void) {
+export int KeTerminateThread(struct thread* thr) {
 	KeAcquireScheduler();
-	struct thread* thr = KeGetCurrentThread();
+	if (thr->state == THREAD_STATE_TERMINATED) {
+		KeReleaseScheduler();
+		return EALREADY;
+	}
 	if (thr->flags & TF_DELAY_TERMINATE) {
 		thr->flags |= TF_MARKED_TERMINATION;
 		KeReleaseScheduler();
-		return;
+		return 0;
+	}
+	if (thr != KeGetCurrentThread()) {
+		if (thr->state == THREAD_STATE_BLOCKED) {
+			goto terminate_now;
+		} else {
+			thr->flags |= TF_MARKED_TERMINATION;
+			KeReleaseScheduler();
+			return 0;
+		}
 	}
 	KeBlockThread();
+terminate_now:
 	thr->state = THREAD_STATE_TERMINATED;		/* KeBlockThread sets to THREAD_STATE_BLOCKED, overwrite that */ 
+	KeReleaseMutex(&thr->termination_wait_gate);
 	KeDerefObject(thr);							/* the one that was created in KeCreateThread! */
 												/* TODO: if this reaches 0, somehow can we do the cleanup outside the scheduler lock? the problem is after KeReleaseScheduler the thread
 												   is terminated. maybe could push to a queue and someone else does it? */
 	KeReleaseScheduler();
-	while (true) {
-		;
-	}
+	return 0;
 }
 
 void KeStartDelayTermination(void) {

@@ -134,6 +134,7 @@ static void KeCleanupThread(void* _thr) {
 
 /* called by mainloop thr on SYSMSG_THREAD_TERM */
 void KeCleanupTerminatedThread(struct thread* thr) {
+	assert(thr != KeGetCurrentThread());
 	KeDerefObject(thr->vas);
 	if (thr->user_stack_base != 0) {
 		KeFreeMemory(thr->user_stack_base);

@@ -125,7 +125,23 @@ export void KeSetThreadPriority(struct thread* thr, uint8_t priority) {
 
 static void KeCleanupThread(void* _thr) {
     struct thread* thr = _thr;
+	/* TODO: cleanup everything else */
+	/* TODO: push to some other thread (low priority bg? mainloop?) to kill the stack */
     FreeHeap(thr);
+}
+
+export int KeTerminateThread(void) {
+	KeAcquireScheduler();
+	struct thread* thr = KeGetCurrentThread();
+	if (thr->flags & TF_DELAY_TERMINATE) {
+		thr->flags |= TF_MARKED_TERMINATION;
+	}
+	KeBlockThread();
+	KeDerefObject(thr);		/* the one that was created in KeCreateThread! */
+	KeReleaseScheduler();
+	while (true) {
+		;
+	}
 }
 
 void KeStartDelayTermination(void) {
@@ -142,11 +158,12 @@ void KeEndDelayTermination(void) {
     /* TODO: probably some process-side things too once that's implemented */
     struct thread* thr = KeGetCurrentThread();
     thr->flags &= ~TF_DELAY_TERMINATE;
-    if (thr->flags & TF_MARKED_TERMINATION) {
-        // TODO: terminate however that's done
-    }
+    bool terminate_now = !!(thr->flags & TF_MARKED_TERMINATION);
     KeDerefObject(thr);
     KeReleaseScheduler();
+	if (terminate_now) {
+		KeTerminateThread();
+	}
 }
 
 pageable void KeInitThread(void) { 

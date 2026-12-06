@@ -18,5 +18,5 @@ struct userside_process_block {
     struct uapp* app;
     struct uobj_node* open_uobjs;
     struct spinlock lock;
-    
 };
+

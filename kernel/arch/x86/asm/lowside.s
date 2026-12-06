@@ -20,9 +20,14 @@ ArchCallOnLowSide:
 	; after the IRETD, the kernel stack will be the same as it is here
 	; we want the stack to go back to this afterward
 	mov eax, esp
-	push eax
+
+	push ecx	;preserve
+	push edx	;preserve
+	push eax	;arg 
 	call KeRegisterLowSideEntry
-	add esp, 4
+	add esp, 4	;arg
+	pop edx		;restore
+	pop ecx		;restore
 	test eax, eax
 	jnz short .fail
 

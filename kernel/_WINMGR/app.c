@@ -94,7 +94,6 @@ static void WmCheckGenerateSynthMessages(struct app* app) {
     struct window* win = app->win_list_head;
     while (win) {
         if (WmCheckIfPaintRequired(win)) {
-            KeLogPrintf("Dispatching WM_PAINT (WmCheckGenerateSynthMessages)...\n");
             WmUnlock();
             WmDispatchMessage((struct msg) {
                 .win = win,

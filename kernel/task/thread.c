@@ -154,17 +154,17 @@ pageable void KeInitThread(void) {
 }
 
 int KeRegisterLowSideEntry(size_t kernel_resume_esp) {
+    size_t kstack_remaining = KeGetCurrentThreadKernelStackRemaining();
+	if (kstack_remaining < KSTACK_MIN_REMAINING_ON_LOW_RECURSION) {
+		return ENOMEM;
+	}
 	struct thread* thr = KeGetCurrentThread();
-	thr->kernel_stack_top = kernel_resume_esp;
-	if (thr->low_side_recursion_count < 8) {
+    if (thr->low_side_recursion_count < 8) {
 		thr->low_side_recursion_count++;
 	} else {
 		return EOVERFLOW;
 	}
-	size_t kstack_remaining = KeGetCurrentThreadKernelStackRemaining();
-	if (kstack_remaining < KSTACK_MIN_REMAINING_ON_LOW_RECURSION) {
-		return ENOMEM;
-	}
+	thr->kernel_stack_top = kernel_resume_esp;
 	return 0;
 }
 
@@ -172,6 +172,7 @@ void KeProcessResumeHighSide(size_t old_kernel_resume_esp) {
 	struct thread* thr = KeGetCurrentThread();
     if (thr->low_side_recursion_count == 0) {
         // TODO: panic
+        return;
     }
 	thr->kernel_stack_top = old_kernel_resume_esp;
 	thr->low_side_recursion_count--;
@@ -179,5 +180,10 @@ void KeProcessResumeHighSide(size_t old_kernel_resume_esp) {
 
 int KeCallOnLowSide(void(*entry)(void*), void* ctxt) {
 	struct thread* thr = KeGetCurrentThread();
+    if (KeGetCurrentVas() == KeGetKernelVas()) {
+        /* Require that we have a user VAS - otherwise `recent_user_stack` not 
+         * initialised. */
+        return EINVAL;
+    }
 	return ArchCallOnLowSide(entry, thr->recent_user_stack, ctxt, thr);
 }

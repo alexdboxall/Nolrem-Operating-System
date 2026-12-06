@@ -278,6 +278,10 @@ static void WmProcessMessage(struct msg msg) {
     case SYSMSG_MOUSEEVENT:
         WmHandleMouse(msg.rect_arg.x, msg.rect_arg.y, msg.i_arg);
         break;
+
+    case SYSMSG_THREAD_TERM:
+        KeCleanupTerminatedThread((struct thread*) msg.p_arg);
+        break;
     }
 }
 

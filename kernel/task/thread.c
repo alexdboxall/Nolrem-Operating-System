@@ -30,6 +30,7 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
     }
     KeInitObject(thr, OBJ_THREAD);
 
+	KeRefObject(vas);
     thr->vas = vas;
 
     if (entry == NULL) {
@@ -55,6 +56,7 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
         }
         if (kernel_stack_bottom == 0) {
             FreeHeap(thr);
+			KeDerefObject(vas);
             return NULL;
         }
 		thr->kernel_stack_base = kernel_stack_bottom;
@@ -89,6 +91,7 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
                 }
             }
             FreeHeap(thr);
+			KeDerefObject(vas);
             return NULL;
         }
     }
@@ -126,6 +129,16 @@ export void KeSetThreadPriority(struct thread* thr, uint8_t priority) {
 static void KeCleanupThread(void* _thr) {
     struct thread* thr = _thr;
 	/* TODO: cleanup everything else */
+	/*		 
+	- (later) remove process reference
+	- break any sem waits
+	- break any timer waits
+	*/
+	KeDerefObject(thr->vas);
+	if (thr->user_stack_base != 0) {
+		KeFreeMemory(thr->user_stack_base);
+	}
+	
 	/* TODO: push to some other thread (low priority bg? mainloop?) to kill the stack */
     FreeHeap(thr);
 }
@@ -135,9 +148,14 @@ export int KeTerminateThread(void) {
 	struct thread* thr = KeGetCurrentThread();
 	if (thr->flags & TF_DELAY_TERMINATE) {
 		thr->flags |= TF_MARKED_TERMINATION;
+		KeReleaseScheduler();
+		return;
 	}
 	KeBlockThread();
-	KeDerefObject(thr);		/* the one that was created in KeCreateThread! */
+	thr->state = THREAD_STATE_TERMINATED;		/* KeBlockThread sets to THREAD_STATE_BLOCKED, overwrite that */ 
+	KeDerefObject(thr);							/* the one that was created in KeCreateThread! */
+												/* TODO: if this reaches 0, somehow can we do the cleanup outside the scheduler lock? the problem is after KeReleaseScheduler the thread
+												   is terminated. maybe could push to a queue and someone else does it? */
 	KeReleaseScheduler();
 	while (true) {
 		;
@@ -159,7 +177,7 @@ void KeEndDelayTermination(void) {
     struct thread* thr = KeGetCurrentThread();
     thr->flags &= ~TF_DELAY_TERMINATE;
     bool terminate_now = !!(thr->flags & TF_MARKED_TERMINATION);
-    KeDerefObject(thr);
+    KeDerefObject(thr);			/* added by KeStartDelayTermination */
     KeReleaseScheduler();
 	if (terminate_now) {
 		KeTerminateThread();

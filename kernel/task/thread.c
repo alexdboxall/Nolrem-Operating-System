@@ -158,6 +158,24 @@ export int KeWaitForThreadTermination(struct thread* thr, int64_t timeout) {
 	}
 }
 
+/* Threads must call this to process other threads telling us to terminate, at a point that is safe. */
+/* Tbf, most kernel threads will never terminate. Generally, it's probably just going to be called at
+ * the end of syscall handling, as users cause kernel to block due to a syscall (e.g. read()), so at end
+ * of syscall it can check this instead of going back to user. 
+ *
+ * Can probably also call this on SwitchToThread on the incoming thread *IF AND ONLY IF* that thread is going
+ * to resume in user mode. This way, the user never runs code after being requested to terminate, but the kernel
+ * will continue anything it was up to in kernel mode.
+ */
+export void KeCheckProcessRemoteTermination(void) {
+	KeAcquireScheduler();
+	bool term = !!(thr->flags & TF_MARKED_TERMINATION);
+	KeReleaseScheduler();
+	if (term) {
+		KeTerminateThread(KeGetCurrentThread());
+	}
+}
+
 export int KeTerminateThread(struct thread* thr) {
 	KeAcquireScheduler();
 	if (thr->state == THREAD_STATE_TERMINATED) {
@@ -180,6 +198,7 @@ export int KeTerminateThread(struct thread* thr) {
 		return 0;
 	}
 	KeBlockThread();
+	thr->flags &= ~TF_MARKED_TERMINATION;
 	thr->state = THREAD_STATE_TERMINATED;		/* KeBlockThread sets to THREAD_STATE_BLOCKED, overwrite that */ 
 	if (thr->waiting_sem_or_clot != NULL) {
         KeCancelSems(thr);

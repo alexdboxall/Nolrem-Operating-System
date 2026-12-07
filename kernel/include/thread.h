@@ -7,6 +7,7 @@ struct sem;
 #define THREAD_STATE_RUNNING    0
 #define THREAD_STATE_READY      1
 #define THREAD_STATE_BLOCKED    2
+#define THREAD_STATE_TERMINATED 3
 
 #define PRIORITY_MAX            0
 #define PRIORITY_HIGH           10
@@ -29,27 +30,22 @@ struct thread {
     size_t kernel_stack_base;    /* kernel_stack_top can move on kernel -> user -> kernel nesting (winproc support), this is the actual base, and with kernel_stack_size can give the original top */
     size_t user_stack_base;
     size_t recent_user_stack;   /* user's esp on system call entry. used to allow nested user -> kernel -> user, so that it uses the most recent u stack, not the top */
-    uint8_t low_side_recursion_count;
-    uint8_t state;
+    uint16_t low_side_recursion_count : 5;
+    uint16_t state                    : 3;
+    uint16_t idling                   : 1;
+    uint16_t saved_interrupt_enabled  : 1;
+    uint16_t flags                    : 3;
     uint8_t priority;
-    bool idling;
     int block_return_val;
-
     struct thread* next_ready;
     struct thread* next_waiting_sem;
     struct thread* next_waiting_timer;
     void* waiting_sem_or_clot;
     uint64_t wakeup_time_ns;
-
     uint32_t affinity_bitmask;
-
     uint32_t irq_disable_counter;
-    bool saved_interrupt_enabled;
-
     uint64_t last_time_scheduled;
-
     int last_error;
-    int flags;
 };
 
 struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), void* context, size_t kstack_size);

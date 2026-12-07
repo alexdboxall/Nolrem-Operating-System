@@ -354,7 +354,9 @@ void KeSwitchToThread(struct thread* thr) {
     current_thread->state = THREAD_STATE_RUNNING;
     current_thread->next_ready = NULL;
 
-    last_task_switch_time = KeGetTimeSinceBoot();
+    current_thread->last_time_scheduled = KeGetTimeSinceBoot();
+    last_task_switch_time = current_thread->last_time_scheduled;
+
     /* TODO: set the VAS */
 
     //KeLogPrintf("Actual switch: 0x%X -> 0x%X\n", old_thr, current_thread);

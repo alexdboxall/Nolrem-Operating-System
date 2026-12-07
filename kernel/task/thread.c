@@ -65,6 +65,7 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
     
     thr->next_ready = NULL;
     thr->flags = 0;
+	thr->last_time_scheduled = 0;
     thr->next_waiting_timer = NULL;
     thr->next_waiting_sem = NULL;
     thr->waiting_sem_or_clot = NULL;

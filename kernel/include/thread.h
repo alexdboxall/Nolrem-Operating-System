@@ -46,6 +46,8 @@ struct thread {
     uint32_t irq_disable_counter;
     bool saved_interrupt_enabled;
 
+    uint64_t last_time_scheduled;
+
     int last_error;
     int flags;
 };

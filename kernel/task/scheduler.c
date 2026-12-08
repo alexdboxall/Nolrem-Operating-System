@@ -354,8 +354,14 @@ void KeSwitchToThread(struct thread* thr) {
     current_thread->state = THREAD_STATE_RUNNING;
     current_thread->next_ready = NULL;
 
-    current_thread->last_time_scheduled = KeGetTimeSinceBoot();
-    last_task_switch_time = current_thread->last_time_scheduled;
+    last_task_switch_time = current_thread->KeGetTimeSinceBoot();
+
+    /* We set this to be the time the last thread ended its timeslice. This way it's the actual inactivity time,
+     * not the time since it was last started. If the task is currently running, KeGetThreadInactivity forces
+     * the return of 0 anyway, so while it is running it reads correctly as 0, and then afterward it reads from
+     * when it stopped.
+     */
+    old_thr->last_time_scheduled = last_task_switch_time;
 
     /* TODO: set the VAS */
 

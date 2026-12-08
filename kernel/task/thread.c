@@ -179,6 +179,21 @@ export void KeCheckProcessRemoteTermination(void) {
 	}
 }
 
+export uint64_t KeGetThreadInactivityTime(struct thread* thr) {
+	if (thr == KeGetCurrentThread()) {
+		return 0;
+	}
+	KeAcquireScheduler();
+	uint64_t time;
+	if (thr->state == THREAD_STATE_RUNNING) {
+		time = 0;
+	} else {
+		time = KeGetTimeSinceBoot() - last_time_scheduled; 
+	}
+	KeReleaseScheduler();
+	return time;
+}
+
 export int KeTerminateThread(struct thread* thr) {
 	KeAcquireScheduler();
 	if (thr->state == THREAD_STATE_TERMINATED) {

@@ -107,7 +107,7 @@ static bool KeIsCurrentThreadIdling(void) {
 
 void KeSwitchToThread(struct thread* thr);
 
-static void KeChargeThread(struct thread* thr) {
+static void KeChargeThread(struct thread* thr, uint64_t ns) {
     // NULL thr means kernel.
 }
 

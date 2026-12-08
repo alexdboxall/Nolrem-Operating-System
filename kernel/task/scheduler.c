@@ -107,6 +107,48 @@ static bool KeIsCurrentThreadIdling(void) {
 
 void KeSwitchToThread(struct thread* thr);
 
+static void KeChargeThread(struct thread* thr) {
+    // NULL thr means kernel.
+}
+
+#define CHARGE_TO_CURRENT    0
+#define CHARGE_TO_ELSE       1
+#define CHARGE_TO_KERNEL     2
+export void KeChargeToFromNow(int who, struct thread* elsethr) {
+    static uint64_t timeof_last_charge = 0;
+    static int prev_who = -1;
+    static struct thread* prev_else_thr = NULL;
+
+    uint64_t time_elapsed;
+    uint64_t time = KeGetTimeSinceBoot();
+    KeAcquireScheduler();
+    if (timeof_last_charge == 0) {
+        time_elapsed = 0;
+    } else {
+        time_elapsed = time - timeof_last_charge;
+    }
+    timeof_last_charge = time;
+    if (prev_who != -1) {
+        /* TODO: charge it */
+        if (prev_who == CHARGE_TO_ELSE && prev_else_thr != NULL) {
+            KeChargeThread(prev_else_thr, time_elapsed);
+        } else if (prev_who == CHARGE_TO_CURRENT) {
+            KeChargeThread(KeGetCurrentThread(), time_elapsed);
+        } else {
+            KeChargeThread(NULL, time_elapsed);
+        }
+    }
+    prev_who = who;
+    if (prev_else_thr != NULL) {
+        KeDerefObject(prev_else_thr);
+    }
+    prev_else_thr = elsethr;
+    if (prev_else_thr != NULL) {
+        KeRefObject(prev_else_thr);
+    }
+    KeReleaseScheduler();
+}
+
 export void KeReleaseScheduler(void) {
     if (ArchAreInterruptsEnabled()) {
         KeLogPrintf("A\n");

@@ -51,5 +51,8 @@ size_t KePerformSystemCall(size_t user_esp, size_t call, size_t a, size_t b, siz
     if (r->table == NULL || index >= r->count || r->table[index] == NULL) {
         return ENOSYS;
     }
-    return r->table[index](a, b, c, d);
+    KeChargeToFromNow(CHARGE_TO_KERNEL, NULL);
+    size_t retv = r->table[index](a, b, c, d);
+    KeChargeToFromNow(CHARGE_TO_CURRENT, NULL);
+    return retv;
 }

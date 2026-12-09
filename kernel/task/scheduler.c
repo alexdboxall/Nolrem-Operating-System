@@ -109,27 +109,14 @@ static bool KeIsCurrentThreadIdling(void) {
 
 void KeSwitchToThread(struct thread* thr);
 
-static void KeChargeThread(struct thread* thr, uint64_t ns) {
-
-}
+#define QUANTA_NS     2500000    /* 2.5ms */
 
 #define CHARGE_TO_CURRENT    0
 #define CHARGE_TO_ELSE       1
 #define CHARGE_TO_KERNEL     2
 #define CHARGE_TO_IDLE       3
 
-/* 10 quanta = about how much an app normally gets
- * we want ~= 25ms for normal apps.
- * i.e. a quanta is ~1.25ms = 1250us = 1,250,000ns
- * But we always charge at least 1.
- * e.g. if we set the timer to be one per 10ms, then:
- * 
- */
-int KeGetQuantaToChargePerTimerTick(int ns) {
-    return MAX(1, ns / 1250000);
-}
-
-void KeChargeQuanta(int num) {
+static void KeChargeQuanta(int num) {
     KeAcquireScheduler();
     struct thread* thr = KeGetCurrentThread();
     if (num > 64) {
@@ -143,6 +130,20 @@ void KeChargeQuanta(int num) {
         KeSchedule();
     }
     KeReleaseScheduler();
+}
+
+static void KeChargeThread(struct thread* thr, uint64_t ns) {
+    // Assume locked already!
+    thr->total_time += ns;
+
+    uint64_t total = ns + thr->time_since_last_quanta_charge;
+    int quanta = total / QUANTA_NS;
+    uint64_t remainder = total % QUANTA_NS;
+    if (quanta > 0) {
+        if ((remainder >> 32) != 0) remainder = 0xFFFFFFFFU;
+        thr->time_since_last_quanta_charge = remainder;
+        KeChargeQuanta(quanta);
+    }
 }
 
 void KeChargeToFromNow(int who, struct thread* elsethr) {

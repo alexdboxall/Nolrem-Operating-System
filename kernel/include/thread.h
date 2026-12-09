@@ -35,7 +35,7 @@ struct thread {
     uint16_t idling                   : 1;
     uint16_t saved_interrupt_enabled  : 1;
     uint16_t flags                    : 6;
-    uint8_t quanta;
+    int8_t quanta;
     uint8_t priority;
     int block_return_val;
     struct thread* next_ready;

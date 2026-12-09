@@ -37,6 +37,8 @@ struct thread {
     uint16_t flags                    : 6;
     int8_t quanta;
     uint8_t priority;
+    uint64_t total_time;
+    uint32_t time_since_last_charge;
     int block_return_val;
     struct thread* next_ready;
     struct thread* next_waiting_sem;

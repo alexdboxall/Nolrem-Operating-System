@@ -121,11 +121,10 @@ static void KeChargeThread(struct thread* thr, uint64_t ns) {
 void KeChargeQuanta(int num) {
     KeAcquireScheduler();
     struct thread* thr = KeGetCurrentThread();
-    if (thr->quanta <= num) {
-        thr->quanta = 0;
+    if (num > 64) num = 64;
+    thr->quanta -= num;
+    if (thr->quanta <= 0) {
         KeSchedule();
-    } else {
-        thr->quanta -= num;
     }
     KeReleaseScheduler();
 }
@@ -362,8 +361,13 @@ static struct thread* KeIdleUntilRunnable(void) {
     return thr;
 }
 
-static uint8_t KeCalculateQuanta(struct thread* thr) {
-    return 3 + (15 - (thr->priority >> 4));
+static int8_t KeCalculateQuanta(struct thread* thr) {
+    if (thr->quanta <= 0) {
+        /* We keep track of 'how negative' it went (i.e. it got a bigger share last time), so it will get less to account for that this time. */
+        return MAX(1, thr->quanta + 3 + (15 - (thr->priority >> 4)));
+    } else {
+        return thr->quanta;
+    }
 }
 
 /* 

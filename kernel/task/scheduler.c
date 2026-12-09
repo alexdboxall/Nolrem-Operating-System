@@ -133,16 +133,16 @@ void KeChargeToFromNow(int who, struct thread* elsethr) {
     }
     timeof_last_charge = time;
     if (prev_who != -1) {
-        /* TODO: charge it */
-        if (prev_who == CHARGE_TO_ELSE && prev_else_thr != NULL) {
-            KeChargeThread(prev_else_thr, time_elapsed);
-        } else if (prev_who == CHARGE_TO_CURRENT) {
-            KeChargeThread(KeGetCurrentThread(), time_elapsed);
-        } else if (prev_who == CHARGE_TO_IDLE) {
+        if (prev_who == CHARGE_TO_IDLE) {
             idle_time_charged += time_elapsed;
-        } else {
+        } else if (prev_who == CHARGE_TO_KERNEL) {
             system_time_charged += time_elapsed;
+        } else if (prev_else_thr != NULL) {
+            KeChargeThread(prev_else_thr, time_elapsed);
         }
+    }
+    if (who == CHARGE_TO_CURRENT) {
+        elsethr = KeGetCurrentThread();
     }
     prev_who = who;
     if (prev_else_thr != NULL) {

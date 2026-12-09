@@ -118,6 +118,18 @@ static void KeChargeThread(struct thread* thr, uint64_t ns) {
 #define CHARGE_TO_KERNEL     2
 #define CHARGE_TO_IDLE       3
 
+void KeChargeQuanta(int num) {
+    KeAcquireScheduler();
+    struct thread* thr = KeGetCurrentThread();
+    if (thr->quanta <= num) {
+        thr->quanta = 0;
+        KeSchedule();
+    } else {
+        thr->quanta -= num;
+    }
+    KeReleaseScheduler();
+}
+
 void KeChargeToFromNow(int who, struct thread* elsethr) {
     static uint64_t timeof_last_charge = 0;
     static int prev_who = -1;
@@ -436,6 +448,7 @@ void KeSwitchToThread(struct thread* thr) {
 
 void KeBlockThread(void) {
     // Scheduler lock must already be held!
+    KeChargeQuanta(1);        /* so that a thread that blocks a lot does still lose quanta */
     KeGetCurrentThread()->state = THREAD_STATE_BLOCKED;
     KeGetCurrentThread()->block_return_val = 0;
     KeSchedule();

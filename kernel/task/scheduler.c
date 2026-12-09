@@ -362,6 +362,10 @@ static struct thread* KeIdleUntilRunnable(void) {
     return thr;
 }
 
+static uint8_t KeCalculateQuanta(struct thread* thr) {
+    return 3 + (15 - (thr->priority >> 4));
+}
+
 /* 
  * If `thr` is NULL, it will REMOVE the first element from the ready list and
  * run that.
@@ -432,6 +436,8 @@ void KeSwitchToThread(struct thread* thr) {
         KeChargeToFromNow(CHARGE_TO_CURRENT, NULL);
     }
     KeSwitchVas(vas);
+
+    thr->quanta = KeCalculateQuanta(thr);
     
     struct cpu_data* cpu = KeGetCpu();
     old_thr->irq_disable_counter     = cpu->irq_disable_counter;   /* per-thread copies in struct thread */

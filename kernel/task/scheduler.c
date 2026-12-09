@@ -121,9 +121,14 @@ static void KeChargeThread(struct thread* thr, uint64_t ns) {
 void KeChargeQuanta(int num) {
     KeAcquireScheduler();
     struct thread* thr = KeGetCurrentThread();
-    if (num > 64) num = 64;
+    if (num > 64) {
+        num = 64;
+    }
     thr->quanta -= num;
     if (thr->quanta <= 0) {
+        if (thr->quanta < -32) {
+            thr->quanta = -32;
+        }
         KeSchedule();
     }
     KeReleaseScheduler();

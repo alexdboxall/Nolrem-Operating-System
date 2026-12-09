@@ -334,6 +334,18 @@ void KeBeginNewThread(void) {
     }
 }
 
+struct process;
+_Atomic struct process* fg_process;
+
+export void KeSetForegroundProcess(struct process* prcs) {
+    fg_process = prcs;
+}
+
+bool KeIsForegroundThread(struct thread* thr) {
+    /* Race conditions doesn't matter so much, just used to give extra quanta */
+    return fg_process == thr->process && thr->process != NULL;
+}
+
 /*
  * Idle this CPU on the (BLOCKED) current thread's own stack until something is
  * runnable. Costs no extra stack.
@@ -395,7 +407,11 @@ Priority		Quanta	MAX(5, ..	ms
 static int8_t KeCalculateQuanta(struct thread* thr) {
     if (thr->quanta <= 0) {
         /* We keep track of 'how negative' it went (i.e. it got a bigger share last time), so it will get less to account for that this time. */
-        return MAX(1, thr->quanta + MAX(5, 26 - (thr->priority >> 3)));
+        int amount = MAX(5, 26 - (thr->priority >> 3));
+        if (KeIsForegroundThread(thr)) {
+            amount <<= 1;
+        }
+        return MAX(1, thr->quanta + amount);
     } else {
         return thr->quanta;
     }

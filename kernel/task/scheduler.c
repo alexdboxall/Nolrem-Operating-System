@@ -36,6 +36,8 @@ static struct thread* ready_list_tail = NULL;
 static struct thread* current_thread = NULL;
 static bool sched_init = false;
 static bool has_defer_msg = 0;
+static _Atomic uint64_t system_time_charged = 0;
+static _Atomic uint64_t idle_time_charged = 0;
 
 /* Used so the low priority bg task can be more aggro when it's been running for a while */
 volatile uint64_t last_task_switch_time = 0;
@@ -108,13 +110,15 @@ static bool KeIsCurrentThreadIdling(void) {
 void KeSwitchToThread(struct thread* thr);
 
 static void KeChargeThread(struct thread* thr, uint64_t ns) {
-    // NULL thr means kernel.
+
 }
 
 #define CHARGE_TO_CURRENT    0
 #define CHARGE_TO_ELSE       1
 #define CHARGE_TO_KERNEL     2
-export void KeChargeToFromNow(int who, struct thread* elsethr) {
+#define CHARGE_TO_IDLE       3
+
+void KeChargeToFromNow(int who, struct thread* elsethr) {
     static uint64_t timeof_last_charge = 0;
     static int prev_who = -1;
     static struct thread* prev_else_thr = NULL;
@@ -134,8 +138,10 @@ export void KeChargeToFromNow(int who, struct thread* elsethr) {
             KeChargeThread(prev_else_thr, time_elapsed);
         } else if (prev_who == CHARGE_TO_CURRENT) {
             KeChargeThread(KeGetCurrentThread(), time_elapsed);
+        } else if (prev_who == CHARGE_TO_IDLE) {
+            idle_time_charged += time_elapsed;
         } else {
-            KeChargeThread(NULL, time_elapsed);
+            system_time_charged += time_elapsed;
         }
     }
     prev_who = who;
@@ -314,6 +320,8 @@ static struct thread* KeIdleUntilRunnable(void) {
     struct thread* idler = current_thread;
     struct thread* thr;
 
+    KeChargeToFromNow(CHARGE_TO_IDLE, NULL);
+
     idler->idling = true;
     while (true) {
         /* Read under the lock, after our last KeFindNextThread: any unblock
@@ -405,9 +413,14 @@ void KeSwitchToThread(struct thread* thr) {
      */
     old_thr->last_time_scheduled = last_task_switch_time;
 
-    /* TODO: set the VAS */
-
-    //KeLogPrintf("Actual switch: 0x%X -> 0x%X\n", old_thr, current_thread);
+    struct vas* vas = thr->vas;
+    if (vas == KeGetKernelVas()) {
+        KeChargeToFromNow(CHARGE_TO_KERNEL, NULL);
+    } else {
+        KeChargeToFromNow(CHARGE_TO_CURRENT, NULL);
+    }
+    KeSwitchVas(vas);
+    
     struct cpu_data* cpu = KeGetCpu();
     old_thr->irq_disable_counter     = cpu->irq_disable_counter;   /* per-thread copies in struct thread */
     old_thr->saved_interrupt_enabled = cpu->saved_interrupt_enabled;

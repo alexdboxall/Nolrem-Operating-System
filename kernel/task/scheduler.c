@@ -118,6 +118,17 @@ static void KeChargeThread(struct thread* thr, uint64_t ns) {
 #define CHARGE_TO_KERNEL     2
 #define CHARGE_TO_IDLE       3
 
+/* 10 quanta = about how much an app normally gets
+ * we want ~= 25ms for normal apps.
+ * i.e. a quanta is ~1.25ms = 1250us = 1,250,000ns
+ * But we always charge at least 1.
+ * e.g. if we set the timer to be one per 10ms, then:
+ * 
+ */
+int KeGetQuantaToChargePerTimerTick(int ns) {
+    return MAX(1, ns / 1250000);
+}
+
 void KeChargeQuanta(int num) {
     KeAcquireScheduler();
     struct thread* thr = KeGetCurrentThread();

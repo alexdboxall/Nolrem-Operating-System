@@ -109,7 +109,7 @@ static bool KeIsCurrentThreadIdling(void) {
 
 void KeSwitchToThread(struct thread* thr);
 
-#define QUANTA_NS     2500000    /* 2.5ms */
+#define QUANTA_NS     2097152 (2.09ns)               // 2500000 (2.5ms)
 
 #define CHARGE_TO_CURRENT    0
 #define CHARGE_TO_ELSE       1
@@ -378,10 +378,24 @@ static struct thread* KeIdleUntilRunnable(void) {
     return thr;
 }
 
+/*
+Priority		Quanta	MAX(5, ..	ms
+0	MAX	26	26	54.34
+10	HIGH	25	25	52.25
+32		22	22	45.98
+64		18	18	37.62
+96		14	14	29.26
+128	NORMAL	10	10	20.9
+160		6	6	12.54
+192		2	5	10.45
+224		-2	5	10.45
+240	LOW	-4	5	10.45
+255		-5	5	10.45
+*/
 static int8_t KeCalculateQuanta(struct thread* thr) {
     if (thr->quanta <= 0) {
         /* We keep track of 'how negative' it went (i.e. it got a bigger share last time), so it will get less to account for that this time. */
-        return MAX(1, thr->quanta + 3 + (15 - (thr->priority >> 4)));
+        return MAX(1, thr->quanta + MAX(5, 26 - (thr->priority >> 3)));
     } else {
         return thr->quanta;
     }

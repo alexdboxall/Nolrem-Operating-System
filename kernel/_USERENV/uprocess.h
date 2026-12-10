@@ -16,7 +16,7 @@ struct userside_process_block {
     int process_id;
     struct locale* locale;
     struct uapp* app;
-    struct uobj_node* open_uobjs;
+    struct uobj_node* open_uobjs;        // this needs to be kernel side so that it is safe from user interference
     struct spinlock lock;
 };
 

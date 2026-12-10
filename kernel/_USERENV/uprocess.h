@@ -20,3 +20,6 @@ struct userside_process_block {
     struct spinlock lock;
 };
 
+/* This is a system call */
+struct userside_process_block* GetUserProcessBlock(void);
+

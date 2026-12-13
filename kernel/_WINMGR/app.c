@@ -177,10 +177,21 @@ static bool WmIsReceivedMessageIntercepted(struct app* app, struct msg* msg) {
         /* 
          * We received a WM_GETWINTEXT from a remote app - so we can't use the buffer it provided.
          */
-
-        // TODO: marshall
-        WmDispatchMessage(*msg);
-        // TODO: unmarshall
+        if (msg->i_arg < 1 || msg->i_arg > 65535) {
+            /* Bad request. */
+            return true;
+        }
+        char* marshal_buffer = KeAllocHeap(msg->i_arg);
+        char* remote_buffer = msg->p_arg;
+        msg->p_arg = marshal_buffer;
+        int res = WmDispatchMessage(*msg);
+        msg->p_arg = remote_buffer;
+        if (res == 0) {
+            /* TODO: we need a remote WmSendMessageAndWaitReply - currently all remote reqs are async */
+            /* probably need to reply with the `marshal_buffer`, and the other (sending) side can read it and then free it */
+        } else {
+            KeFreeHeap(marshal_buffer);
+        }
         return true;
     }
     

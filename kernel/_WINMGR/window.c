@@ -514,6 +514,7 @@ export struct window* WmCreateWindow(struct app* app, struct window* parent, con
     win->winclass = wc;
     win->first_child = NULL;
     win->parent = parent;
+    win->managed_window_text = NULL;
     win->next_sibling = parent ? parent->first_child : NULL;
     if (parent) {
         parent->first_child = win;
@@ -652,6 +653,30 @@ export pageable void WmInit(void) {
 export void WmEndPaint(struct window* win, struct dc* dc) {
     (void) win;
     WmReturnDC(dc);
+}
+
+void WmSetManagedWindowText(struct window* win, const char* text, bool lock) {
+    if (lock) WmLock();
+    if (win->managed_window_text != NULL) {
+        FreeHeap(win->managed_window_text);
+    }
+    if (text == NULL) {
+        win->managed_window_text = NULL;
+    } else {
+        win->managed_window_text = KeStrdup(text);
+    }
+    if (lock) WmUnlock();
+}
+
+void WmGetManagedWindowText(struct window* win, char** ptr_to_out_buffer, size_t max, bool lock) {
+    if (lock) WmLock();
+    if (ptr_to_out_buffer == NULL || *ptr_to_out_buffer == NULL) {
+        *ptr_to_out_buffer = win->managed_window_text == NULL ? NULL : KeStrdup(win->managed_window_text);
+    } else if (max > 0) {
+        strncpy(*ptr_to_out_buffer, win->managed_window_text, max - 1);
+        (*ptr_to_out_buffer)[max - 1] = 0;
+    }
+    if (lock) WmUnlock();
 }
 
 /*

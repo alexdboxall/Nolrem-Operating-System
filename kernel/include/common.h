@@ -94,6 +94,7 @@ struct rect {
 #define SYSMSG_MOUSEEVENT  0
 #define SYSMSG_LOWMEMORY   1
 #define SYSMSG_WM_WAKE     2    /* the desktop (which the window manager's own thread runs) has something to paint */
+#define SYSMSG_THREAD_TERM 3
 
 struct window;
 

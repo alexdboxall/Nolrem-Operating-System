@@ -2,6 +2,7 @@
 #include <syscall.h>
 #include <errno.h>
 #include <thread.h>
+#include <scheduler.h>
 
 struct syscall_range {
     const ke_syscall_handler_t* table;
@@ -60,13 +61,13 @@ size_t KePerformSystemCall(size_t user_esp, size_t call, size_t a, size_t b, siz
     if (range < SYSCALL_NUM_RANGES) {
         const struct syscall_range* r = &syscall_ranges[range];
         if (r->table != NULL && index < r->count && r->table[index] != NULL) {
+            KeChargeToFromNow(CHARGE_TO_KERNEL, NULL);
             retv = r->table[index](a, b, c, d);
+            KeChargeToFromNow(CHARGE_TO_CURRENT, NULL);
         }
     }
 
     thr->recent_user_stack = saved_user_stack;
-
-    /* Back at the shallowest this thread's stack gets: give back what a deep call left behind. */
-    KeTrimKernelStack();
+    KeTrimKernelStack();    
     return retv;
 }

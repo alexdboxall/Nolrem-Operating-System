@@ -37,6 +37,24 @@ static struct thread* current_thread = NULL;
 static bool sched_init = false;
 static bool has_defer_msg = 0;
 
+/* Can't do _Atomic here, as i486 doesn't support a 64-bit XADD */
+static uint64_t system_time_charged = 0;
+static uint64_t idle_time_charged = 0;
+
+export uint64_t KeGetTimeSpentInSystem(void) {
+    KeAcquireScheduler();
+    uint64_t retv = system_time_charged;
+    KeReleaseScheduler();
+    return retv;
+}
+
+export uint64_t KeGetTimeSpentInIdle(void) {
+    KeAcquireScheduler();
+    uint64_t retv = idle_time_charged;
+    KeReleaseScheduler();
+    return retv;
+}
+
 /* Used so the low priority bg task can be more aggro when it's been running for a while */
 volatile uint64_t last_task_switch_time = 0;
 
@@ -106,6 +124,75 @@ static bool KeIsCurrentThreadIdling(void) {
 }
 
 void KeSwitchToThread(struct thread* thr);
+
+#define QUANTA_NS     2097152 //(2.09ns)               // 2500000 (2.5ms)
+
+static void KeChargeQuanta(int num) {
+    KeAcquireScheduler();
+    struct thread* thr = KeGetCurrentThread();
+    if (num > 64) {
+        num = 64;
+    }
+    thr->quanta -= num;
+    if (thr->quanta <= 0) {
+        if (thr->quanta < -32) {
+            thr->quanta = -32;
+        }
+        KeSchedule();
+    }
+    KeReleaseScheduler();
+}
+
+static void KeChargeThread(struct thread* thr, uint64_t ns) {
+    // Assume locked already!
+    thr->total_time += ns;
+
+    uint64_t total = ns + thr->time_since_last_quanta_charge;
+    int quanta = total / QUANTA_NS;
+    uint64_t remainder = total % QUANTA_NS;
+    if (quanta > 0) {
+        if ((remainder >> 32) != 0) remainder = 0xFFFFFFFFU;
+        thr->time_since_last_quanta_charge = remainder;
+        KeChargeQuanta(quanta);
+    }
+}
+
+void KeChargeToFromNow(int who, struct thread* elsethr) {
+    static uint64_t timeof_last_charge = 0;
+    static int prev_who = -1;
+    static struct thread* prev_else_thr = NULL;
+
+    uint64_t time_elapsed;
+    uint64_t time = KeGetTimeSinceBoot();
+    KeAcquireScheduler();
+    if (timeof_last_charge == 0) {
+        time_elapsed = 0;
+    } else {
+        time_elapsed = time - timeof_last_charge;
+    }
+    timeof_last_charge = time;
+    if (prev_who != -1) {
+        if (prev_who == CHARGE_TO_IDLE) {
+            idle_time_charged += time_elapsed;
+        } else if (prev_who == CHARGE_TO_KERNEL) {
+            system_time_charged += time_elapsed;
+        } else if (prev_else_thr != NULL) {
+            KeChargeThread(prev_else_thr, time_elapsed);
+        }
+    }
+    if (who == CHARGE_TO_CURRENT) {
+        elsethr = KeGetCurrentThread();
+    }
+    prev_who = who;
+    if (prev_else_thr != NULL) {
+        KeDerefObject(prev_else_thr);
+    }
+    prev_else_thr = elsethr;
+    if (prev_else_thr != NULL) {
+        KeRefObject(prev_else_thr);
+    }
+    KeReleaseScheduler();
+}
 
 export void KeReleaseScheduler(void) {
     if (ArchAreInterruptsEnabled()) {
@@ -258,6 +345,18 @@ void KeBeginNewThread(void) {
     }
 }
 
+struct process;
+struct process* _Atomic fg_process;
+
+export void KeSetForegroundProcess(struct process* prcs) {
+    fg_process = prcs;
+}
+
+bool KeIsForegroundThread(struct thread* thr) {
+    /* Race conditions doesn't matter so much, just used to give extra quanta */
+    return fg_process == thr->process && thr->process != NULL;
+}
+
 /*
  * Idle this CPU on the (BLOCKED) current thread's own stack until something is
  * runnable. Costs no extra stack.
@@ -271,6 +370,8 @@ void KeBeginNewThread(void) {
 static struct thread* KeIdleUntilRunnable(void) {
     struct thread* idler = current_thread;
     struct thread* thr;
+
+    KeChargeToFromNow(CHARGE_TO_IDLE, NULL);
 
     idler->idling = true;
     while (true) {
@@ -298,6 +399,33 @@ static struct thread* KeIdleUntilRunnable(void) {
     }
     idler->idling = false;
     return thr;
+}
+
+/*
+Priority		Quanta	MAX(5, ..	ms
+0	MAX	26	26	54.34
+10	HIGH	25	25	52.25
+32		22	22	45.98
+64		18	18	37.62
+96		14	14	29.26
+128	NORMAL	10	10	20.9
+160		6	6	12.54
+192		2	5	10.45
+224		-2	5	10.45
+240	LOW	-4	5	10.45
+255		-5	5	10.45
+*/
+static int8_t KeCalculateQuanta(struct thread* thr) {
+    if (thr->quanta <= 0) {
+        /* We keep track of 'how negative' it went (i.e. it got a bigger share last time), so it will get less to account for that this time. */
+        int amount = MAX(5, 26 - (thr->priority >> 3));
+        if (KeIsForegroundThread(thr)) {
+            amount <<= 1;
+        }
+        return MAX(1, thr->quanta + amount);
+    } else {
+        return thr->quanta;
+    }
 }
 
 /* 
@@ -355,9 +483,24 @@ void KeSwitchToThread(struct thread* thr) {
     current_thread->next_ready = NULL;
 
     last_task_switch_time = KeGetTimeSinceBoot();
-    /* TODO: set the VAS */
 
-    //KeLogPrintf("Actual switch: 0x%X -> 0x%X\n", old_thr, current_thread);
+    /* We set this to be the time the last thread ended its timeslice. This way it's the actual inactivity time,
+     * not the time since it was last started. If the task is currently running, KeGetThreadInactivity forces
+     * the return of 0 anyway, so while it is running it reads correctly as 0, and then afterward it reads from
+     * when it stopped.
+     */
+    old_thr->last_time_scheduled = last_task_switch_time;
+
+    struct vas* vas = thr->vas;
+    if (vas == KeGetKernelVas()) {
+        KeChargeToFromNow(CHARGE_TO_KERNEL, NULL);
+    } else {
+        KeChargeToFromNow(CHARGE_TO_CURRENT, NULL);
+    }
+    //KeSwitchVas(vas);
+
+    thr->quanta = KeCalculateQuanta(thr);
+    
     struct cpu_data* cpu = KeGetCpu();
     old_thr->irq_disable_counter     = cpu->irq_disable_counter;   /* per-thread copies in struct thread */
     old_thr->saved_interrupt_enabled = cpu->saved_interrupt_enabled;
@@ -373,6 +516,7 @@ void KeSwitchToThread(struct thread* thr) {
 
 void KeBlockThread(void) {
     // Scheduler lock must already be held!
+    KeChargeQuanta(1);        /* so that a thread that blocks a lot does still lose quanta */
     KeGetCurrentThread()->state = THREAD_STATE_BLOCKED;
     KeGetCurrentThread()->block_return_val = 0;
     KeSchedule();

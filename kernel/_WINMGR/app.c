@@ -173,8 +173,10 @@ static int WmAppTryGetMessage(struct app* app, struct msg* msg_out) {
 }
 
 static bool WmIsReceivedMessageIntercepted(struct app* app, struct msg* msg) {
-    if (msg->type == WM_GETWINTEXT) {
+    if (msg->type == WM_GETWINTEXT && remote) {
         /* TODO: marshalling: replace msg->p_ptr with a buffer on the other end that will work */
+        WmPostMessage(*msg);
+        /* TODO: unmarshalling: copy it back */
         return true;
     }
     return false;

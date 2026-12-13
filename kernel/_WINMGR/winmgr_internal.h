@@ -82,6 +82,7 @@ struct window {
     struct rect restore_pos;
     int style;
 
+    char* managed_window_text;
     void* extra_ptrs[];
 };
 

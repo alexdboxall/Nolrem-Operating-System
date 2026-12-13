@@ -133,7 +133,7 @@ export struct point CdGetBrushOrigin(struct brush* br) {
     return retv;
 }
 
-#define NUM_STOCK_BRUSHES   4
+#define NUM_STOCK_BRUSHES   5
 
 static struct brush* stock_brushes[NUM_STOCK_BRUSHES];
 static struct user_obj_ref* stock_brush_handles[NUM_STOCK_BRUSHES];
@@ -178,6 +178,7 @@ pageable void CdInitBrushSubsystem(void) {
     stock_brushes[STOCK_BRUSH_WHITE] = CdCreateSolidBrush(WhiteColour());
     stock_brushes[STOCK_BRUSH_TRANSPARENT] = CdCreateSolidBrush(TransparentColour());
     stock_brushes[STOCK_BRUSH_SYSTEM] = CdCreateSolidBrush(SystemColour());
+    stock_brushes[STOCK_BRUSH_TITLEBAR] = CdCreateSolidBrush(CdGetTitlebarColour());
     for (int i = 0; i < NUM_STOCK_BRUSHES; ++i) {
         if (stock_brushes[i] != NULL) {
             /* The handle is permanent, and the brush under it lives as long as the table does, so this is all

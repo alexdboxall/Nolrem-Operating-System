@@ -174,8 +174,8 @@ static int WmAppTryGetMessage(struct app* app, struct msg* msg_out) {
 
 static void WmCheckInterceptReceivedMessage(struct app* app, struct msg* msg) {
     if (msg->type == WM_GETWINTEXT) {
-        /* TODO: marshalling */
-    } 
+        /* TODO: marshalling: replace msg->p_ptr with a buffer on the other end that will work */
+    }
 }
 
 export int WmAppGetMessage(struct app* app, struct msg* msg_out, bool peek) {

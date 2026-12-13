@@ -59,6 +59,11 @@ export int WmPostMessageBlocking(struct app* app, struct msg msg, int64_t timeou
     } else {
         int retv = KePostMessage(win->app->mbox, &msg, TIMEOUT_INSTANT);
         // TODO: set up some way of blocking... for a response
+        // BLOCK
+
+        if (msg.type == WM_WINGETTEXT) {
+            // todo: unmarshal
+        }
         return retv;
     }
 }
@@ -84,8 +89,10 @@ export int WmDispatchMessage(struct msg msg) {
     } else {
         retv = EREMOTE;
     }
-    // TODO: if the message was posted with blocking, we need to unblock it now with (`retv`, NULL)
-    // note that intercepted messages don't get Dispatched, so they unblock it themselves with (0, context)
+
+    // need to tell sender of message that it's been processed
+    WmMarkMessageProcessingDone(..., retv, NULL);
+    
     return retv;
 }
 
@@ -207,6 +214,9 @@ static bool WmIsReceivedMessageIntercepted(struct app* app, struct msg* msg) {
             /* TODO: we need a remote WmSendMessageAndWaitReply - currently all remote reqs are async */
             /* probably need to reply with the `marshal_buffer`, and the other (sending) side can read it and then free it */
             //             WmReplyMessage(*msg, marshal_buffer);
+            // need to tell sender of message that it's been processed
+            WmMarkMessageProcessingDone(..., 0, marshal_buffer);
+
         } else {
             KeFreeHeap(marshal_buffer);
         }

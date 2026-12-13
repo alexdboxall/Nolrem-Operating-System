@@ -272,6 +272,7 @@ colour_t GetBrushSecondaryColour(brush_t br);
 #define STOCK_BRUSH_WHITE           1
 #define STOCK_BRUSH_TRANSPARENT     2
 #define STOCK_BRUSH_SYSTEM          3
+#define STOCK_BRUSH_TITLEBAR        4
 
 // you do *NOT* need to close this handle - the stock brushes always have a 
 // handle open to them, so this func doesn't allocate you a new one, so no

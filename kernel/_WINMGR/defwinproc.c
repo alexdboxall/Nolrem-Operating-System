@@ -380,6 +380,20 @@ static int WmHandleSetCursor(struct window* win, struct msg msg) {
     return retv < 0 ? 0 : retv;
 }
 
+
+void WmGetManagedWindowText(struct window* win, char** ptr_to_out_buffer, size_t max, bool lock);
+
+
+static int WmDefaultSetWindowText(struct window* win, struct msg msg) {
+    WmSetManagedWindowText(win, (char*) msg.p_arg, true);
+    return 0;
+}
+
+static int WmDefaultGetWindowText(struct window* win, struct msg msg) {
+    WmGetManagedWindowText(win, &((char*) msg.p_arg), msg.i_arg, true);
+    return 0;
+}
+
 export int WmDefaultWindowProcedure(struct window* win, struct msg msg) {
     switch (msg.type) {
     case WM_PAINT:
@@ -400,6 +414,12 @@ export int WmDefaultWindowProcedure(struct window* win, struct msg msg) {
     case WM_SETCURSOR:
         return WmHandleSetCursor(win, msg);
 
+    case WM_SETWINTEXT:
+        return WmDefaultSetWindowText(win, msg);
+
+    case WM_GETWINTEXT:
+        return WmDefaultGetWindowText(win, msg);
+        
     case WM_CREATE:
     case WM_ACTIVATE:
     case WM_ACTIVATE_APP:

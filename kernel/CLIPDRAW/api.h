@@ -389,7 +389,9 @@ struct point GetPenOrigin(pen_t pen);
 #define WA_ACTIVATE         1
 #define WA_CLICKACTIVATE    2
 
-#define CS_ALLCLIENT        1
+#define CS_ALLCLIENT        (1 << 0)
+#define CS_ALIGN8OUTER      (1 << 1)
+#define CS_ALIGN8CLIENT     (1 << 2)
 
 struct window;
 

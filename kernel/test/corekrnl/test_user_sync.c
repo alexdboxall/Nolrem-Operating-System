@@ -199,7 +199,7 @@ static void TestBadHandles(void) {
     Close(rw);
 }
 
-export void RunUserSyncTests(void) {
+void RunUserSyncTests(void) {
     RUN_TEST(TestSemCounts);
     RUN_TEST(TestSemCreateArgs);
     RUN_TEST(TestMutex);

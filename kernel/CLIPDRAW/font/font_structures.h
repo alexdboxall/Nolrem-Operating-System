@@ -6,6 +6,7 @@
 #include <obj.h>
 #include <vmm.h>
 #include <omf.h>
+#include <utf8.h>
 
 typedef uint32_t font_style_id;
 #define INVALID_FONT_STYLE ((font_style_id) 0)
@@ -93,3 +94,37 @@ struct font* CdOpenFont(struct typeface* tf, font_style_id style);
  * Takes code points. Returns 0 if the font has no kern table, either character
  * has no glyph, the pair isn't in the table, or the file is corrupt. */
 int CdGetKern(struct font* fn, uint32_t left, uint32_t right);
+
+/* Flags for CdGetTextLineBounds and CdDrawTextLine (see CdGetTextLineBounds, in typeface.c). */
+#define TEXTLINEOUT_CLIP			        0
+#define TEXTLINEOUT_STOP_BEFORE_CLIP_CHAR	1
+#define TEXTLINEOUT_STOP_BEFORE_CLIP_WORD	2
+
+#define TEXTLINEOUT_BASELINE	    (0 << 2)
+#define TEXTLINEOUT_TOP		        (1 << 2)
+#define TEXTLINEOUT_BOTTOM	        (2 << 2)
+#define TEXTLINEOUT_VCENTER	        (3 << 2)
+
+#define TEXTLINEOUT_LEFT	        (0 << 4)
+#define TEXTLINEOUT_RIGHT	        (1 << 4)
+#define TEXTLINEOUT_HCENTER	        (2 << 4)
+
+#define TEXTLINEOUT_EXCL_LEADING    (1 << 7)
+#define TEXTLINEOUT_PAINTBG	        (1 << 8)
+#define TEXTLINEOUT_USEKERN	        (1 << 9)
+
+#define TEXTLINEOUT_STOP_ON_NEWLINE	(1 << 10)
+#define TEXTLINEOUT_STOP_ON_TAB		(1 << 11)
+#define TEXTLINEOUT_UTF8		    (0 << 12)
+#define TEXTLINEOUT_LATIN1		    (1 << 12)
+
+/* Reads the character that starts at `str[*index]` and moves `*index` past it. */
+static inline int CdDecodeCharacter(int* index, uint32_t* out, const char* str, bool use_utf8) {
+    if (use_utf8) {
+        return DecodeUtf8(str, index, out);
+    }
+    /* Latin-1: every byte is its own code point (so no sign extension). */
+    *out = (uint8_t) str[*index];
+    *index += 1;
+    return 0;
+}

@@ -5,12 +5,15 @@
     python3 cpz.py decompress in.cpz out
     python3 cpz.py selftest
 
-The input is zero padded up to a whole number of pages first.
+The input is zero padded up to a whole number of pages first; the header remembers how long it really was.
 
 FILE FORMAT (little endian)
     0   'C' 'P' 'Z' 0x00      signature + version 0
     4   uint16                number of pages in the original (padded) file
-    6   2 bytes               reserved (written as zero)
+    6   uint16                bytes of the original that fall in the LAST page (1..4095), or 0 if that page is
+                              full (and for an empty file). So the original's size is
+                              (pages - 1) * 4096 + (tail or 4096), or 0 for 0 pages. Files written before this
+                              field existed have 0 here and read back as whole pages, which is still correct.
     8   uint32 x (pages+1)    page table. Top 3 bits = type, bottom 29 bits = ABSOLUTE file offset
                               where that page's stored data starts:
                                   000 = stored uncompressed (4096 bytes)
@@ -672,15 +675,23 @@ def pack(data, use_dict=True, effort=1, jobs=1):
     if pos > MAX_OFFSET:
         raise ValueError('output is too large for 29-bit offsets')
     table += struct.pack('<I', (T_END << TYPE_SHIFT) | pos)   # end marker: where the stored data ends
-    blob = SIGNATURE + struct.pack('<H', npages) + b'\x00\x00' + bytes(table) + b''.join(b for _, b in pieces)
+    blob = SIGNATURE + struct.pack('<HH', npages, len(data) % PAGE) + bytes(table) + b''.join(b for _, b in pieces)
     return blob, [(t, len(b)) for t, b in pieces]
 
 
-def unpack(blob):
-    """Returns the zero padded original file."""
+def original_size(blob):
+    """The size of the file that was compressed, from the header alone (whole pages for files that predate the tail field)."""
+    npages, tail = struct.unpack_from('<HH', blob, 4)
+    return 0 if npages == 0 else (npages - 1) * PAGE + (tail or PAGE)
+
+
+def unpack(blob, trim=False):
+    """Returns the zero padded original file, or with trim=True exactly the original."""
     if len(blob) < HEADER_SIZE or blob[:4] != SIGNATURE:
         raise ValueError("not a CPZ file (needs the signature 'CPZ' followed by a 0 byte)")
-    npages = struct.unpack_from('<H', blob, 4)[0]
+    npages, tail = struct.unpack_from('<HH', blob, 4)
+    if tail >= PAGE or (npages == 0 and tail != 0):
+        raise ValueError(f'bad size field ({tail}): bytes in the last page must be 0..{PAGE - 1}, and 0 for an empty file')
     table_end = HEADER_SIZE + 4 * (npages + 1)                # the pages' entries + the end marker
     if table_end > len(blob):
         raise ValueError('page table runs past the end of the file')
@@ -713,7 +724,7 @@ def unpack(blob):
             out += page
         else:
             raise ValueError(f'page {i}: unknown page type {t:03b}')
-    return bytes(out)
+    return bytes(out[:original_size(blob)]) if trim else bytes(out)
 
 
 TYPE_NAMES = {T_RAW: 'uncompressed', T_DICT: 'dictionary', T_ZERO: 'zero', T_COMP: 'RLE'}
@@ -760,7 +771,7 @@ def selftest():
     assert blob == b'CPZ\x00\x01\x00\x00\x00' + b'\x10\x00\x00\x80' + b'\x13\x00\x00\xc0' + b'\xff\xbf\xaa', blob.hex()
     blob, info = pack(b'\x01')                  # 1 byte -> padded; stream 80 01 FF 7E: "1 x 01" then 4095 zeros
     # (a 1-byte repeat and a 1-byte literal both cost 2 bytes; runs win ties, so 80 01 rather than 00 01)
-    assert blob == b'CPZ\x00\x01\x00\x00\x00' + b'\x10\x00\x00\x80' + b'\x14\x00\x00\xc0' + b'\x80\x01\xff\x7e', blob.hex()
+    assert blob == b'CPZ\x00\x01\x00\x01\x00' + b'\x10\x00\x00\x80' + b'\x14\x00\x00\xc0' + b'\x80\x01\xff\x7e', blob.hex()
     assert unpack(blob) == b'\x01' + bytes(PAGE - 1)
     noise = bytes(rng.randint(1, 255) for _ in range(PAGE))         # nonzero, effectively incompressible
     assert len(encode(noise)) >= RAW_LIMIT
@@ -842,7 +853,40 @@ def selftest():
         pass
     assert _page_count(PAGE * MAX_PAGES) == MAX_PAGES
     print('ok: 65535-page limit enforced')
+    selftest_tail()
     selftest_dictionary()
+
+
+def selftest_tail():
+    """The header remembers the original's size, so a reader can hand back exactly the file, not a padded copy."""
+    import random
+    r = random.Random(7)
+    for n in (0, 1, 2, 17, 4095, 4096, 4097, 8191, 8192, 9000, 3 * PAGE + 1):
+        data = bytes(r.randrange(256) if r.random() < .3 else 0 for _ in range(n))
+        blob, _ = pack(data, effort=0)
+        tail = struct.unpack_from('<H', blob, 6)[0]
+        assert tail == n % PAGE and original_size(blob) == n, (n, tail)
+        assert unpack(blob, trim=True) == data, n
+        assert unpack(blob) == data + bytes(-n % PAGE), n                     # the padded form is still available
+    # a file written before the field existed (0 there) reads back as whole pages
+    blob, _ = pack(b'abc', effort=0)
+    old = blob[:6] + b'\0\0' + blob[8:]
+    assert original_size(old) == PAGE and unpack(old, trim=True) == b'abc' + bytes(PAGE - 3)
+    # nonsense sizes are refused
+    for bad in (PAGE, PAGE + 1, 65535):
+        b = blob[:6] + struct.pack('<H', bad) + blob[8:]
+        try:
+            unpack(b)
+        except ValueError:
+            continue
+        raise AssertionError(f'size field {bad} accepted')
+    empty, _ = pack(b'')
+    try:
+        unpack(empty[:6] + b'\x05\x00' + empty[8:])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('a size on an empty file accepted')
 
 
 def selftest_dictionary():
@@ -1141,16 +1185,16 @@ if __name__ == '__main__':
             back = unpack(out)                                   # never write what we can't read back
         except ValueError as e:
             sys.exit(f'error: {e}')
-        assert back[:len(src)] == src and not any(back[len(src):]), 'round trip failed'
+        assert back[:len(src)] == src and not any(back[len(src):]) and unpack(out, trim=True) == src, 'round trip failed'
         open(args[2], 'wb').write(out)
         print(f'{args[1]} -> {args[2]}')
         report(len(src), out, info)
     elif len(args) == 3 and args[0] == 'decompress':
         try:
-            out = unpack(open(args[1], 'rb').read())
+            out = unpack(open(args[1], 'rb').read(), trim=True)
         except ValueError as e:
             sys.exit(f'error: {e}')
         open(args[2], 'wb').write(out)
-        print(f'{args[1]} -> {args[2]}: {len(out)} bytes ({len(out) // PAGE} pages, zero padded to a page boundary)')
+        print(f'{args[1]} -> {args[2]}: {len(out)} bytes')
     else:
         sys.exit(__doc__)

@@ -32,7 +32,15 @@ struct graphics_driver {
     struct graphics_capabilities (*get_capabilities)(struct graphics_driver*);
     void (*log)(char c);
     void (*panic)(const char* s);
-    void (*draw_glyph)(struct graphics_driver*, int x, int y, struct rect bound, uint32_t col, int glyph_w_px, int gypth_h, uint8_t* glyph_col_maj_order);    
+    /*
+     * Draws the set bits of a 1-bit-per-pixel bitmap in the solid colour `col`, leaving the other pixels alone.
+     *
+     * The bitmap is `glyph_w_px` x `glyph_h` pixels with its top left at (x, y). It is stored in strips of 8
+     * columns: strip k (columns 8k..8k+7) is `glyph_h` consecutive bytes, one per row, top row first, with the
+     * leftmost pixel of the strip in bit 7. Nothing outside `bound` (nor off the screen) may be touched.
+     * Drivers that leave this NULL get a fallback built on fill_rect.
+     */
+    void (*draw_glyph)(struct graphics_driver*, int x, int y, struct rect bound, uint32_t col, int glyph_w_px, int glyph_h, uint8_t* glyph_col_maj_order);
     void (*thin_line)(struct graphics_driver*, int x1, int y1, int x2, int y2, uint32_t colour);
     void (*solid_line)(struct graphics_driver*, int x1, int y1, int x2, int y2, uint32_t colour, int thickness);
     void (*pen_line)(struct graphics_driver*, int x1, int y1, int x2, int y2, uint32_t colour, int thickness, uint8_t* pattern, int pat_width, int pat_height, bool inv_instead);

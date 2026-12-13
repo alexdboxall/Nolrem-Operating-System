@@ -45,6 +45,19 @@ int CdActualPaintRectWithBrush(struct dc* dc, int x1, int y1, int x2, int y2,
     return 0;
 }
 
+export int CdActualDrawGlyph(struct dc* dc, int x, int y, struct rect bound, colour_t col, 
+    int glyph_w_px, int glyph_h, uint8_t* glyph_col_maj_order) {
+    struct graphics_driver* drv = CdGetOutputDriver(dc);
+    int x1 = bound.x;
+    int y1 = bound.y;
+    int x2 = bound.x + bound.w;
+    int y2 = bound.y + bound.h;
+    CdStartVideoUpdate(x1, y1, x2, y2);
+    drv->draw_glyph(drv, x, y, bound, col, glyph_w_px, glyph_h, glyph_col_maj_order);
+    CdEndVideoUpdate(x1, y1, x2, y2);
+    return 0;
+}
+
 pageable int CdActualBitmapBlit(struct dc* dc, struct compat_bitmap* bitmap, struct rect src, struct point dest) {
     struct graphics_driver* drv = CdGetOutputDriver(dc);
     drv->blit_compatible_bitmap(drv, bitmap, src, dest);

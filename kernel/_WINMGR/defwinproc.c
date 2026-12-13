@@ -4,18 +4,81 @@
 #include <mutex.h>
 #include <kgfx.h>
 #include <timer.h>
+#include <stdatomic.h>
 #include "winmgr_internal.h"
+#include "../CLIPDRAW/font/font_structures.h"
 
 #define TITLEBAR_COL_1              0xFF000080
 #define TITLEBAR_COL_2              0xFF00CAFF
 #define TITLEBAR_INACTIVE_COL_1     0xFF404040
 #define TITLEBAR_INACTIVE_COL_2     0xFF808080
 
+#define SYSTEM_TYPEFACE_FILE    "drv0:/SYSTEM/FONT/SYSTEM.TYP"
+#define SYSTEM_FONT_POINTS      8
+
+/* Opened the first time something is painted, and kept for good. */
+static _Atomic(struct font*) wm_system_font = NULL;
+
+/* NULL if the typeface couldn't be opened (the file isn't there yet, or no memory); the next call tries again. */
+static struct font* WmGetSystemFont(void) {
+    struct font* fn = atomic_load(&wm_system_font);
+    if (fn != NULL) {
+        return fn;
+    }
+
+    struct typeface* tf = CdOpenTypeface(SYSTEM_TYPEFACE_FILE);
+    if (tf == NULL) {
+        return NULL;
+    }
+    fn = CdOpenFont(tf, MakeFontStyle(SYSTEM_FONT_POINTS, 0, false, false));
+    KeDerefObject(tf);          /* the font holds its own reference, if it was made */
+    if (fn == NULL) {
+        return NULL;
+    }
+
+    /* Two windows can paint for the first time together. One of them wins and the other gives its copy back. */
+    struct font* expected = NULL;
+    if (!atomic_compare_exchange_strong(&wm_system_font, &expected, fn)) {
+        KeDerefObject(fn);
+        return expected;
+    }
+    return fn;
+}
+
+/* How many times the whole set of lines is drawn per paint. Raise it to make the timing less noisy. */
+#ifndef WM_PAINT_TEST_PASSES
+#define WM_PAINT_TEST_PASSES    1
+#endif
+
+/* Writes "NNNN " (n, at least 4 digits, then a space) to out, and returns how many bytes that was. */
+static int WmFormatLineNumber(char* out, int n) {
+    char digits[12];
+    int count = 0;
+    unsigned v = (unsigned) n;
+    do {
+        digits[count++] = (char) ('0' + v % 10);
+        v /= 10;
+    } while (v != 0);
+    int len = 0;
+    for (int pad = count; pad < 4; ++pad) {
+        out[len++] = '0';
+    }
+    while (count > 0) {
+        out[len++] = digits[--count];
+    }
+    out[len++] = ' ';
+    return len;
+}
+
 static void WmHandleWmPaint(struct window* win) {
     struct dc* dc = WmBeginPaint(win);
     if (dc == NULL) {
+        KeLogPrintf("WM_PAINT: no DC for window %x (out of memory), it stays dirty\n", (size_t) win);
         return;     /* out of memory; the window stays dirty */
     }
+    KeLogPrintf("WM_PAINT: window %x, client %d,%d %dx%d, offset %d,%d\n", (size_t) win, 
+        win->local_client_bound.x, win->local_client_bound.y, win->local_client_bound.w, win->local_client_bound.h,
+        win->global_offset_cached.x, win->global_offset_cached.y);
 
     CdPaintRectWithBrush(
         dc, 
@@ -25,33 +88,68 @@ static void WmHandleWmPaint(struct window* win) {
         win->local_win_bound.h,
         CdGetStockBrush(STOCK_BRUSH_WHITE)
     );
-    
 
-    extern void VGADrawGlyph(struct graphics_driver*, int x, int y, struct rect bound, uint32_t col,
-    int glyph_w_px, int glyph_h, uint8_t* glyph_col_maj_order);
+    /*
+     * Text speed test: fill the window with lines of text, one under the other, and log how long it took. The
+     * DC has this window's origin and clip (what's visible and dirty), so this is in window coordinates and
+     * can't land on anything else, and lines that run off the bottom are cut off by the clip.
+     */
+    struct font* fn = WmGetSystemFont();
+    if (fn == NULL) {
+        KeLogPrintf("WM_PAINT: window %x has no text as there is no system font\n", (size_t) win);
+    } else {
+        struct region no_extra_clip = CdEverythingRegion();
+        if (CdIsRegionBad(no_extra_clip)) {
+            KeLogPrintf("WM_PAINT: out of memory making the text clip region\n");
+        } else {
+            static const char* const lines[] = {
+                "The quick brown fox jumps over the lazy dog.",
+                "Nolrem Operating System: text goes in, pixels come out.",
+                "Pack my box with five dozen liquor jugs! 0123456789",
+                "Sphinx of black quartz, judge my vow. (kerning: AVATAR, Ty, WA)",
+                "How vexingly quick daft zebras jump; {[<>]} ~!@#$%^&*",
+                "A very very very very very very very very long line that will not fit in most windows at all.",
+            };
+            const int num_lines_text = (int) (sizeof(lines) / sizeof(lines[0]));
 
-    uint8_t g[16] = {
-        0x00, // 
-        0x3E, //   #####  
-        0x63, //  ##   ## 
-        0x63, //  ##      
-        0x60, //  ##      
-        0x60, //  ##      
-        0x6F, //  ## #### 
-        0x63, //  ##   ## 
-        0x63, //  ##   ## 
-        0x63, //  ##   ## 
-        0x3E, //   #####  
-        0x00, // 
-        0x00, // 
-        0x00, // 
-        0x00, // 
-        0x00  // 
-    };
+            int line_step = fn->lineheight_px > 0 ? fn->lineheight_px : 1;
+            int max_width = win->local_client_bound.w - 16;
+            int height = win->local_client_bound.h;
+            int flags = TEXTLINEOUT_TOP | TEXTLINEOUT_LEFT | TEXTLINEOUT_USEKERN 
+                | TEXTLINEOUT_STOP_BEFORE_CLIP_CHAR | TEXTLINEOUT_UTF8;
 
-    VGADrawGlyph(KeGetKernelGraphicsDriver(), 100, 100, (struct rect) {
-        .x = 0, .y = 0, .w = 640, .h = 480,
-    }, BlackColour(), 8, 16, g);
+            int drawn_lines = 0;
+            int total_chars = 0;
+            int first_error = 0;
+            uint64_t start = KeGetTimeSinceBoot();
+            for (int pass = 0; pass < WM_PAINT_TEST_PASSES; ++pass) {
+                for (int y = 8, n = 0; y < height; y += line_step, ++n) {
+                    char text[128];
+                    int len = WmFormatLineNumber(text, n);
+                    const char* body = lines[n % num_lines_text];
+                    for (int k = 0; body[k] != '\0' && len < (int) sizeof(text) - 1; ++k) {
+                        text[len++] = body[k];
+                    }
+                    text[len] = '\0';
+
+                    int chars_drawn = 0;
+                    int err = CdDrawTextLine(dc, fn, text, (struct point) { .x = 8, .y = y }, 
+                        max_width < 0 ? 0 : max_width, no_extra_clip, BlackColour(), flags, &chars_drawn, 0);
+                    if (err != 0 && first_error == 0) {
+                        first_error = err;
+                    }
+                    total_chars += chars_drawn;
+                    ++drawn_lines;
+                }
+            }
+            uint64_t elapsed_us = (KeGetTimeSinceBoot() - start) / 1000;
+
+            KeLogPrintf("WM_PAINT: window %x (%dx%d): %d lines, %d chars in %d us (%d us/line), first error %d\n", 
+                (size_t) win, win->local_client_bound.w, win->local_client_bound.h, drawn_lines, total_chars, 
+                (int) elapsed_us, drawn_lines > 0 ? (int) (elapsed_us / (uint64_t) drawn_lines) : 0, first_error);
+            CdFreeRegion(no_extra_clip);
+        }
+    }
 
     WmEndPaint(win, dc);
 }

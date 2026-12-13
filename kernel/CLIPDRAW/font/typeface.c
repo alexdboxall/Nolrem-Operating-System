@@ -1,6 +1,7 @@
 #include "font_structures.h"
 #include <heap.h>
 #include <errno.h>
+#include <string.h>
 #include <omf.h>
 #include <utf8.h>
 #include "../api.h"
@@ -169,11 +170,10 @@ export pageable font_style_id CdGetTypefaceClosestStyle(struct typeface* tf, fon
             ? (uint32_t)(size - want_size)
             : (uint32_t)(want_size - size) * 2;
 
-        /* Bold next (a faked bold changes glyph widths), then italic
-         * (a faked italic is just a shear). */
+        /* Italic next (emulated italics often look shit), then bold. */
         uint32_t bold_penalty   = (IsFontStyleBold(val)   != want_bold)   ? 1 : 0;
         uint32_t italic_penalty = (IsFontStyleItalic(val) != want_italic) ? 1 : 0;
-        uint32_t penalty = (size_penalty << 2) | (bold_penalty << 1) | italic_penalty;
+        uint32_t penalty = (size_penalty << 2) | (italic_penalty << 1) | bold_penalty;
 
         if (penalty < best_penalty) {
             best_penalty = penalty;
@@ -367,20 +367,163 @@ export struct font_metrics CdGetTypefaceMetrics(struct font* fn) {
     return retv;
 }
 
-export int CdCopyOutGlyphBitmap(struct font* fn, struct glyph_data* data, uint8_t* out, size_t max_out) {
-    if (fn == NULL || data == NULL || out == NULL) {
-        return EINVAL;
-    }
-    size_t bytes_required = data->height_px * ((data->width_px + 7) >> 3);
-    if (max_out < bytes_required) {
-        return ENOBUFS;
-    }
-    KeOmfJump(&fn->tf->omf, data->absolute_offset_to_bitmap);
+static bool CdIsNeedingBoldEmulation(struct font* fn) {
+    return IsFontStyleBold(fn->requested_style) && !IsFontStyleBold(fn->underlying_style);
+}
+
+static bool CdIsNeedingItalicEmulation(struct font* fn) {
+    return IsFontStyleItalic(fn->requested_style) && !IsFontStyleItalic(fn->underlying_style);
+}
+
+/* How far right row `row` (0 is the top of the bitmap) of a faked italic glyph is moved. */
+static int CdItalicShift(struct font* fn, int row) {
+    return row < (int) fn->ascend_px ? ((int) fn->ascend_px - 1 - row) >> 2 : 0;
+}
+
+/* The most any row is moved: how many pixels wider a faked italic glyph is. */
+static int CdItalicExtraWidth(struct font* fn) {
+    return CdItalicShift(fn, 0);
+}
+
+/* Reads rows of a strip exactly as the file has them. */
+static int CdReadGlyphRowsFromFile(struct font* fn, const struct glyph_data* data, int strip, int first_row, 
+    int num_rows, uint8_t* out) {
+    KeOmfJump(&fn->tf->omf, data->absolute_offset_to_bitmap + (uint32_t) strip * data->height_px + first_row);
     if (fn->tf->omf.error) {
         return EBADF;
     }
-    KeOmfCopyOut(&fn->tf->omf, out, bytes_required);
+    KeOmfCopyOut(&fn->tf->omf, out, (size_t) num_rows);
     return fn->tf->omf.error ? EBADF : 0;
+}
+
+/*
+ * Rows of one strip of the glyph as it looks with bold applied (if it's faked) but not italic. `width` is the
+ * glyph's width at that stage: the width in the file, plus 1 if bold is faked. Strips outside the glyph read as
+ * blank. Only for when bold and/or italic is faked, as it also hides whatever the file keeps past the right edge
+ * of the glyph (italic would shear that into view).
+ */
+static int CdReadStyledStripRows(struct font* fn, const struct glyph_data* data, int width, int strip, 
+    int first_row, int num_rows, uint8_t* out) {
+
+    bool bold = CdIsNeedingBoldEmulation(fn);
+    int real_w = bold ? (width > 0 ? width - 1 : 0) : width;
+    int real_strips = (real_w + 7) >> 3;
+    int strips = (width + 7) >> 3;
+
+    if (strip < 0 || strip >= strips) {
+        memset(out, 0, (size_t) num_rows);
+        return 0;
+    }
+
+    if (strip < real_strips) {
+        int err = CdReadGlyphRowsFromFile(fn, data, strip, first_row, num_rows, out);
+        if (err != 0) {
+            return err;
+        }
+        uint8_t keep = 0xFF;
+        if (strip == real_strips - 1 && (real_w & 7) != 0) {
+            keep = (uint8_t) (0xFF << (8 - (real_w & 7)));
+        }
+        for (int i = 0; i < num_rows; ++i) {
+            uint8_t b = out[i] & keep;
+            out[i] = bold ? (uint8_t) (b | (b >> 1)) : b;
+        }
+    } else {
+        /* The extra column of a bold glyph whose real width is a multiple of 8: a strip that isn't in the file. */
+        memset(out, 0, (size_t) num_rows);
+    }
+
+    if (bold && strip > 0) {
+        /* The previous strip is always a whole 8 pixels wide, so its bit 0 is the pixel beside this strip's bit 7. */
+        uint8_t prev[32];
+        for (int done = 0; done < num_rows; done += (int) sizeof(prev)) {
+            int n = num_rows - done;
+            if (n > (int) sizeof(prev)) {
+                n = (int) sizeof(prev);
+            }
+            int err = CdReadGlyphRowsFromFile(fn, data, strip - 1, first_row + done, n, prev);
+            if (err != 0) {
+                return err;
+            }
+            for (int i = 0; i < n; ++i) {
+                out[done + i] |= (uint8_t) ((prev[i] & 1) << 7);
+            }
+        }
+    }
+    return 0;
+}
+
+/*
+ * Copies `num_rows` rows, starting at `first_row`, of one 8-pixel-wide column strip of a glyph's bitmap. A
+ * glyph bitmap is stored as strips (left to right) of `height_px` bytes each, one byte per row, with the
+ * leftmost pixel in bit 7. This lets a caller that only needs part of a (possibly tall) glyph read just that,
+ * into a small buffer, rather than the whole bitmap.
+ *
+ * `data` must be what CdGetGlyphUnderlyingData gave for the glyph, as it says how wide the (maybe faked bold
+ * and italic) glyph is.
+ */
+export int CdCopyOutGlyphRows(struct font* fn, const struct glyph_data* data, int strip, int first_row, int num_rows, uint8_t* out) {
+    if (fn == NULL || data == NULL || out == NULL) {
+        return EINVAL;
+    }
+    if (strip < 0 || first_row < 0 || num_rows < 0
+        || strip >= ((data->width_px + 7) >> 3)
+        || first_row + num_rows > data->height_px) {
+        return EINVAL;
+    }
+    if (num_rows == 0) {
+        return 0;
+    }
+
+    bool italic = CdIsNeedingItalicEmulation(fn);
+    if (!italic && !CdIsNeedingBoldEmulation(fn)) {
+        return CdReadGlyphRowsFromFile(fn, data, strip, first_row, num_rows, out);
+    }
+
+    int width = (int) data->width_px - (italic ? CdItalicExtraWidth(fn) : 0);      /* what it is before the shear */
+    if (width < 0) {
+        width = 0;
+    }
+    if (!italic) {
+        return CdReadStyledStripRows(fn, data, width, strip, first_row, num_rows, out);
+    }
+
+    /*
+     * Shear. A row that is moved right by d pixels has, in this strip, the pixels that were in columns
+     * 8 * strip - d ... 8 * strip + 7 - d: the high bits of the source strip (strip - d / 8) shifted down by d % 8,
+     * under the low bits of the strip before that shifted up. d changes by 1 every 4 rows, so a chunk of 32 rows
+     * only ever needs a few neighbouring source strips; they are read once per chunk.
+     */
+    for (int done = 0; done < num_rows; done += 32) {
+        int n = num_rows - done;
+        if (n > 32) {
+            n = 32;
+        }
+        int row0 = first_row + done;
+        int q_hi = CdItalicShift(fn, row0) >> 3;                    /* the top row moves furthest */
+        int q_lo = CdItalicShift(fn, row0 + n - 1) >> 3;
+        int first_src = strip - q_hi - 1;                           /* source strips first_src ... strip - q_lo */
+        int count = q_hi - q_lo + 2;
+        if (count > 4) {
+            return EINVAL;                                          /* can't be: 32 rows move by at most 8 */
+        }
+
+        uint8_t src[4][32];
+        for (int k = 0; k < count; ++k) {
+            int err = CdReadStyledStripRows(fn, data, width, first_src + k, row0, n, src[k]);
+            if (err != 0) {
+                return err;
+            }
+        }
+        for (int i = 0; i < n; ++i) {
+            int d = CdItalicShift(fn, row0 + i);
+            int shift = d & 7;
+            uint8_t hi = src[strip - (d >> 3) - first_src][i];
+            uint8_t lo = src[strip - (d >> 3) - 1 - first_src][i];
+            out[done + i] = shift != 0 ? (uint8_t) ((hi >> shift) | (lo << (8 - shift))) : hi;
+        }
+    }
+    return 0;
 }
 
 export struct glyph_data CdGetGlyphUnderlyingData(struct font* fn, uint32_t c) {
@@ -417,6 +560,15 @@ export struct glyph_data CdGetGlyphUnderlyingData(struct font* fn, uint32_t c) {
     if (fn->tf->omf.error) {
         data.error = true;
         return data;
+    }
+    if (CdIsNeedingBoldEmulation(fn)) {
+        data.advance += 1;
+        if (data.width_px != 0) {
+            data.width_px += 1;
+        }
+    }
+    if (CdIsNeedingItalicEmulation(fn)) {
+        data.width_px += CdItalicExtraWidth(fn);
     }
     return data;
 }
@@ -483,39 +635,6 @@ export pageable int CdGetKern(struct font* fn, uint32_t left, uint32_t right) {
     }
 
     return (int)CdLookupKernByGlyphIndex(fn, left_index, right_index);
-}
-
-#define TEXTLINEOUT_CLIP			        0
-#define TEXTLINEOUT_STOP_BEFORE_CLIP_CHAR	1
-#define TEXTLINEOUT_STOP_BEFORE_CLIP_WORD	2
-
-#define TEXTLINEOUT_BASELINE	    (0 << 2)
-#define TEXTLINEOUT_TOP		        (1 << 2)
-#define TEXTLINEOUT_BOTTOM	        (2 << 2)
-#define TEXTLINEOUT_VCENTER	        (3 << 2)
-
-#define TEXTLINEOUT_LEFT	        (0 << 4)
-#define TEXTLINEOUT_RIGHT	        (1 << 4)
-#define TEXTLINEOUT_HCENTER	        (2 << 4)
-
-#define TEXTLINEOUT_EXCL_LEADING    (1 << 7)
-#define TEXTLINEOUT_PAINTBG	        (1 << 8)
-#define TEXTLINEOUT_USEKERN	        (1 << 9)
-
-#define TEXTLINEOUT_STOP_ON_NEWLINE	(1 << 10)
-#define TEXTLINEOUT_STOP_ON_TAB		(1 << 11)
-#define TEXTLINEOUT_UTF8		    (0 << 12)
-#define TEXTLINEOUT_LATIN1		    (1 << 12)
-
-/* Reads the character that starts at `str[*index]` and moves `*index` past it. */
-static int CdDecodeCharacter(int* index, uint32_t* out, const char* str, bool use_utf8) {
-    if (use_utf8) {
-        return DecodeUtf8(str, index, out);
-    }
-    /* Latin-1: every byte is its own code point (so no sign extension). */
-    *out = (uint8_t) str[*index];
-    *index += 1;
-    return 0;
 }
 
 /*

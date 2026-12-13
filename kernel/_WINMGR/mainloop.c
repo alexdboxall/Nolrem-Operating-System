@@ -1,4 +1,3 @@
-
 #include <obj.h>
 #include <heap.h>
 #include <log.h>
@@ -131,14 +130,19 @@ void WmStartResizingWindow(struct window* win, int hit_test_results) {
     resize_hit_test_results = hit_test_results; 
 }
 
+static bool WmIsSameRect(struct rect a, struct rect b) {
+    return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
+
 static void WmStopResizingWindow(void) {
     if (resizing_win != NULL) {
         struct rect r = resizing_win->local_win_bound;
         
         r = WmApplyResizeDelta(r, mouse_x - drag_mouse_start_x, mouse_y - drag_mouse_start_y,
                                 resize_hit_test_results);
-        
-        WmChangePosition(resizing_win, r, true); 
+        if (!WmIsSameRect(r, resizing_win->local_win_bound)) {
+            WmChangePosition(resizing_win, r, true); 
+        }
         KeDerefObject(resizing_win);
         resizing_win = NULL;
     }
@@ -149,7 +153,9 @@ static void WmStopDraggingWindow(void) {
         struct rect r = dragging_win->local_win_bound;
         r.x += mouse_x - drag_mouse_start_x;
         r.y += mouse_y - drag_mouse_start_y;
-        WmChangePosition(dragging_win, r, true); 
+        if (!WmIsSameRect(r, dragging_win->local_win_bound)) {
+            WmChangePosition(dragging_win, r, true); 
+        }
         KeDerefObject(dragging_win);
         dragging_win = NULL;
     }

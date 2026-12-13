@@ -7,7 +7,7 @@ export pageableuserexec font_style_id MakeFontStyle(int points, int points_20ths
     if (points <= 0 || points > (0xFFFF - 19) / 20) {
         return INVALID_FONT_STYLE;
     }
-    return points * 20 + points_20ths + (bold ? (1 << 31ULL) : 0) + (italic ? (1 << 30ULL) : 0);
+    return points * 20 + points_20ths + (bold ? (1UL << 31UL) : 0) + (italic ? (1UL << 30UL) : 0);
 }
 
 export pageableuserexec bool IsFontStyleBold(font_style_id id) {

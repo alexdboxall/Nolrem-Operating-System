@@ -148,6 +148,8 @@ struct pen {
 int CdActualPaintRectWithBrush(struct dc* dc, int x, int y, int x2, int y2, 
     struct brush* brush);
 int CdActualInvertRect(struct dc* dc, int x, int y, int x2, int y2, bool half);
+int CdActualDrawGlyph(struct dc* dc, int x, int y, struct rect bound, colour_t col, 
+    int glyph_w_px, int glyph_h, uint8_t* glyph_col_maj_order);
 int CdActualBitmapBlit(struct dc* dc, struct compat_bitmap* bitmap, struct rect src, struct point dest);
 
 void CdResetDC(struct dc* dc);
@@ -182,6 +184,15 @@ static inline struct region CdCreateRectRegionIndirect(struct rect r) {
 }
 
 struct rect CdGetRegionBounds(struct region rgn);
+
+/* Text. The flags (TEXTLINEOUT_*) are in font/font_structures.h. */
+int CdGetTextLineBounds(struct font* fn, const char* str, struct point pt, int max_width, 
+    struct rect* bounds_out, int flags, int* chars_drawn, int interchar_spacing_addon);
+int CdDrawTextLine(struct dc* dc, struct font* fn, const char* str, struct point pt, int max_width, 
+    struct region clip, colour_t text_colour, int flags, int* chars_drawn, int interchar_spacing_addon);
+struct glyph_data CdGetGlyphUnderlyingData(struct font* fn, uint32_t c);
+int CdCopyOutGlyphRows(struct font* fn, const struct glyph_data* data, int strip, int first_row, 
+    int num_rows, uint8_t* out);
 
 struct brush* CdCreatePatternedBrush(colour_t primary, colour_t secondary, int pattern);
 struct brush* CdCreateSolidBrush(colour_t argb);

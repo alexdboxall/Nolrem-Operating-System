@@ -164,3 +164,6 @@ static inline struct app* WmGetAppObjForProcess(void) {
 
 /* Supply EITHER `win` or the pair `wc` and `style`. If win != NULL, wc and style ignored. */
 int WmAdjustWindowRect(struct rect* rect, struct window* win, struct window_class* wc, int style, int mode);
+
+void WmSetManagedWindowText(struct window* win, const char* text, bool lock);
+void WmGetManagedWindowText(struct window* win, char** ptr_to_out_buffer, size_t max, bool lock);

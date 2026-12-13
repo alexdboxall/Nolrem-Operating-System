@@ -172,6 +172,12 @@ static int WmAppTryGetMessage(struct app* app, struct msg* msg_out) {
     }
 }
 
+static void WmCheckInterceptReceivedMessage(struct app* app, struct msg* msg) {
+    if (msg->type == WM_GETWINTEXT) {
+        /* TODO: marshalling */
+    } 
+}
+
 export int WmAppGetMessage(struct app* app, struct msg* msg_out, bool peek) {
     /*
      * First attempt is always non-blocking. If the queue is empty, give the
@@ -193,6 +199,7 @@ export int WmAppGetMessage(struct app* app, struct msg* msg_out, bool peek) {
 
     if (res != EAGAIN) {
         /* A real message, or a real error. */
+        if (res == 0) WmCheckInterceptReceivedMessage(app, msg_out);
         return res;
     }
 
@@ -243,6 +250,7 @@ export int WmAppGetMessage(struct app* app, struct msg* msg_out, bool peek) {
             continue;
         }
         if (res != ETIMEDOUT) {
+            if (res == 0) WmCheckInterceptReceivedMessage(app, msg_out);
             return res;
         }
 

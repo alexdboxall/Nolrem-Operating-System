@@ -79,6 +79,8 @@ struct uregion* CdRegionToUserRegion(struct region rgn);
 struct user_obj_ref* CdRegionToUserHandle(struct region rgn);
 struct region CdUserRegionToRegion(struct uregion* urgn);
 
+colour_t CdGetTitlebarColour(void);
+
 void CdSetTranslation(struct dc* dc, int x, int y);
 
 struct region CdBadRegion(void);

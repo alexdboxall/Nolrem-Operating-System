@@ -50,8 +50,17 @@ export int WmPostMessage(struct msg msg) {
     return KePostMessage(win->app->mbox, &msg, TIMEOUT_INSTANT);
 }
 
-export int WmPostMessageBlockForResponse(struct msg msg, int64_t timeout) {
-    // ...
+export int WmPostMessageBlocking(struct app* app, struct msg msg, int64_t timeout) {
+    if (msg.win->app == NULL) {
+        return EINVAL;
+    }
+    if (msg.win->app == app) {
+        return WmDispatchMessage(msg);
+    } else {
+        int retv = KePostMessage(win->app->mbox, &msg, TIMEOUT_INSTANT);
+        // TODO: set up some way of blocking... for a response
+        return retv;
+    }
 }
 
 export bool WmIsKernelAddress(size_t addr) {
@@ -66,14 +75,18 @@ export int WmDispatchMessage(struct msg msg) {
     bool remote = win->app != WmGetAppObjForProcess();
     winproc_t proc = win->winclass->proc;
     WmUnlock();
+    int retv = EINVAL;
     if (WmIsKernelAddress((size_t) proc)) {
-        return proc(win, msg);
+        retv = proc(win, msg);
     } else if (!remote) {
         // TODO: KeCallOnLowSide to some thunk
-        return ENOSYS;
+        retv = ENOSYS;
     } else {
-        return EREMOTE;
+        retv = EREMOTE;
     }
+    // TODO: if the message was posted with blocking, we need to unblock it now with (`retv`, NULL)
+    // note that intercepted messages don't get Dispatched, so they unblock it themselves with (0, context)
+    return retv;
 }
 
 export int WmPostOrDispatchMessage(struct msg msg, bool local) {

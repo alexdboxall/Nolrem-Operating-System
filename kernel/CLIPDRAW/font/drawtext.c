@@ -33,7 +33,6 @@
  * Nothing here allocates, apart from whatever the region intersection at the start does.
  */
 
-/* Logs what CdDrawTextLine decided to do (a lot of output: it is per line). Set to 1 to turn it on. */
 #define TEXT_BUF_BYTES      256
 #define TEXT_MIN_STRIPS     4
 #define TEXT_MAX_BAND_ROWS  (TEXT_BUF_BYTES / TEXT_MIN_STRIPS)
@@ -332,6 +331,8 @@ static int CdPaintTextBackground(struct dc* dc, struct region area) {
  */
 export int CdDrawTextLine(struct dc* dc, struct font* fn, const char* str, struct point pt, int max_width,
     struct region clip, colour_t text_colour, int flags, int* chars_drawn, int interchar_spacing_addon) {
+
+    KeEnsureStack(2048);
 
     if (dc == NULL || fn == NULL) {
         return EINVAL;

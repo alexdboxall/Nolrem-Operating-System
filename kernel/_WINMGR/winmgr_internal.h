@@ -167,3 +167,5 @@ int WmAdjustWindowRect(struct rect* rect, struct window* win, struct window_clas
 
 void WmSetManagedWindowText(struct window* win, const char* text, bool lock);
 void WmGetManagedWindowText(struct window* win, char** ptr_to_out_buffer, size_t max, bool lock);
+
+struct font* WmGetSystemFont(void);

@@ -172,10 +172,12 @@ static int WmAppTryGetMessage(struct app* app, struct msg* msg_out) {
     }
 }
 
-static void WmCheckInterceptReceivedMessage(struct app* app, struct msg* msg) {
+static bool WmIsReceivedMessageIntercepted(struct app* app, struct msg* msg) {
     if (msg->type == WM_GETWINTEXT) {
         /* TODO: marshalling: replace msg->p_ptr with a buffer on the other end that will work */
+        return true;
     }
+    return false;
 }
 
 export int WmAppGetMessage(struct app* app, struct msg* msg_out, bool peek) {
@@ -185,6 +187,7 @@ export int WmAppGetMessage(struct app* app, struct msg* msg_out, bool peek) {
      * again, so anything it generated is returned straight away. WmLock is
      * held across the peek and the synth call.
      */
+go_again:
     WmLock();
     /* Not zero: that means 'blocked, waiting for a message'. Painting happens in here (in WmCheckGenerateSynthMessages),
        and an application stuck in its WM_PAINT is just as hung as one stuck anywhere else. */
@@ -199,7 +202,11 @@ export int WmAppGetMessage(struct app* app, struct msg* msg_out, bool peek) {
 
     if (res != EAGAIN) {
         /* A real message, or a real error. */
-        if (res == 0) WmCheckInterceptReceivedMessage(app, msg_out);
+        if (res == 0) {
+            if (WmIsReceivedMessageIntercepted(app, msg_out)) {
+                goto go_again;
+            }
+        }
         return res;
     }
 
@@ -250,7 +257,11 @@ export int WmAppGetMessage(struct app* app, struct msg* msg_out, bool peek) {
             continue;
         }
         if (res != ETIMEDOUT) {
-            if (res == 0) WmCheckInterceptReceivedMessage(app, msg_out);
+            if (res == 0) {
+                if (WmCheckInterceptReceivedMessage(app, msg_out)) {
+                    goto go_again;
+                }
+            }
             return res;
         }
 

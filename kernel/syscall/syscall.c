@@ -61,9 +61,9 @@ size_t KePerformSystemCall(size_t user_esp, size_t call, size_t a, size_t b, siz
     if (range < SYSCALL_NUM_RANGES) {
         const struct syscall_range* r = &syscall_ranges[range];
         if (r->table != NULL && index < r->count && r->table[index] != NULL) {
-            KeChargeToFromNow(CHARGE_TO_KERNEL, NULL);
+            KeChargeToFromNow(CHARGE_TO_KERNEL, NULL, true);
             retv = r->table[index](a, b, c, d);
-            KeChargeToFromNow(CHARGE_TO_CURRENT, NULL);
+            KeChargeToFromNow(CHARGE_TO_CURRENT, NULL, true);
         }
     }
 

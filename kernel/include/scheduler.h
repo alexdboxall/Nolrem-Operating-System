@@ -8,7 +8,7 @@
 #define CHARGE_TO_IDLE       3
 
 struct thread;
-void KeChargeToFromNow(int who, struct thread* elsethr);
+void KeChargeToFromNow(int who, struct thread* elsethr, bool lock);
 
 void KeAcquireScheduler(void);
 void KeReleaseScheduler(void);

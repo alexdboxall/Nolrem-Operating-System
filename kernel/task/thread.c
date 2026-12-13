@@ -241,6 +241,7 @@ void KeCleanupTerminatedThread(struct thread* thr) {
 		//KeFreeMemory(thr->user_stack_base, SIZE);
 	}
 	/* TODO: bye-bye kernel stack too */
+    // KeFreeKernelStack
 	KeDerefObject(thr);		/* the one added on KeCreateThread */
 }
 

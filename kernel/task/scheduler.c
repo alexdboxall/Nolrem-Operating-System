@@ -73,6 +73,12 @@ export void KeAcquireScheduler(void) {
     KeReleaseSpinlock(&sched_lock);
 }
 
+void KeAssertSchedulerHeld(void) {
+    if (sched_prevent_count == 0 && !sched_lock.lock) {
+        KePanic(PANIC_ASSERTION_FAILURE);
+    }
+}
+
 static bool KeCanThreadRunOnThisCpu(struct thread* thr) {
     int cpu_num = ArchGetCpuNum();
     return !!(thr->affinity_bitmask & (1ULL << cpu_num));
@@ -107,6 +113,7 @@ static struct thread* KeFindNextThread(void) {
 }
 
 static void KeAddToBackOfReadyQueue(struct thread* thr) {
+    KeAssertSchedulerHeld();
     thr->state = THREAD_STATE_READY;
     thr->next_ready = NULL;
     if (ready_list_tail != NULL) {
@@ -127,9 +134,8 @@ void KeSwitchToThread(struct thread* thr);
 
 #define QUANTA_NS     2097152 //(2.09ns)               // 2500000 (2.5ms)
 
-static void KeChargeQuanta(int num) {
-    KeAcquireScheduler();
-    struct thread* thr = KeGetCurrentThread();
+static void KeChargeQuanta(struct thread* thr, int num, bool request_reschedule) {
+    KeAssertSchedulerHeld();
     if (num > 64) {
         num = 64;
     }
@@ -138,13 +144,14 @@ static void KeChargeQuanta(int num) {
         if (thr->quanta < -32) {
             thr->quanta = -32;
         }
-        KeSchedule();
+        if (request_reschedule) {
+            sched_postponed = true;
+        }
     }
-    KeReleaseScheduler();
 }
 
-static void KeChargeThread(struct thread* thr, uint64_t ns) {
-    // Assume locked already!
+static void KeChargeThread(struct thread* thr, uint64_t ns, bool request_reschedule) {
+    KeAssertSchedulerHeld();
     thr->total_time += ns;
 
     uint64_t total = ns + thr->time_since_last_quanta_charge;
@@ -153,18 +160,18 @@ static void KeChargeThread(struct thread* thr, uint64_t ns) {
     if (quanta > 0) {
         if ((remainder >> 32) != 0) remainder = 0xFFFFFFFFU;
         thr->time_since_last_quanta_charge = remainder;
-        KeChargeQuanta(quanta);
+        KeChargeQuanta(thr, quanta, request_reschedule);
     }
 }
 
-void KeChargeToFromNow(int who, struct thread* elsethr) {
+void KeChargeToFromNow(int who, struct thread* elsethr, bool lock) {
     static uint64_t timeof_last_charge = 0;
     static int prev_who = -1;
     static struct thread* prev_else_thr = NULL;
 
     uint64_t time_elapsed;
     uint64_t time = KeGetTimeSinceBoot();
-    KeAcquireScheduler();
+    if (lock) KeAcquireScheduler();
     if (timeof_last_charge == 0) {
         time_elapsed = 0;
     } else {
@@ -177,7 +184,7 @@ void KeChargeToFromNow(int who, struct thread* elsethr) {
         } else if (prev_who == CHARGE_TO_KERNEL) {
             system_time_charged += time_elapsed;
         } else if (prev_else_thr != NULL) {
-            KeChargeThread(prev_else_thr, time_elapsed);
+            KeChargeThread(prev_else_thr, time_elapsed, lock);
         }
     }
     if (who == CHARGE_TO_CURRENT) {
@@ -191,7 +198,7 @@ void KeChargeToFromNow(int who, struct thread* elsethr) {
     if (prev_else_thr != NULL) {
         KeRefObject(prev_else_thr);
     }
-    KeReleaseScheduler();
+    if (lock) KeReleaseScheduler();
 }
 
 export void KeReleaseScheduler(void) {
@@ -371,7 +378,7 @@ static struct thread* KeIdleUntilRunnable(void) {
     struct thread* idler = current_thread;
     struct thread* thr;
 
-    KeChargeToFromNow(CHARGE_TO_IDLE, NULL);
+    KeChargeToFromNow(CHARGE_TO_IDLE, NULL, false);
 
     idler->idling = true;
     while (true) {
@@ -493,9 +500,9 @@ void KeSwitchToThread(struct thread* thr) {
 
     struct vas* vas = thr->vas;
     if (vas == KeGetKernelVas()) {
-        KeChargeToFromNow(CHARGE_TO_KERNEL, NULL);
+        KeChargeToFromNow(CHARGE_TO_KERNEL, NULL, false);
     } else {
-        KeChargeToFromNow(CHARGE_TO_CURRENT, NULL);
+        KeChargeToFromNow(CHARGE_TO_CURRENT, NULL, false);
     }
     //KeSwitchVas(vas);
 
@@ -516,9 +523,10 @@ void KeSwitchToThread(struct thread* thr) {
 
 void KeBlockThread(void) {
     // Scheduler lock must already be held!
-    KeChargeQuanta(1);        /* so that a thread that blocks a lot does still lose quanta */
-    KeGetCurrentThread()->state = THREAD_STATE_BLOCKED;
-    KeGetCurrentThread()->block_return_val = 0;
+    struct thread* thr = KeGetCurrentThread();
+    KeChargeQuanta(thr, 1, false);        /* so that a thread that blocks a lot does still lose quanta */
+    thr->state = THREAD_STATE_BLOCKED;
+    thr->block_return_val = 0;
     KeSchedule();
 }
 
@@ -544,7 +552,7 @@ static bool KeShouldPreempt(struct thread* thr) {
  * 0 or negative means that it is semaphore number -N that returned. 
  */
 void KeUnblockThread(struct thread* thr, int retv) {
-    // Scheduler lock must already be held!
+    KeAssertSchedulerHeld();
     if (thr->waiting_sem_or_clot != NULL) {
         KeCancelSems(thr);
     }

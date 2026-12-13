@@ -3,17 +3,30 @@ extern KeProcessResumeHighSide
 
 section .text
 
+; int ArchCallOnLowSide(entry, user_stack, ctxt, thr)
+;
+; Returns 0 once the user function has returned (its return value is left in
+; `thr->low_side_result` by the `int 0x61` handler), or an errno if the call
+; could not be made (in which case nothing has been changed).
+;
+; The frame this builds on the kernel stack, which ArchResumeHighSide unwinds:
+;
+;		[esp + 0]	old `kernel_stack_top`
+;		[esp + 4]	saved EBP, EDI, ESI, EBX
+;		[esp + 20]	saved EFLAGS (so IF is as the caller left it)
+;		[esp + 24]	return address
 global ArchCallOnLowSide
 ArchCallOnLowSide:
+	pushfd
 	push ebx
 	push esi
 	push edi
 	push ebp
 
-	mov ebx, [esp + 4 * 4 + 4]	; Address
-	mov ecx, [esp + 4 * 4 + 8]	; User ESP
-	mov edx, [esp + 4 * 4 + 12]	; Context
-	mov esi, [esp + 4 * 4 + 16]	; Current thr
+	mov ebx, [esp + 5 * 4 + 4]	; Address
+	mov ecx, [esp + 5 * 4 + 8]	; User ESP
+	mov edx, [esp + 5 * 4 + 12]	; Context
+	mov esi, [esp + 5 * 4 + 16]	; Current thr
 	
 	push dword [esi + 8]		; old kernel stack top
 
@@ -31,6 +44,10 @@ ArchCallOnLowSide:
 	test eax, eax
 	jnz short .fail
 
+	; KeRegisterLowSideEntry has pointed the TSS's ESP0 (and the thread's 
+	; `kernel_stack_top`) at the stack we just built, so any interrupt, system 
+	; call or fault in the user function will build its frame beneath it, 
+	; rather than on top of it.
 	cli
 
 	mov ax, 0x23
@@ -53,6 +70,7 @@ ArchCallOnLowSide:
 	pop edi
 	pop esi
 	pop ebx
+	popfd
 	ret
 
 section .kuser
@@ -65,24 +83,36 @@ ArchLowSideEntry:
 
 section .text
 
-; This is already on the high side, but it resumes from where it was
-; 	`current_thr`, `retv` as argument
+; void ArchResumeHighSide(struct thread* current_thr)
+;
+; This is already on the high side, but it resumes from where 
+; ArchCallOnLowSide left off, so it returns 0 to *its* caller. The user 
+; function's return value must already be in `thr->low_side_result`.
+;
 ; A bit sketch, given it abandons the current stack frame - so must be at the 
 ; tail of whatever path it's called on (as it completely abandons the normal resume). 
 global ArchResumeHighSide
 ArchResumeHighSide:
 	mov ebx, [esp + 4]		; EBX = curr thread
-	mov edi, [esp + 8]		; EDI = retv (can't be in EAX yet due to the `CALL`)
 	mov esp, [ebx + 8]		; ESP = kernel_stack_top
 
 	; old kernel stack top acts is next on stack, acts as arg.
+	; (this also points the TSS's ESP0 back at it)
 	call KeProcessResumeHighSide
 	add esp, 4
 
-	mov eax, edi			; move return value over now that EAX is safe to use
+	; We left the interrupt handler without popping its frame, so the segment
+	; registers are as the user function had them. Put the kernel ones back (DS
+	; and ES were already reloaded by InterruptCommonHandler).
+	mov ax, 0x10
+	mov fs, ax
+	mov gs, ax
+
+	xor eax, eax			; success
+
 	pop ebp
 	pop edi
 	pop esi
 	pop ebx
+	popfd					; interrupts etc. as they were at the call
 	ret
-    

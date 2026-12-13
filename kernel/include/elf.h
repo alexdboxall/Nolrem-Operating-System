@@ -181,6 +181,19 @@ enum PH_Types
 #define DO_386_RELATIVE(B, A)	((B) + (A))
 #define DO_386_PC32(S, A, P)	((S) + (A) - (P))
 
+/* The dynamic section (what PHT_DYNAMIC points to): an array of these, ended by DT_NULL. */
+struct Elf32_Dyn
+{
+	Elf32_Sword		d_tag;
+	Elf32_Word		d_val;		// a value, or an address (depending on the tag)
+};
+
+#define DT_NULL		0
+#define DT_NEEDED	1			// d_val is an offset into the string table: a library that this one uses
+#define DT_STRTAB	5			// d_val is the address of the string table
+#define DT_STRSZ	10			// d_val is the size of the string table
+#define DT_SONAME	14			// d_val is an offset into the string table: the name of this library
+
 #define PF_X	1
 #define PF_W	2
 #define PF_R	4

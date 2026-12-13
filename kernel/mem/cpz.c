@@ -1,4 +1,5 @@
 #include <obj.h>
+#include <thread.h>
 #include <heap.h>
 #include <common.h>
 #include <errno.h>
@@ -422,6 +423,7 @@ export pageable struct cpz_image* KeOpenCpzImage(struct file* file) {
     if (file == NULL) {
         return NULL;
     }
+    KeEnsureKernelStack(2048);
 
     uint8_t header[CPZ_HEADER_SIZE];
     memset(header, 0, sizeof(header));
@@ -505,6 +507,7 @@ static int KeCpzReload(size_t frame, struct virt_loader* vr, struct page_origin*
 
     case CPZ_PAGE_RLE:
     case CPZ_PAGE_DICT:
+        KeEnsureKernelStack(2048);
         res = KeCpzDecodePage(po->file, &page, out);
         break;
 

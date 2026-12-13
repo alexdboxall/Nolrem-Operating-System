@@ -27,7 +27,7 @@
 #define OBJ_THREAD              5
 #define OBJ_VNODE               6
 #define OBJ_FILE                7
-#define OBJ_MODULE              8       /* a dynamic library */
+#define OBJ_MODULE              8       /* a module: what is in the file (symbols, dependencies, relocations) */
 #define OBJ_MSGBOX              9       /* a mailbox */
 #define OBJ_WAITCLOT            10
 #define OBJ_AIO                 11
@@ -65,7 +65,10 @@
 #define OBJ_WINDOW_CLASS        31
 #define OBJ_APP                 32
 
-#define OBJ_LAST_TYPE           OBJ_APP
+/* A module relocated to a particular address. What usermode holds for a dynamic library. See module.h. */
+#define OBJ_MODULE_INSTANCE     33
+
+#define OBJ_LAST_TYPE           OBJ_MODULE_INSTANCE
 
 /* The type is the top bits of the header's word; the reference count is what is left. */
 #define OBJ_TYPE_BITS           6

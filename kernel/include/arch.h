@@ -98,6 +98,13 @@ void ArchReadVirtDirtyAndAccessed(struct virt_page* vp);
 size_t ArchLockToCpu(void);
 void ArchUnlockFromCpu(size_t rv);
 void ArchMapKernelPageDirectly(size_t phys, size_t virt);
+
+/*
+ * The other half of ArchMapKernelPageDirectly(): takes the page away again, and returns the frame that was
+ * mapped there (the caller owns it, and so frees it), or 0 if nothing was mapped. It never allocates, so it
+ * is no problem where there is no memory.
+ */
+size_t ArchUnmapKernelPageDirectly(size_t virt);
 size_t ArchGetTemporaryPage(size_t phys);
 void ArchReleaseTemporaryPage(size_t virt);
 
@@ -119,8 +126,29 @@ struct thread;
 void ArchSwitchThread(struct thread* old_thr, struct thread* new_thr);
 void ArchSetupNewThreadEntry(struct thread* thr, void(*entry)(void*), void*);
 
-int ArchCallOnLowSide(void(*entry)(void*), size_t user_stack, void* ctxt, struct thread* curr_thr);
-int ArchResumeHighSide(struct thread* curr_thr, int retv);
+/*
+ * Calls `entry(ctxt)` in user mode, on the user stack `user_stack`, and returns
+ * once it has returned. Returns 0 on success (the function's return value is
+ * then in `curr_thr->low_side_result`), or an errno if it could not be called.
+ * The two cannot be confused: the user function's return value never goes
+ * through the return value of this.
+ */
+int ArchCallOnLowSide(int(*entry)(void*), size_t user_stack, void* ctxt, struct thread* curr_thr);
+
+/*
+ * The other half of ArchCallOnLowSide. Called (from the `int 0x61` handler) with
+ * `curr_thr->low_side_result` already set. It does not return to its caller, but
+ * instead makes the matching ArchCallOnLowSide return 0.
+ */
+void ArchResumeHighSide(struct thread* curr_thr);
+
+/*
+ * Sets the stack that the CPU switches to on the next user -> kernel transition
+ * (an interrupt, system call or fault from user mode) on this CPU.
+ * It is set to `kernel_stack_top` whenever a thread is switched to, so this only 
+ * needs to be called when `kernel_stack_top` changes under the running thread.
+ */
+void ArchSetKernelEntryStack(size_t kernel_esp);
 
 size_t ArchGetBootThreadStackBase(void);
 size_t ArchGetBootThreadStackSize(void);
@@ -133,5 +161,42 @@ void ArchDebugInhibitTimerAdvance(bool inhibit);
 /* ---- Modules ---------------------------------------------------------------- */
 
 struct module;
+struct module_sym_entry;
 struct file;
-struct symbol_list* ArchLoadSymbols(struct file* file, size_t adjust, bool use_hash);
+
+/*
+ * Reads the symbols that the module in `file` exports. They are given as they are linked (the instance adds its 
+ * address), as a newly allocated array of `*out_count` entries (NULL if there are none), each holding a 
+ * reference to its name's atom. The array is not sorted. `use_hash` says whether the atoms only get the hash of the
+ * name, rather than the name too.
+ * 
+ * Returns 0, ENOEXEC if the file isn't a usable module, or ENOMEM.
+ */
+int ArchLoadSymbols(struct file* file, bool use_hash, struct module_sym_entry** out_symbols, int* out_count);
+
+/*
+ * Reads everything else about a module that a file has: what is to be loaded of it (`segments`, `image_size`), 
+ * what has to be relocated (`relocs`, in the order they are in the file), what it needs (`dependencies`) and 
+ * what it calls itself, if it says (`module_name`, which is left NULL otherwise). `mod` has to be empty. 
+ * Everything is filled in or, on failure, left empty. The names are given as they are in the file.
+ *
+ * Returns 0, ENOEXEC if the file isn't a usable module (or has relocations that can't be done), or ENOMEM.
+ */
+int ArchLoadModuleInfo(struct file* file, struct module* mod);
+
+/*
+ * Where `bytes` bytes of the running kernel, at `virt`, are in the kernel's executable file (`out_offset`).
+ * The range has to be all in the file in one piece, so that what is in the file is what is in memory.
+ * Returns 0, ENOEXEC (the file isn't the kernel's, or part of the range isn't in it), or ENOMEM.
+ */
+int ArchLocateInExecutable(struct file* file, size_t virt, size_t bytes, size_t* out_offset);
+
+/*
+ * Works out what is to be put in place for a relocation: `result` from `old`, what is already there. S is the
+ * symbol's address and `base` where the module is. `offset` is where it is from `base`. 
+ * Returns false for a `mode` that this doesn't know (ArchLoadModuleInfo() doesn't produce those).
+ */
+bool ArchComputeRelocation(uint8_t mode, size_t S, size_t base, size_t offset, size_t old, size_t* result);
+
+/* How many bytes (at most sizeof(size_t)) of the image a relocation of that mode changes. */
+size_t ArchGetRelocationSize(uint8_t mode);

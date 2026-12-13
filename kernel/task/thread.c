@@ -7,11 +7,97 @@
 #include <errno.h>
 #include <arch.h>
 #include <log.h>
+#include <panic.h>
+#include <kstack.h>
+#include <phys.h>
 
-#define KSTACK_SIZE     (1024 * 8)
+/* How much address space each kernel stack gets. Only what is in use is backed by memory (see KeEnsureKernelStack). */
+#define KSTACK_SIZE     (1024 * 32)
 #define USTACK_SIZE     (1024 * 16)
 
-#define KSTACK_MIN_REMAINING_ON_LOW_RECURSION     (1024 * 4)
+#define KSTACK_MIN_REMAINING_ON_LOW_RECURSION     (1024 * 3)
+
+#define KSTACK_SLACK                  512
+#define KSTACK_TRIM_KEEP              (2048 + KSTACK_SLACK)
+
+/*
+ * These two take the thread and stack pointer as arguments, so that the callers (which pass their own frame) are 
+ * thin, and so that the logic can be tested with any stack pointer.
+ */
+static void KeEnsureStackFrom(struct thread* thr, size_t sp, size_t bytes) {
+    if (thr == NULL || !thr->kstack_managed) {
+        return;
+    }
+    size_t base = thr->kernel_stack_base;
+    if (sp <= base || sp > base + thr->kernel_stack_size) {
+        return;         /* not on its own stack, so there is nothing we can say about what is below */
+    }
+    size_t needed = bytes + KSTACK_SLACK;
+    if (bytes > thr->kernel_stack_size || sp - base < needed) {
+        KePanic(PANIC_KERNEL_STACK_OVERFLOW);
+    }
+    size_t lowest = sp - needed;
+    if (lowest >= thr->kstack_committed_low) {
+        return;         /* the usual case */
+    }
+
+    /* Whole pages, down to the one that holds the lowest byte, one at a time so that what is mapped never has a gap. */
+    size_t target = lowest & ~(size_t) (PAGE_SIZE - 1);
+    while (thr->kstack_committed_low > target) {
+        KeMapKernelStackPage(thr->kstack_committed_low - PAGE_SIZE);
+        thr->kstack_committed_low -= PAGE_SIZE;
+    }
+}
+
+static size_t KeTrimStackFrom(struct thread* thr, size_t sp) {
+    if (thr == NULL || !thr->kstack_managed) {
+        return 0;
+    }
+    size_t base = thr->kernel_stack_base;
+    size_t top = base + thr->kernel_stack_size;
+    if (sp <= base || sp > top || sp < thr->kstack_committed_low || sp < base + KSTACK_TRIM_KEEP) {
+        return 0;
+    }
+
+    /* The quick check: is there even a margin's worth mapped below us? Nearly every call stops here. */
+    size_t spare = sp - thr->kstack_committed_low;
+    if (spare <= KSTACK_TRIM_KEEP) {
+        return 0;
+    }
+
+    /*
+     * Memory is wanted back more when there isn't much left: then every page counts, and only the margin stays. 
+     * Otherwise a page more is kept, so that a thread that goes up and down over a page boundary (every system call
+     * does) isn't mapping and unmapping it each time.
+     */
+    size_t keep = KSTACK_TRIM_KEEP;
+    if (!KeIsMemoryRunningLow()) {
+        keep += PAGE_SIZE;
+    }
+    if (sp < base + keep) {
+        return 0;
+    }
+
+    /* Whole pages that are below the keep point. The top page is never one of them, as sp is within it or below. */
+    size_t cut = (sp - keep) & ~(size_t) (PAGE_SIZE - 1);
+    if (cut > top - PAGE_SIZE) {
+        cut = top - PAGE_SIZE;
+    }
+    if (cut <= thr->kstack_committed_low) {
+        return 0;
+    }
+    size_t freed = KeUnmapKernelStackPages(thr->kstack_committed_low, cut);
+    thr->kstack_committed_low = cut;
+    return freed;
+}
+
+export void KeEnsureKernelStack(size_t bytes) {
+    KeEnsureStackFrom(KeGetCurrentThread(), (size_t) __builtin_frame_address(0), bytes);
+}
+
+export size_t KeTrimKernelStack(void) {
+    return KeTrimStackFrom(KeGetCurrentThread(), (size_t) __builtin_frame_address(0));
+}
 
 export size_t KeGetCurrentThreadKernelStackRemaining(void) {
     struct thread* thr = KeGetCurrentThread();
@@ -44,21 +130,29 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
         thr->kernel_stack_top = 0xBEEFBEAD;
         thr->kernel_stack_size = ArchGetBootThreadStackSize();
 		thr->kernel_stack_base = ArchGetBootThreadStackBase();
+        thr->kstack_managed = false;
+        thr->kstack_committed_low = 0;
 
     } else {
-        thr->kernel_stack_size = kstack_size;
         size_t kernel_stack_bottom;
         if (kstack_size < PAGE_SIZE) {
-            kernel_stack_bottom = (size_t) AllocHeap(thr->kernel_stack_size);
+            /* Too small to be worth anything but the heap. These are within their one page, so nothing to manage. */
+            kernel_stack_bottom = (size_t) AllocHeap(kstack_size);
+            thr->kstack_managed = false;
         } else {
-            kernel_stack_bottom = (size_t) KeAllocAnonMemory(thr->kernel_stack_size, VP_WRITE);
+            /* Whole pages, so that the top is on a page boundary like the base. */
+            kstack_size = (kstack_size + PAGE_SIZE - 1) & ~(size_t) (PAGE_SIZE - 1);
+            kernel_stack_bottom = KeAllocKernelStack(kstack_size);
+            thr->kstack_managed = true;
         }
         if (kernel_stack_bottom == 0) {
             FreeHeap(thr);
             return NULL;
         }
+        thr->kernel_stack_size = kstack_size;
 		thr->kernel_stack_base = kernel_stack_bottom;
-        thr->kernel_stack_top = kernel_stack_bottom + thr->kernel_stack_size;
+        thr->kernel_stack_top = kernel_stack_bottom + kstack_size;
+        thr->kstack_committed_low = thr->kernel_stack_top - PAGE_SIZE;      /* the top page only */
     }
     
     thr->next_ready = NULL;
@@ -81,11 +175,10 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
         if (thr->user_stack_base == 0) {
 			/* Error - need to free any memory we allocated earlier for the kernel stack. */
             if (entry != NULL) {
-                size_t kernel_stack_bottom = thr->kernel_stack_top - thr->kernel_stack_size;
-                if (thr->kernel_stack_size < PAGE_SIZE) {
-                    FreeHeap((void*) kernel_stack_bottom);
+                if (thr->kstack_managed) {
+                    KeFreeKernelStack(thr->kernel_stack_base, thr->kernel_stack_size);
                 } else {
-                    KeFreeMemory((void*) kernel_stack_bottom, thr->kernel_stack_size);
+                    FreeHeap((void*) thr->kernel_stack_base);
                 }
             }
             FreeHeap(thr);
@@ -153,37 +246,57 @@ pageable void KeInitThread(void) {
     KeRegisterObjectType(OBJ_THREAD, KeCleanupThread);
 }
 
+/*
+ * `kernel_resume_esp` is the kernel stack pointer that the matching
+ * KeProcessResumeHighSide will return to. Until then it is the new top of the
+ * kernel stack, i.e. where the next user -> kernel transition (a system call from
+ * the user function, an interrupt, a fault...) must start building its frame,
+ * so it can't clobber the frames of the calls that are waiting for us.
+ *
+ * Nothing is changed unless this returns 0.
+ */
 int KeRegisterLowSideEntry(size_t kernel_resume_esp) {
     size_t kstack_remaining = KeGetCurrentThreadKernelStackRemaining();
 	if (kstack_remaining < KSTACK_MIN_REMAINING_ON_LOW_RECURSION) {
 		return ENOMEM;
 	}
 	struct thread* thr = KeGetCurrentThread();
-    if (thr->low_side_recursion_count < 8) {
-		thr->low_side_recursion_count++;
-	} else {
+    if (thr->low_side_recursion_count >= 8) {
 		return EOVERFLOW;
 	}
+	thr->low_side_recursion_count++;
 	thr->kernel_stack_top = kernel_resume_esp;
+	ArchSetKernelEntryStack(kernel_resume_esp);
 	return 0;
 }
 
 void KeProcessResumeHighSide(size_t old_kernel_resume_esp) {
 	struct thread* thr = KeGetCurrentThread();
     if (thr->low_side_recursion_count == 0) {
-        // TODO: panic
-        return;
+        /* The `int 0x61` handler checks this before it gets here, so there is 
+         * no valid stack to resume to, and nothing safe to do. */
+        KePanic(PANIC_ASSERTION_FAILURE);
     }
 	thr->kernel_stack_top = old_kernel_resume_esp;
+	ArchSetKernelEntryStack(old_kernel_resume_esp);
 	thr->low_side_recursion_count--;
 }
 
-int KeCallOnLowSide(void(*entry)(void*), void* ctxt) {
+int KeCallOnLowSide(int(*entry)(void*), void* ctxt, int* result) {
 	struct thread* thr = KeGetCurrentThread();
     if (KeGetCurrentVas() == KeGetKernelVas()) {
         /* Require that we have a user VAS - otherwise `recent_user_stack` not 
          * initialised. */
         return EINVAL;
     }
-	return ArchCallOnLowSide(entry, thr->recent_user_stack, ctxt, thr);
+	/*
+	 * The CPU's entry back from user mode (a system call, or an interrupt) pushes onto the stack below here, as
+	 * does everything up to the first Ensure of the system call, so it needs to be there first.
+	 */
+	KeEnsureKernelStack(2048);
+	int err = ArchCallOnLowSide(entry, thr->recent_user_stack, ctxt, thr);
+	if (err == 0 && result != NULL) {
+		*result = thr->low_side_result;
+	}
+	return err;
 }

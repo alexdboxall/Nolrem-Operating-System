@@ -307,36 +307,7 @@ static void WmTestAppThread(void* context) {
     }
 }
 
-/*
-static void TestDiskRead(void*) {
-    KeBeginNewThread();
-    struct file* f;
-    KeOpenFile("raw-fd0:", O_RDONLY, 0, &f);
-    uint8_t* fmm = KeAllocFileMemory(f, 0, 1440 * 1024, 0, 0);
-    for (int i = 0; i < 1440 * 2; ++i) {
-        uint8_t* fm = fmm + i * 512;
-        KeLogPrintf("Sector %d: %X %X %X ... %X %X\n", i, fm[0], fm[1], fm[2], fm[510], fm[511]);
-    }
-    KeFreeMemory(fmm, 1440 * 1024);
-    KeLogPrintf("Freed memory.\n");
-    KeDerefObject(f);
-
-    int res = KeOpenFile("drv0:/test3.c", O_RDONLY, 0, &f);
-    KeLogPrintf("KeOpenFile: res = %d\n", res);
-    fmm = KeAllocFileMemory(f, 0, 4096, 0, 0);
-    for (int i = 0; i < 4096; ++i) {
-        KeLogPrintf("%c (0x%X)\n", fmm[i], fmm[i]);
-    }
-    KeFreeMemory(fmm, 4096);
-    KeDerefObject(f);
-
-    while (true) {
-        KeSleepMilli(100000);
-        KeSchedule();
-    }
-}*/
-
-export pageable _Noreturn void WmMainloop(void) {
+export _Noreturn void WmMainloop(void) {
     KeSetThreadPriority(KeGetCurrentThread(), PRIORITY_MAX);
 
     struct msg msg;

@@ -15,7 +15,8 @@ enum panic_codes {
         PANIC_SYSTEM_MESSAGES_FULL,
         PANIC_BAD_KERNEL,
         PANIC_DRIVER_FAULT,
-        PANIC_NOT_IMPLEMENTED
+        PANIC_NOT_IMPLEMENTED,
+        PANIC_KERNEL_STACK_OVERFLOW
 };
 
 _Noreturn void KePanic(int panic_reason);

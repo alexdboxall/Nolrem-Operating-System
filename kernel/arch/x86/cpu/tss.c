@@ -11,6 +11,19 @@ static pageable void x86LoadTss(uint16_t tss_selector) {
     asm volatile("ltr %0" : : "r" (tss_selector));
 }
 
+/*
+ * Not pageable, as it is used under a spinlock / with interrupts off.
+ *
+ * The CPU is looked up with interrupts off, so we can't be moved onto another
+ * CPU between finding its TSS and writing to it.
+ */
+void ArchSetKernelEntryStack(size_t kernel_esp) {
+    unsigned long flags;
+    asm volatile("pushf; pop %0; cli" : "=r"(flags) : : "memory");
+    KeGetCpu()->platform_specific->tss->esp0 = kernel_esp;
+    asm volatile("push %0; popf" : : "r"(flags) : "memory", "cc");
+}
+
 pageable void x86InitTss(void) {
     platform_cpu_data_t* cpu_data = KeGetCpu()->platform_specific;
     

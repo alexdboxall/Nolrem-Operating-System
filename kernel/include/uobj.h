@@ -38,7 +38,7 @@ bool IsAnything(any_t handle);
 #define IsTimer(handle)           (GetObjectType(handle) == OBJ_TIMER)
 #define IsMemoryRegion(handle)    (GetObjectType(handle) == OBJ_MEMORY_REGION)
 #define IsSound(handle)           (GetObjectType(handle) == OBJ_SOUND)
-#define IsDynamicLibrary(handle)  (GetObjectType(handle) == OBJ_MODULE)
+#define IsDynamicLibrary(handle)  (GetObjectType(handle) == OBJ_MODULE_INSTANCE)
 #define IsWindow(handle)          (GetObjectType(handle) == OBJ_WINDOW)
 #define IsWindowClass(handle)     (GetObjectType(handle) == OBJ_WINDOW_CLASS)
 #define IsBrush(handle)           (GetObjectType(handle) == OBJ_BRUSH)

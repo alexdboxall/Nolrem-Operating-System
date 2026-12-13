@@ -3,6 +3,7 @@
 #include <common.h>
 #include <log.h>
 #include <string.h>
+#include <errno.h>
 #include <vmm.h>
 #include <scheduler.h>
 #include <arch.h>
@@ -61,7 +62,7 @@ bool KeIsPageDiscardable(const struct phys_page* pp) {
     return pp->wired == 0
         && !pp->dirty
         && pp->origin != NULL && pp->origin->is_file
-        && (pp->vas != NULL || pp->chain != NULL);
+        && (pp->vp != NULL || pp->chain != NULL);
 }
 
 void KeUpdateDiscardableCount(struct phys_page* pp) {
@@ -134,6 +135,20 @@ export bool KeIsMemoryLow(void) {
 export bool KeIsOutOfMemory(void) {
     return sys_free_pp <= CRITICAL_THRESHOLD;
 }
+
+/*
+export int KeRefPhys(struct phys_page* pp) {
+    KeAcquireSpinlock(pp->lock);
+    int retv = 0;
+    if (pp->allocated == 31) {
+        retv = EOVERFLOW;
+    } else {
+        pp->allocated++;
+    }
+    KeReleaseSpinlock(pp->lock);
+    return retv;
+} 
+*/
 
 export size_t KeAllocPhys(bool pin) {
     struct phys_page* curr = KeGetFirstPhysPage();

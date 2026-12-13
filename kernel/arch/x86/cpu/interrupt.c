@@ -8,6 +8,7 @@
 #include <vmm.h>
 #include <syscall.h>
 #include <scheduler.h>
+#include <errno.h>
 
 #define ISR_SYSTEM_CALL         96
 #define ISR_RETURN_HIGHSIDE     97
@@ -47,7 +48,21 @@ void x86HandleInterrupt(struct x86_regs* r) {
     }
 
     if (num == ISR_RETURN_HIGHSIDE) {
-        r->eax = ArchResumeHighSide(KeGetCurrentThread(), r->eax);
+        /* 
+         * This gate is callable from user mode, so check that this is the end of
+         * a low side call that we made: from user mode, and with one pending. 
+         * If not, there is no kernel stack to resume to, and resuming would jump
+         * onto whatever `kernel_stack_top` happens to be.
+         */
+        struct thread* thr = KeGetCurrentThread();
+        if ((r->cs & 3) != 3 || thr->low_side_recursion_count == 0) {
+            r->eax = EACCES;
+            return;
+        }
+        thr->low_side_result = (int) r->eax;
+
+        /* Doesn't return here: it returns from the ArchCallOnLowSide. */
+        ArchResumeHighSide(thr);
         return;
     }
 

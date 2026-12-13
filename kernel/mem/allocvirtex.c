@@ -90,14 +90,89 @@ export size_t KeAllocVirtExNoHeap(struct virt_arena* va, size_t bytes) {
     return KeAllocVirtExImpl(va, bytes, false);
 }
 
-/* Used for dynamic libraries - where a process will attempt to acquire the same range that an existing DLL is already
+/*
+ * Used for dynamic libraries - where a process will attempt to acquire the same range that an existing DLL is already
  * loaded at so it doesn't need to rebase a new copy
+ *
+ * Takes exactly [start, start + bytes) (rounded up to whole pages) out of the arena. Returns 0 on success, EALREADY if
+ * any of it is already taken (nothing is taken in that case), EINVAL for an unaligned or empty or wrapping range, or
+ * ENOMEM if the arena needed to be split and there was no memory to do it.
+ *
+ * Like KeFreeVirtEx, this uses the VMM heap, so it must not be used on the page fault path.
  */
 export int KeAllocParticularVirtRange(struct virt_arena* va, size_t start, size_t bytes) {
-    (void) va;
-    (void) start;
-    (void) bytes;
-    return EALREADY;    /* already partially or fully taken */
+    if (bytes == 0 || (start & (PAGE_SIZE - 1)) != 0) {
+        return EINVAL;
+    }
+    size_t pages = (bytes + PAGE_SIZE - 1) / PAGE_SIZE;
+    if (pages > ((size_t) 0 - start) / PAGE_SIZE) {
+        return EINVAL;      /* would wrap around the end of the address space */
+    }
+    size_t end = start + pages * PAGE_SIZE;
+
+    /* In case taking the middle of a free range leaves two pieces. As with
+     * KeFreeVirtEx, this can't be allocated while holding the arena lock. */
+    struct virt_range* spare = KeAllocVmmHeap(sizeof(struct virt_range));
+    if (spare == NULL) {
+        return ENOMEM;
+    }
+
+    AcquireSpinlock(&va->lock);
+
+    /* The list is sorted by address and does not overlap, so the only range that can contain
+     * `start` is the last one that begins at or before it. */
+    struct virt_range* prev = NULL;
+    struct virt_range* curr = va->free_list_head;
+    while (curr && curr->start_addr + curr->pages * PAGE_SIZE <= start) {
+        prev = curr;
+        curr = curr->next;
+    }
+
+    if (curr == NULL || curr->start_addr > start || curr->start_addr + curr->pages * PAGE_SIZE < end) {
+        ReleaseSpinlock(&va->lock);
+        KeFreeVmmHeap(spare);
+        return EALREADY;
+    }
+
+    size_t curr_end = curr->start_addr + curr->pages * PAGE_SIZE;
+    bool free_curr = false;
+
+    if (curr->start_addr == start && curr_end == end) {
+        /* Exactly the whole range. */
+        if (prev) {
+            prev->next = curr->next;
+        } else {
+            va->free_list_head = curr->next;
+        }
+        free_curr = true;
+
+    } else if (curr->start_addr == start) {
+        /* The start of it. */
+        curr->start_addr = end;
+        curr->pages = (curr_end - end) / PAGE_SIZE;
+
+    } else if (curr_end == end) {
+        /* The end of it. */
+        curr->pages = (start - curr->start_addr) / PAGE_SIZE;
+
+    } else {
+        /* The middle: the free range is split in two. */
+        spare->start_addr = end;
+        spare->pages = (curr_end - end) / PAGE_SIZE;
+        spare->next = curr->next;
+        curr->pages = (start - curr->start_addr) / PAGE_SIZE;
+        curr->next = spare;
+        spare = NULL;
+    }
+
+    ReleaseSpinlock(&va->lock);
+    if (free_curr) {
+        KeFreeVmmHeap(curr);
+    }
+    if (spare != NULL) {
+        KeFreeVmmHeap(spare);
+    }
+    return 0;
 }
 
 export void KeFreeVirtEx(struct virt_arena* va, size_t start_addr, size_t bytes) {

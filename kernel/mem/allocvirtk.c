@@ -3,11 +3,15 @@
 #include <arch.h>
 #include <allocvirt.h>
 #include <heap.h>
+#include <panic.h>
 
 static struct virt_arena krnl_va;
 
 pageable void KeInitKernelVirtArena(void) {
-    KeInitVirtArena(&krnl_va, ARCH_KRNL_VIRT_RANGE_BASE, ARCH_KRNL_VIRT_RANGE_BYTES);
+    /* Without its free range the kernel arena can never allocate anything. */
+    if (KeInitVirtArena(&krnl_va, ARCH_KRNL_VIRT_RANGE_BASE, ARCH_KRNL_VIRT_RANGE_BYTES) != 0) {
+        KePanic(PANIC_OUT_OF_MEMORY);
+    }
 }
 
 export size_t KeAllocVirt(size_t bytes) {

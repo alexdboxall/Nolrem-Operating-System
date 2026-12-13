@@ -153,7 +153,12 @@ void WmNotifyDirty(struct window* win);
  * application for as long as it runs), and NULL as 'this process has no application, and can't be given one'.
  * If it is to give a counted reference instead, that is WmSysGetApp() in syscall/helpers.c, and nowhere else.
  */
-struct app* WmGetAppObjForProcess(void);
+//struct app* WmGetAppObjForProcess(void);
+
+static inline struct app* WmGetAppObjForProcess(void) {
+    static struct app test;
+    return &test;
+}
 
 
 /* Supply EITHER `win` or the pair `wc` and `style`. If win != NULL, wc and style ignored. */

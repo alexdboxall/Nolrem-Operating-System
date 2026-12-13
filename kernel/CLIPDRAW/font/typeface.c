@@ -2,6 +2,7 @@
 #include <heap.h>
 #include <errno.h>
 #include <omf.h>
+#include <utf8.h>
 #include "../api.h"
 #include "../clipdraw_internal.h"
 
@@ -506,14 +507,39 @@ export pageable int CdGetKern(struct font* fn, uint32_t left, uint32_t right) {
 #define TEXTLINEOUT_UTF8		    (0 << 12)
 #define TEXTLINEOUT_LATIN1		    (1 << 12)
 
+/* Reads the character that starts at `str[*index]` and moves `*index` past it. */
 static int CdDecodeCharacter(int* index, uint32_t* out, const char* str, bool use_utf8) {
-    (void) use_utf8;
-    *out = str[*index];
+    if (use_utf8) {
+        return DecodeUtf8(str, index, out);
+    }
+    /* Latin-1: every byte is its own code point (so no sign extension). */
+    *out = (uint8_t) str[*index];
     *index += 1;
     return 0;
 }
 
-
+/*
+ * Works out the rectangle that the line of text `str` would cover.
+ *
+ * `pt` is where the text is anchored: its horizontal alignment says whether `pt.x`
+ * is the left, right or middle of the text, and its vertical alignment says whether 
+ * `pt.y` is the baseline, top, bottom or middle of the line. A line is `lineheight_px`
+ * tall, or just `height_px` (the tallest glyph) with TEXTLINEOUT_EXCL_LEADING.
+ * 
+ * `max_width` is the width available, or negative for no limit:
+ *   - TEXTLINEOUT_CLIP:                   the whole string is measured, but the bounds 
+ *                                         are cut off at `max_width`.
+ *   - TEXTLINEOUT_STOP_BEFORE_CLIP_CHAR:  stops before the first character that 
+ *                                         would go past `max_width`.
+ *   - TEXTLINEOUT_STOP_BEFORE_CLIP_WORD:  as above, but goes back to the start of the
+ *                                         word that wouldn't fit (a word starts after
+ *                                         a space). If it is the only word, as above.
+ * It also stops at a newline or a tab, if the flags say so. 
+ *
+ * `interchar_spacing_addon` is added between each pair of characters.
+ * 
+ * `*chars_drawn` is the number of characters (not bytes) that fit.
+ */
 export int CdGetTextLineBounds(struct font* fn, const char* str, struct point pt, int max_width, struct rect* bounds_out, int flags, int* chars_drawn, int interchar_spacing_addon) {
     if (fn == NULL) return EINVAL;
     if (bounds_out == NULL) return EINVAL;
@@ -521,6 +547,7 @@ export int CdGetTextLineBounds(struct font* fn, const char* str, struct point pt
     if (chars_drawn == NULL) {
         chars_drawn = &dummy;
     }
+    *chars_drawn = 0;
     if (str == NULL) {
         bounds_out->x = pt.x;
         bounds_out->y = pt.y;
@@ -537,48 +564,30 @@ export int CdGetTextLineBounds(struct font* fn, const char* str, struct point pt
     bool use_leading = !(flags & TEXTLINEOUT_EXCL_LEADING);
     int vt_mode = flags & 0b001100;
     int hz_mode = flags & 0b110000;
+    bool limited = max_width >= 0;
 
     struct font_metrics fm = CdGetTypefaceMetrics(fn);
-    uint16_t lineheight_px = fm.lineheight_px;
-    uint16_t ascend_px = fm.ascend_px;
+    int ascend_px = fm.ascend_px;
+    int line_height = use_leading ? fm.lineheight_px : fn->height_px;
 
-    int width_so_far = 0;
-    int written = 0;
-    struct point topleft;
-    struct point bottomright;
-    bool any = false;
-    uint32_t next_c = 0;
-    for (int i = 0; str[i]; ++i) {
-        uint32_t cc;
-        int decode_retv = CdDecodeCharacter(&i, &cc, str, use_utf8);
-        if (decode_retv != 0) {
-            return decode_retv;
-        }
+    int i = 0;                  /* byte index of the next character */
+    int taken = 0;              /* characters that fit so far */
+    int pen = 0;                /* where the next character would start */
+    int ink_right = 0;          /* furthest right any glyph's pixels reach */
+    uint32_t prev = 0;
+
+    /* Where we were just after the last space, for wrapping at word boundaries. */
+    bool have_break = false;
+    int break_taken = 0, break_pen = 0, break_ink = 0;
+
+    while (str[i]) {
+        int next_i = i;
         uint32_t c;
-        if (use_kern) {
-            /* We've already advanced i, so this is the next char */
-            if (str[i] == 0) {
-                /* End of string */
-                use_kern = false;
-                
-            } else if (next_c != 0) {
-                /* Going smoothly */
-                c = next_c;
-                next_c = cc;
-                
-            } else {
-                /* Don't have next char yet (e.g. starting up) */
-                int decode_retv = CdDecodeCharacter(&i, &next_c, str, use_utf8);
-                if (decode_retv != 0) {
-                    return decode_retv;
-                }
-                c = cc;
-            }
-            
-        } else {
-            c = cc;
+        int err = CdDecodeCharacter(&next_i, &c, str, use_utf8);
+        if (err != 0) {
+            return err;
         }
-        
+
         if (c == '\t' && stop_tab) break;
         if (c == '\n' && stop_newline) break;
 
@@ -587,32 +596,69 @@ export int CdGetTextLineBounds(struct font* fn, const char* str, struct point pt
             return EBFONT;
         }
 
-        uint16_t width_px = gd.width_px;
-        uint16_t height_px = gd.height_px;
-        uint16_t advance = gd.advance;
-        if (use_kern && next_c != 0) {
-            int kern = CdGetKern(fn, c, next_c);
-            advance += kern;
+        /* Space between this and the last character. Kerning can be negative,
+         * and is only applied to a pair if we actually take both. */
+        int gap = 0;
+        if (taken > 0) {
+            gap = interchar_spacing_addon;
+            if (use_kern) {
+                gap += CdGetKern(fn, prev, c);
+            }
+        }
+        int new_pen = pen + gap + (int) gd.advance;
+
+        if (limited && stopmode != TEXTLINEOUT_CLIP && new_pen > max_width) {
+            if (stopmode == TEXTLINEOUT_STOP_BEFORE_CLIP_WORD && have_break && c != ' ') {
+                taken = break_taken;
+                pen = break_pen;
+                ink_right = break_ink;
+            }
+            break;
         }
 
-        (void) width_px;
-        (void) height_px;
-        (void) any;
-        (void) bottomright;
-        (void) topleft;
-        (void) width_so_far;
-        (void) ascend_px;
-        (void) lineheight_px;
-        (void) hz_mode;
-        (void) vt_mode;
-        (void) use_leading;
-        (void) stopmode;
-        (void) max_width;
-        (void) interchar_spacing_addon;
+        int glyph_right = pen + gap + (int) gd.width_px;
+        if (glyph_right > ink_right) {
+            ink_right = glyph_right;
+        }
+        pen = new_pen;
+        prev = c;
+        i = next_i;
+        taken++;
 
-        // TODO:
+        if (c == ' ') {
+            have_break = true;
+            break_taken = taken;
+            break_pen = pen;
+            break_ink = ink_right;
+        }
     }
-    *chars_drawn = written;
+
+    int w = pen > ink_right ? pen : ink_right;
+    if (limited && w > max_width) {
+        w = max_width;
+    }
+
+    int x = pt.x;
+    if (hz_mode == TEXTLINEOUT_RIGHT) {
+        x -= w;
+    } else if (hz_mode == TEXTLINEOUT_HCENTER) {
+        x -= w / 2;
+    }
+
+    int y = pt.y;
+    if (vt_mode == TEXTLINEOUT_BASELINE) {
+        y -= ascend_px;
+    } else if (vt_mode == TEXTLINEOUT_BOTTOM) {
+        y -= line_height;
+    } else if (vt_mode == TEXTLINEOUT_VCENTER) {
+        y -= line_height / 2;
+    }
+
+    bounds_out->x = (int16_t) x;
+    bounds_out->y = (int16_t) y;
+    bounds_out->w = (int16_t) w;
+    bounds_out->h = (int16_t) line_height;
+    *chars_drawn = taken;
     return 0;
 }
 

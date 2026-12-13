@@ -1,4 +1,5 @@
 #include <obj.h>
+#include <thread.h>
 #include <spinlock.h>
 #include <common.h>
 #include <mutex.h>
@@ -17,6 +18,7 @@
 #include <scheduler.h>
 #include <vfs.h>
 #include <aio.h>
+#include <fcntl.h>
 
 /*
  * A fault should converge in a couple of trips at most. Anything beyond this
@@ -28,6 +30,7 @@
 static struct page_origin* KeCreatePageOrigin(struct file* file, size_t file_offset,
                                             const struct virt_loader* loader,
                                             size_t phys, bool fixed);
+static void KeReleaseVirtPage(struct vas* vas, size_t virt);
 
 void KeLockVas(struct vas* vas) {
     KeAcquireMutex(vas->lock, TIMEOUT_INFINITE);
@@ -177,9 +180,16 @@ export pageable struct vas* KeCreateVas(void) {
     vas->lock = KeCreateMutex();
     vas->va = AllocHeap(sizeof(struct virt_arena));
     vas->mappings = KeAllocVmmHeap(MAPPINGS_PER_LEVEL * sizeof(struct virt_page***));
-    int res = KeInitVirtArena(vas->va, ARCH_USER_AREA_BASE, ARCH_USER_AREA_LIMIT);
 
-    if (vas->lock == NULL || vas->va == NULL || vas->mappings == NULL || res != 0) {
+    /* The arena is set up last, so that if the others failed there is nothing to undo for it
+     * (it allocates its first free range, which we have no way to give back). */
+    int res = ENOMEM;
+    if (vas->lock != NULL && vas->va != NULL && vas->mappings != NULL) {
+        /* The size, not the end address. */
+        res = KeInitVirtArena(vas->va, ARCH_USER_AREA_BASE, ARCH_USER_AREA_LIMIT - ARCH_USER_AREA_BASE);
+    }
+
+    if (res != 0) {
         if (vas->mappings != NULL) KeFreeVmmHeap(vas->mappings);
         if (vas->va != NULL)       FreeHeap(vas->va);
         if (vas->lock != NULL)     KeDerefObject(vas->lock);
@@ -262,7 +272,6 @@ static void KeMarkKernelPageDiscardable(size_t existing_virt, size_t existing_ph
 
     struct phys_page* pp = KeGetPhysPage(existing_phys);
     pp->vp = vp;
-    pp->vas = vas;
     pp->chain = NULL;
 
     KeLogPrintf("Page VIRT=0x%X, PHYS=0x%X is now discardable.\n", existing_virt, existing_phys);
@@ -284,33 +293,93 @@ static void KeMarkKernelPageDiscardable(size_t existing_virt, size_t existing_ph
     KeLogPrintf("Done.\n");
 }
 
-void KeMarkPageableSegmentsDiscardable(void) {
-    (void) KeMarkKernelPageDiscardable;
+#define KERNEL_EXECUTABLE_PATH      "drv0:/SYSTEM/KERNEL.EXE"
+#define KERNEL_COMPARE_PAGES        16          /* how many pages of the file are read in at once to check them */
 
+static int KeReadKernelFileBytes(struct file* file, size_t offset, void* buffer, size_t bytes) {
+    struct aio aio;
+    struct transfer tr = KeCreateKernelTransfer(buffer, bytes, offset, TRANSFER_READ);
+    KeCreateIO(&aio, file, tr, NULL, NULL);
+    int res = KeReadFile(&aio);
+    if (res == 0) {
+        res = KeWaitIO(&aio, TIMEOUT_INFINITE);
+    }
+    return res;
+}
+
+/*
+ * Makes the pages from `start` up to `end` (the range of a pageable section of the kernel) discardable, to be
+ * read back from the kernel's file when they are wanted again.
+ *
+ * It is a page that gets thrown away and then read in from wherever we say, so a wrong offset or the wrong
+ * file would turn into code that is garbage some time later, in whatever uses it. So before a page is made 
+ * discardable, what the file has for it is read and compared with what is in memory. A page that is 
+ * different, or that can't be checked, stays where it is and keeps its memory for good.
+ */
+static void KeMakeKernelRangeDiscardable(struct file* kernel_file, size_t start, size_t end, bool allow_user) {
+    size_t first_page = start / PAGE_SIZE;
+    size_t end_page = (end + PAGE_SIZE - 1) / PAGE_SIZE;
+    if (first_page >= end_page) {
+        return;
+    }
+    size_t pages = end_page - first_page;
+    size_t file_offset;
+    int res = ArchLocateInExecutable(kernel_file, first_page * PAGE_SIZE, pages * PAGE_SIZE, &file_offset);
+    if (res != 0) {
+        KeLogPrintf("Pageable kernel pages (0x%X - 0x%X) are not in %s (error %d), so they will stay in memory.\n", 
+                    start, end, KERNEL_EXECUTABLE_PATH, res);
+        return;
+    }
+
+    uint8_t* buffer = AllocHeap(KERNEL_COMPARE_PAGES * PAGE_SIZE);
+    if (buffer == NULL) {
+        KeLogPrintf("No memory to check the pageable kernel pages with, so they will stay in memory.\n");
+        return;
+    }
+
+    size_t made = 0;
+    for (size_t done = 0; done < pages; done += KERNEL_COMPARE_PAGES) {
+        size_t chunk = pages - done < KERNEL_COMPARE_PAGES ? pages - done : KERNEL_COMPARE_PAGES;
+        res = KeReadKernelFileBytes(kernel_file, file_offset + done * PAGE_SIZE, buffer, chunk * PAGE_SIZE);
+        if (res != 0) {
+            KeLogPrintf("Couldn't read %s (error %d), so some pageable kernel pages will stay in memory.\n", 
+                        KERNEL_EXECUTABLE_PATH, res);
+            break;
+        }
+        for (size_t i = 0; i < chunk; ++i) {
+            size_t page = first_page + done + i;
+            if (memcmp(buffer + i * PAGE_SIZE, (void*) (page * PAGE_SIZE), PAGE_SIZE) != 0) {
+                KeLogPrintf("Kernel page 0x%X is not what %s has, so it will stay in memory.\n", 
+                            page * PAGE_SIZE, KERNEL_EXECUTABLE_PATH);
+                continue;
+            }
+            KeMarkKernelPageDiscardable(page * PAGE_SIZE, page * PAGE_SIZE - ARCH_KRNL_MAPPING_BASE, allow_user, 
+                                        kernel_file, file_offset + (done + i) * PAGE_SIZE);
+            ++made;
+        }
+    }
+    FreeHeap(buffer);
+    KeLogPrintf("%d of %d pages of 0x%X - 0x%X can be discarded.\n", (int) made, (int) pages, start, end);
+}
+
+void KeMarkPageableSegmentsDiscardable(void) {
     extern char __start_pageable[];
     extern char __end_pageable[];
     extern char __start_pageablekuser[];
     extern char __end_pageablekuser[];
 
-    size_t k_start_page = ((size_t) __start_pageable) / PAGE_SIZE;
-    size_t k_end_page   = (((size_t) __end_pageable) + PAGE_SIZE - 1) / PAGE_SIZE;
-    size_t u_start_page = ((size_t) __start_pageablekuser) / PAGE_SIZE;
-    size_t u_end_page   = (((size_t) __end_pageablekuser) + PAGE_SIZE - 1) / PAGE_SIZE;
+    struct file* kernel_file;
+    int res = KeOpenFile(KERNEL_EXECUTABLE_PATH, O_RDONLY, 0, &kernel_file);
+    if (res != 0) {
+        KeLogPrintf("Couldn't open %s (error %d), so no kernel pages can be discarded.\n", KERNEL_EXECUTABLE_PATH, res);
+        return;
+    }
 
-    struct obj_header* dummy_file = AllocHeap(sizeof(struct file));
-    if (dummy_file == NULL) {
-        KePanic(PANIC_OUT_OF_MEMORY);
-    }
-    KeLogPrintf("The dummy file is at: 0x%X\n", dummy_file);
-    KeInitObject(dummy_file, OBJ_FILE);
-    for (size_t i = k_start_page; i < k_end_page; ++i) {
-        // TODO: need a real file! And offset! To know where to reload them from!
-        KeMarkKernelPageDiscardable(i * PAGE_SIZE, i * PAGE_SIZE - ARCH_KRNL_MAPPING_BASE, false, (void*) dummy_file, 0xCAFEBABE);
-    }
-    for (size_t i = u_start_page; i < u_end_page; ++i) {
-        // TODO: need a real file! And offset! To know where to reload them from!
-        KeMarkKernelPageDiscardable(i * PAGE_SIZE, i * PAGE_SIZE - ARCH_KRNL_MAPPING_BASE, true, (void*) dummy_file, 0xCAFEBABE);
-    }
+    KeMakeKernelRangeDiscardable(kernel_file, (size_t) __start_pageable, (size_t) __end_pageable, false);
+    KeMakeKernelRangeDiscardable(kernel_file, (size_t) __start_pageablekuser, (size_t) __end_pageablekuser, true);
+
+    /* Each page that was made discardable has a reference of its own. */
+    KeDerefObject(kernel_file);
 }
 
 /*
@@ -319,22 +388,21 @@ void KeMarkPageableSegmentsDiscardable(void) {
  * dedup machinery. Previously KeAllocFixedMemory() produced an origin that the
  * fault handler could never satisfy, and it spun on 'goto retry' forever.
  */
-static struct virt_page* KeCreateVirtPage(struct vas* vas, size_t virt, int flags,
-                                        struct file* file, size_t file_offset,
-                                        const struct virt_loader* loader,
-                                        size_t phys, bool fixed) {
+/*
+ * Makes the page at 'virt' that is loaded from the origin 'po'. This takes over the caller's
+ * reference to 'po' (it is given back if there is no page made), so for an origin that is used 
+ * by other pages too, take a reference for it first.
+ */
+static struct virt_page* KeCreateVirtPageOnOrigin(struct vas* vas, size_t virt, int flags,
+                                                struct page_origin* po, bool fixed) {
 
     if ((!!(flags & VP_WRITE)) && (!!(flags & VP_EXEC))) {
+        KeDerefObject(po);
         return NULL;
     }
     struct virt_page* vp = KeAllocVmmHeap(sizeof(struct virt_page));
     if (vp == NULL) {
-        return NULL;
-    }
-
-    struct page_origin* po = KeCreatePageOrigin(file, file_offset, loader, phys, fixed);
-    if (po == NULL) {
-        KeFreeVmmHeap(vp);
+        KeDerefObject(po);
         return NULL;
     }
 
@@ -367,6 +435,21 @@ static struct virt_page* KeCreateVirtPage(struct vas* vas, size_t virt, int flag
     *slot = vp;
     KeUnlockVas(vas);
     return vp;
+}
+
+static struct virt_page* KeCreateVirtPage(struct vas* vas, size_t virt, int flags,
+                                        struct file* file, size_t file_offset,
+                                        const struct virt_loader* loader,
+                                        size_t phys, bool fixed) {
+
+    if ((!!(flags & VP_WRITE)) && (!!(flags & VP_EXEC))) {
+        return NULL;
+    }
+    struct page_origin* po = KeCreatePageOrigin(file, file_offset, loader, phys, fixed);
+    if (po == NULL) {
+        return NULL;
+    }
+    return KeCreateVirtPageOnOrigin(vas, virt, flags, po, fixed);
 }
 
 /*
@@ -443,6 +526,99 @@ export void* KeAllocFileMemory(struct file* file, size_t file_offset, size_t byt
     return KeAllocMemoryRange(file, file_offset, 0, bytes, flags, loader, false);
 }
 
+/*
+ * The pages of a file that are (or can become) the same in every address space that has them, such as
+ * the code of a library. Every page that is mapped from an origin shares its frame, so the page has to be loaded 
+ * the same way each time (as it is here, by 'loader', which every origin gets a copy of), and not be written to.
+ * Page 'i' is from 'file_offset' + 'i' * PAGE_SIZE.
+ *
+ * Gives an array of 'pages' origins, each with a reference that is for the owner of the array: free with 
+ * KeFreeFileOrigins(). NULL if there is no memory.
+ */
+export struct page_origin** KeCreateFileOrigins(struct file* file, size_t file_offset, size_t pages,
+                                                const struct virt_loader* loader) {
+    if (file == NULL || pages == 0) {
+        return NULL;
+    }
+    struct page_origin** origins = AllocHeap(pages * sizeof(struct page_origin*));
+    if (origins == NULL) {
+        return NULL;
+    }
+    for (size_t i = 0; i < pages; ++i) {
+        origins[i] = KeCreatePageOrigin(file, file_offset + i * PAGE_SIZE, loader, 0, false);
+        if (origins[i] == NULL) {
+            KeFreeFileOrigins(origins, i);
+            return NULL;
+        }
+    }
+    return origins;
+}
+
+export void KeFreeFileOrigins(struct page_origin** origins, size_t pages) {
+    if (origins == NULL) {
+        return;
+    }
+    for (size_t i = 0; i < pages; ++i) {
+        KeDerefObject(origins[i]);
+    }
+    FreeHeap(origins);
+}
+
+/*
+ * Maps 'pages' pages in 'vas' at 'virt' (page aligned, and the caller has reserved the address space), from 
+ * origins that are already there. The pages are loaded when they are used. Returns 0 or ENOMEM (and nothing is 
+ * mapped), or EINVAL for something that is already mapped, or for the flags. 
+ *
+ * Unmap with KeUnmapMemoryAt().
+ */
+export int KeMapOriginsAt(struct vas* vas, size_t virt, struct page_origin** origins, size_t pages, int flags) {
+    if ((virt & (PAGE_SIZE - 1)) != 0 || ((flags & VP_WRITE) && (flags & VP_EXEC))) {
+        return EINVAL;
+    }
+    for (size_t i = 0; i < pages; ++i) {
+        KeRefObject(origins[i]);
+        struct virt_page* vp = KeCreateVirtPageOnOrigin(vas, virt + i * PAGE_SIZE, flags, origins[i], false);
+        if (vp == NULL) {
+            KeUnwindVirtPages(vas, virt, i);
+            return ENOMEM;
+        }
+    }
+    return 0;
+}
+
+/* 
+ * The same, for pages of the file that are only this address space's, each with an origin of its own. 
+ * As with KeAllocFileMemory(), the file is read in by 'loader' (or in the usual way if NULL), and what is
+ * written to isn't written back.
+ */
+export int KeMapFileMemoryAt(struct vas* vas, size_t virt, struct file* file, size_t file_offset, size_t bytes,
+                             int flags, const struct virt_loader* loader) {
+    if (file == NULL || bytes == 0 || (virt & (PAGE_SIZE - 1)) != 0 || ((flags & VP_WRITE) && (flags & VP_EXEC))) {
+        return EINVAL;
+    }
+    size_t pages = (bytes + PAGE_SIZE - 1) / PAGE_SIZE;
+    for (size_t i = 0; i < pages; ++i) {
+        struct virt_page* vp = KeCreateVirtPage(vas, virt + i * PAGE_SIZE, flags, file, file_offset + i * PAGE_SIZE, 
+                                                loader, 0, false);
+        if (vp == NULL) {
+            KeUnwindVirtPages(vas, virt, i);
+            return ENOMEM;
+        }
+    }
+    return 0;
+}
+
+/* 
+ * Takes away what KeMapOriginsAt() or KeMapFileMemoryAt() mapped (all of it, with the same size). Unlike KeFreeMemory(),
+ * it works in any address space, and leaves the address space it was in to its owner.
+ */
+export void KeUnmapMemoryAt(struct vas* vas, size_t virt, size_t bytes) {
+    size_t pages = (bytes + PAGE_SIZE - 1) / PAGE_SIZE;
+    for (size_t i = 0; i < pages; ++i) {
+        KeReleaseVirtPage(vas, virt + i * PAGE_SIZE);
+    }
+}
+
 static void KeSynchroniseVirt(struct virt_page* vp) {
     ArchSyncVirt(vp->vas, vp);
 }
@@ -500,10 +676,11 @@ pageable void KeInitVmm(void) {
 
 /* Caller must hold pp->lock. */
 void KeCallOnVirtualUsers(struct phys_page* pp, void(*func)(struct phys_page*, struct virt_page*)) {
-    if (pp->vas != NULL) {
-        KeLockVas(pp->vas);
+    if (pp->vp != NULL) {
+        struct vas* vas = pp->vp->vas;      /* the pp's reference on the vp keeps it there */
+        KeLockVas(vas);
         func(pp, pp->vp);
-        KeUnlockVas(pp->vas);
+        KeUnlockVas(vas);
     }
     struct vas_chain* chain = pp->chain;
     while (chain != NULL) {
@@ -601,7 +778,7 @@ static struct phys_page* KeFindDiscardPage(void) {
         KeAcquireSpinlock(&pp->lock);
         bool candidate = pp->wired == 0
                       && pp->origin != NULL && pp->origin->is_file
-                      && (pp->vas != NULL || pp->chain != NULL);
+                      && (pp->vp != NULL || pp->chain != NULL);
         KeReleaseSpinlock(&pp->lock);
         if (!candidate) {
             continue;
@@ -646,9 +823,8 @@ static void KeRegisterVasAsPhysUser(struct phys_page* pp, struct vas* vas,
      */
     vp->busy++;
 
-    if (pp->vas == NULL) {
-        pp->vas = vas;
-        pp->vp  = vp;
+    if (pp->vp == NULL) {
+        pp->vp = vp;
         return;                 /* 'link' is untouched; caller frees it */
     }
 
@@ -704,43 +880,6 @@ export void VmmUnmapFrame(void* virt) {
     KeFreeVirt((size_t) virt, PAGE_SIZE);
 }
 
-/* TODO: Move into a new file */
-struct relocation_page_context {
-    struct module* origin_module;
-};
-
-int KeRelocatableReload(size_t frame, struct virt_loader* vr, struct page_origin* po) {
-    struct relocation_page_context* ctxt = vr->context_p;
-    // po->file, po->file_offset
-
-    void* virt = VmmMapFrame(frame);
-    if (virt == NULL) {
-        return ENOMEM;
-    }
-
-    /* Account for short reads (file size doesn't align to PAGE_SIZE). */
-    memset(virt, 0, PAGE_SIZE);
-
-    struct aio aio;
-    struct transfer tr = KeCreateKernelTransfer(virt, PAGE_SIZE, po->file_offset, TRANSFER_READ);
-    KeCreateIO(&aio, po->file, tr, NULL, NULL);
-    int res = KeReadFile(&aio);
-    if (res == 0) {
-        res = KeWaitIO(&aio, TIMEOUT_INFINITE);
-    }
-    if (res != 0) {
-        VmmUnmapFrame(virt);
-        return res;
-    }
-
-    /* TODO: now need to process relocations */
-    struct module* origin_module = ctxt->origin_module;
-    (void) origin_module;
-    
-    VmmUnmapFrame(virt);
-    return 0;
-}
-
 /*
  * The default reloader: zero the frame, then read one page from the file at
  * the origin's offset. Signature matches virt_loader::reload_func so custom
@@ -792,6 +931,9 @@ static void KeUnloadOriginFromFrame(struct page_origin* origin, size_t frame) {
 void KeHandlePageFault(size_t virt, int fault_flags) {
     struct vas* vas = KeGetCurrentVas();
     int retries = 0;
+
+    /* Filling a page in can go through the filesystem, decompression or a relocation. */
+    KeEnsureKernelStack(2048);
 
 retry:
     if (++retries > VMM_MAX_FAULT_RETRIES) {
@@ -908,7 +1050,7 @@ retry:
 
             struct phys_page* newpp = KeGetPhysPage(frame);
             KeAcquireSpinlock(&newpp->lock);
-            assert(newpp->origin == NULL && newpp->vas == NULL && newpp->chain == NULL);
+            assert(newpp->origin == NULL && newpp->vp == NULL && newpp->chain == NULL);
             newpp->origin = origin;
             KeRefObject(origin);
             newpp->dirty = 0;
@@ -994,11 +1136,10 @@ struct phys_page* KeDiscardPage(void) {
 
     KeCallOnVirtualUsers(pp, KeLeaveCriticalVirt);  /* busy--/re-sync, list intact */
 
-    if (pp->vas != NULL) {
-        KeDerefObject(pp->vas);
+    if (pp->vp != NULL) {
+        KeDerefObject(pp->vp->vas);
         KeDerefObject(pp->vp);
     }
-    pp->vas = NULL;
     pp->vp = NULL;
 
     struct vas_chain* curr = pp->chain;
@@ -1032,10 +1173,8 @@ static struct vas_chain* KeUnregisterVasAsPhysUser(struct phys_page* pp, struct 
         struct vas_chain* node = pp->chain;
         if (node != NULL) {
             pp->chain = node->next;
-            pp->vas = node->vas;
             pp->vp = node->vp;
         } else {
-            pp->vas = NULL;
             pp->vp = NULL;
         }
         return node;
@@ -1139,7 +1278,7 @@ static void KeReleaseVirtPage(struct vas* vas, size_t virt) {
         KeUnlockVas(vas);
 
         struct page_origin* dead_origin = NULL;
-        if (pp->vas == NULL && pp->chain == NULL) {
+        if (pp->vp == NULL && pp->chain == NULL) {
             /*
              * Last user gone. Detach the frame from its origin while still
              * under pp->lock: a concurrent faulter peeking origin->phys will

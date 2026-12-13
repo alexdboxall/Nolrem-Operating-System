@@ -100,7 +100,10 @@ struct virt_page {
 
 struct phys_page {
     struct page_origin* origin;
-    struct vas* vas;
+    /*
+     * The first virtual page that maps this frame, or NULL if none does (see also 'chain', for the others). Its vas is
+     * vp->vas. This holds a reference on the vp and on that vas.
+     */
     struct virt_page* vp;
     struct vas_chain* chain;
     uint16_t lru;
@@ -112,7 +115,7 @@ struct phys_page {
      */
     uint16_t wired;
     struct spinlock lock;
-    uint8_t allocated : 1;    
+    uint8_t allocated : 5;    
     uint8_t exists : 1;     /* there's actually RAM here */
     uint8_t dirty  : 1;     /* synced in critical section on eviction */
     uint8_t discardable_counted : 1;    /* whether this page is in the discardable count (see KeUpdateDiscardableCount) */
@@ -145,6 +148,24 @@ void* KeAllocFileMemory(struct file* file, size_t file_offset, size_t bytes,
                       int flags, const struct virt_loader* loader);
 void* KeAllocCompressedFileMemory(struct cpz_image* image, size_t offset, size_t bytes, int flags);
 void KeFreeMemory(void* ptr, size_t bytes);
+
+/*
+ * Mapping at an address that the caller already owns (e.g. from KeAllocVirtEx()), for things that
+ * are put together page by page, like modules. They work on any address space, not just the current one.
+ *
+ *  - KeCreateFileOrigins() / KeFreeFileOrigins(): the origins of 'pages' pages of a file, to be shared
+ *    by every address space that maps them with KeMapOriginsAt(). All of them get a copy of 'loader'.
+ *    This is for pages that are the same everywhere (not written to), as each is loaded once.
+ *  - KeMapFileMemoryAt(): pages of a file that are this address space's own (each with an origin of its own).
+ *  - KeUnmapMemoryAt(): takes either away again (the same range that was mapped).
+ */
+struct page_origin** KeCreateFileOrigins(struct file* file, size_t file_offset, size_t pages,
+                                         const struct virt_loader* loader);
+void KeFreeFileOrigins(struct page_origin** origins, size_t pages);
+int  KeMapOriginsAt(struct vas* vas, size_t virt, struct page_origin** origins, size_t pages, int flags);
+int  KeMapFileMemoryAt(struct vas* vas, size_t virt, struct file* file, size_t file_offset, size_t bytes,
+                       int flags, const struct virt_loader* loader);
+void KeUnmapMemoryAt(struct vas* vas, size_t virt, size_t bytes);
 
 /*
  * Faults in every page overlapping [ptr, ptr + bytes) in the current VAS and

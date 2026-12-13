@@ -19,7 +19,8 @@ char* panic_msgs[] = {
     "System message box full",
     "Bad kernel file",
     "Driver fault",
-    "Not implemented"
+    "Not implemented",
+    "Kernel stack overflow"
 };
 
 static _Noreturn void KePanicEx(int panic_reason, const char* msg1, const char* msg2) {

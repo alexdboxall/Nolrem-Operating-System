@@ -165,6 +165,10 @@ export int KeGetMessageFromMany(struct msgbox** mboxes, int count, void* msg, in
     if (msg == NULL || mboxes == NULL || count <= 0) {
         return EINVAL;
     }
+
+    /* About to wait: whatever deep call got us here is long gone, so give its memory back while we sit. */
+    KeTrimKernelStack();
+
     struct sem* first_sem_ptr;
     struct sem** sems;
     if (count == 1) {

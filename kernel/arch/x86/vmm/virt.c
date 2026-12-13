@@ -117,7 +117,7 @@ static void x86SetPte(struct vas* vas, size_t virt, size_t entry) {
      * This only ever operates through the recursive mapping, so it can only
      * touch the VAS that is currently loaded.
      */
-    if (vas != KeGetCurrentVas()){ 
+    if (vas != KeGetCurrentVas()) { 
         KeLogPrintf("x86SetPte called in non-current VAS!");
         KePanic(PANIC_INVALID_ARCH_OPERATION);
     }
@@ -159,8 +159,26 @@ size_t ArchGetTemporaryPage(size_t phys) {
     return scratch_virt_region + cpu_num * PAGE_SIZE;
 }
 
-void ArchReleaseTemporaryPage(size_t virt) {
+size_t ArchUnmapKernelPageDirectly(size_t virt) {
+    size_t virt_index = virt / PAGE_SIZE;
+    size_t level1_index = virt_index / (PAGE_SIZE / sizeof(size_t));
+    size_t level2_index = virt_index % (PAGE_SIZE / sizeof(size_t));
+
+    /* Look first: x86SetPte() would build a whole page table to write a zero into, if there wasn't one. */
+    size_t* directory = x86GetRecursiveTable(1023);
+    if (!(directory[level1_index] & PAGE_PRESENT)) {
+        return 0;
+    }
+    size_t entry = x86GetRecursiveTable(level1_index)[level2_index];
+    if (!(entry & PAGE_PRESENT)) {
+        return 0;
+    }
     x86SetPte(KeGetCurrentVas(), virt, 0);
+    return entry & ~(size_t) 0xFFF;
+}
+
+void ArchReleaseTemporaryPage(size_t virt) {
+    ArchUnmapKernelPageDirectly(virt);
 }
 
 void ArchMapKernelPageDirectly(size_t phys, size_t virt) {

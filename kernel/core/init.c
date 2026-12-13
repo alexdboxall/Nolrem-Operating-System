@@ -36,22 +36,20 @@
 
 #include <_test.h>
 
-export pageable _Noreturn void KeInitKernelResidentPortion(void) {
+export _Noreturn void KeInitKernelResidentPortion(void) {
     extern void CdInit();
     extern void WmInit();
     extern _Noreturn void WmMainloop();
 
     KeMarkPageableSegmentsDiscardable();
-    /*while (KeDiscardPage() != NULL) {
-        ;
-    }*/
-
+    
     CdInit();
 #ifndef NDEBUG
     RunTestSuite();
 #endif
 
     WmInit();
+
     WmMainloop();
 }
 

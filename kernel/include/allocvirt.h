@@ -21,5 +21,11 @@ size_t KeAllocVirt(size_t bytes);
 size_t KeAllocVirtExNoHeap(struct virt_arena* va, size_t bytes);
 size_t KeAllocVirtNoHeap(size_t bytes);
 
+/* 
+ * Takes exactly this range (page aligned) out of the arena. 0, or EALREADY if any of it is taken, EINVAL, ENOMEM.
+ * Nothing is taken unless it is 0. 
+ */
+int KeAllocParticularVirtRange(struct virt_arena* va, size_t start, size_t bytes);
+
 void KeFreeVirtEx(struct virt_arena* va, size_t start_addr, size_t bytes);
 void KeFreeVirt(size_t start_addr, size_t bytes);

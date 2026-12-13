@@ -39,17 +39,34 @@ size_t KePerformSystemCall(size_t user_esp, size_t call, size_t a, size_t b, siz
      * the user mode call starts where the user left off, instead of overwriting it from the top of
      * the frame.
     */
-    KeGetCurrentThread()->recent_user_stack = user_esp;
-    
+    struct thread* thr = KeGetCurrentThread();
+
+    /* Most calls will be well inside the top page and this does nothing. */
+    KeEnsureKernelStack(2048);
+
+    /*
+     * Put it back afterwards. If this call ends up running user code (a winproc), 
+     * that code can make system calls of its own, which set this to deeper in the 
+     * stack. If it were left there, then the next call down to user code from
+     * the same outer system call would start from the deeper position, and so
+     * on, using up the user stack a bit more each time.
+     */
+    size_t saved_user_stack = thr->recent_user_stack;
+    thr->recent_user_stack = user_esp;
+
+    size_t retv = ENOSYS;
     size_t range = call >> SYSCALL_RANGE_BITS;
     size_t index = call & (SYSCALL_RANGE_SIZE - 1);
-    if (range >= SYSCALL_NUM_RANGES) {
-        return ENOSYS;
+    if (range < SYSCALL_NUM_RANGES) {
+        const struct syscall_range* r = &syscall_ranges[range];
+        if (r->table != NULL && index < r->count && r->table[index] != NULL) {
+            retv = r->table[index](a, b, c, d);
+        }
     }
 
-    const struct syscall_range* r = &syscall_ranges[range];
-    if (r->table == NULL || index >= r->count || r->table[index] == NULL) {
-        return ENOSYS;
-    }
-    return r->table[index](a, b, c, d);
+    thr->recent_user_stack = saved_user_stack;
+
+    /* Back at the shallowest this thread's stack gets: give back what a deep call left behind. */
+    KeTrimKernelStack();
+    return retv;
 }

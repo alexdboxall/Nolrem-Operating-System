@@ -13,38 +13,6 @@
 #define TITLEBAR_INACTIVE_COL_1     0xFF404040
 #define TITLEBAR_INACTIVE_COL_2     0xFF808080
 
-#define SYSTEM_TYPEFACE_FILE    "drv0:/SYSTEM/FONT/SYSTEM.TYP"
-#define SYSTEM_FONT_POINTS      8
-
-/* Opened the first time something is painted, and kept for good. */
-static _Atomic(struct font*) wm_system_font = NULL;
-
-/* NULL if the typeface couldn't be opened (the file isn't there yet, or no memory); the next call tries again. */
-static struct font* WmGetSystemFont(void) {
-    struct font* fn = atomic_load(&wm_system_font);
-    if (fn != NULL) {
-        return fn;
-    }
-
-    struct typeface* tf = CdOpenTypeface(SYSTEM_TYPEFACE_FILE);
-    if (tf == NULL) {
-        return NULL;
-    }
-    fn = CdOpenFont(tf, MakeFontStyle(SYSTEM_FONT_POINTS, 0, false, false));
-    KeDerefObject(tf);          /* the font holds its own reference, if it was made */
-    if (fn == NULL) {
-        return NULL;
-    }
-
-    /* Two windows can paint for the first time together. One of them wins and the other gives its copy back. */
-    struct font* expected = NULL;
-    if (!atomic_compare_exchange_strong(&wm_system_font, &expected, fn)) {
-        KeDerefObject(fn);
-        return expected;
-    }
-    return fn;
-}
-
 /* How many times the whole set of lines is drawn per paint. Raise it to make the timing less noisy. */
 #ifndef WM_PAINT_TEST_PASSES
 #define WM_PAINT_TEST_PASSES    1

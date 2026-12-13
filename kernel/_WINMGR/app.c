@@ -50,6 +50,10 @@ export int WmPostMessage(struct msg msg) {
     return KePostMessage(win->app->mbox, &msg, TIMEOUT_INSTANT);
 }
 
+export int WmPostMessageBlockForResponse(struct msg msg, int64_t timeout) {
+    // ...
+}
+
 export bool WmIsKernelAddress(size_t addr) {
     if (addr < ARCH_USER_AREA_BASE) return true;
     if (addr >= ARCH_USER_AREA_LIMIT) return true;
@@ -189,6 +193,7 @@ static bool WmIsReceivedMessageIntercepted(struct app* app, struct msg* msg) {
         if (res == 0) {
             /* TODO: we need a remote WmSendMessageAndWaitReply - currently all remote reqs are async */
             /* probably need to reply with the `marshal_buffer`, and the other (sending) side can read it and then free it */
+            //             WmReplyMessage(*msg, marshal_buffer);
         } else {
             KeFreeHeap(marshal_buffer);
         }

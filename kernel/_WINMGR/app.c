@@ -50,6 +50,22 @@ export int WmPostMessage(struct msg msg) {
     return KePostMessage(win->app->mbox, &msg, TIMEOUT_INSTANT);
 }
 
+struct 
+static int WmWaitReply(struct app* app, struct app* remote, int64_t timeout) {
+    KeInitStaticMutex(&app->wait_reply_mtx);
+    int res = KeAcquireMutex(&app->wait_reply_mtx, timeout);
+    if (timeout == ETIMEDOUT || timeout == EAGAIN) {
+        /* We timed out... need to tell the other end to not send a reply now, 
+         * as we want to be able to reuse the mutex for next time, and don't
+         * want it doing a wakeup of the next user.
+         */
+        KeAcquireScheduler();
+        // somehow enter to the remote app 
+        KeReleaseScheduler();
+    }
+    return res;
+}
+
 export int WmSendMessage(struct app* app, struct msg msg, int64_t timeout) {
     if (msg.win->app == NULL) {
         return EINVAL;
@@ -57,11 +73,16 @@ export int WmSendMessage(struct app* app, struct msg msg, int64_t timeout) {
     if (msg.win->app == app) {
         return WmDispatchMessage(msg);
     } else {
+        if (timeout == TIMEOUT_INSTANT) {
+            return EINVAL;
+        }
+        // need to have a different msg type for sent messages, that wraps the normal struct msg
+        // where this outer one has a pointer back to us (`app`) 
         int retv = KePostMessage(win->app->incoming_sent_mbox, &msg, TIMEOUT_INSTANT);
         if (retv != 0) {
             return retv;
         }
-        retv = WmWaitReply(app, timeout);
+        retv = WmWaitReply(app, win->app, timeout);
         if (msg.type == WM_WINGETTEXT) {
             // todo: unmarshal
         }

@@ -50,17 +50,18 @@ export int WmPostMessage(struct msg msg) {
     return KePostMessage(win->app->mbox, &msg, TIMEOUT_INSTANT);
 }
 
-export int WmPostMessageBlocking(struct app* app, struct msg msg, int64_t timeout) {
+export int WmSendMessage(struct app* app, struct msg msg, int64_t timeout) {
     if (msg.win->app == NULL) {
         return EINVAL;
     }
     if (msg.win->app == app) {
         return WmDispatchMessage(msg);
     } else {
-        int retv = KePostMessage(win->app->mbox, &msg, TIMEOUT_INSTANT);
-        // TODO: set up some way of blocking... for a response
-        // BLOCK
-
+        int retv = KePostMessage(win->app->incoming_sent_mbox, &msg, TIMEOUT_INSTANT);
+        if (retv != 0) {
+            return retv;
+        }
+        retv = WmWaitReply(app, timeout);
         if (msg.type == WM_WINGETTEXT) {
             // todo: unmarshal
         }
@@ -89,9 +90,6 @@ export int WmDispatchMessage(struct msg msg) {
     } else {
         retv = EREMOTE;
     }
-
-    // need to tell sender of message that it's been processed
-    WmMarkMessageProcessingDone(..., retv, NULL);
     
     return retv;
 }
@@ -196,37 +194,27 @@ static int WmAppTryGetMessage(struct app* app, struct msg* msg_out) {
     }
 }
 
-static bool WmIsReceivedMessageIntercepted(struct app* app, struct msg* msg) {
-    if (msg->type == WM_GETWINTEXT && msg->win->app != app) {
-        /* 
-         * We received a WM_GETWINTEXT from a remote app - so we can't use the buffer it provided.
-         */
-        if (msg->i_arg < 1 || msg->i_arg > 65535) {
-            /* Bad request. */
-            return true;
-        }
-        char* marshal_buffer = KeAllocHeap(msg->i_arg);
-        char* remote_buffer = msg->p_arg;
-        msg->p_arg = marshal_buffer;
-        int res = WmDispatchMessage(*msg);
-        msg->p_arg = remote_buffer;
+static void WmProcessIncomingSentMessages(struct app* app) {
+    while (true) {
+        struct msg msg;
+        int res = KeGetMessage(app->incoming_sent_mbox, &msg, TIMEOUT_INSTANT);
         if (res == 0) {
-            /* TODO: we need a remote WmSendMessageAndWaitReply - currently all remote reqs are async */
-            /* probably need to reply with the `marshal_buffer`, and the other (sending) side can read it and then free it */
-            //             WmReplyMessage(*msg, marshal_buffer);
-            // need to tell sender of message that it's been processed
-            WmMarkMessageProcessingDone(..., 0, marshal_buffer);
+            res = WmDispatchMessage(msg);
 
+            if (res == 0 && msg.type == WM_GETWINTEXT) {
+                // TODO:
+            }
+            WmMarkMessageProcessingDone(..., res, NULL);
+            
         } else {
-            KeFreeHeap(marshal_buffer);
+            break;
         }
-        return true;
     }
-    
-    return false;
 }
 
 export int WmAppGetMessage(struct app* app, struct msg* msg_out, bool peek) {
+    WmProcessIncomingSentMessages(app);
+    
     /*
      * First attempt is always non-blocking. If the queue is empty, give the
      * window manager a chance to synthesise messages (WM_PAINT etc.) and look
@@ -248,11 +236,6 @@ go_again:
 
     if (res != EAGAIN) {
         /* A real message, or a real error. */
-        if (res == 0) {
-            if (WmIsReceivedMessageIntercepted(app, msg_out)) {
-                goto go_again;
-            }
-        }
         return res;
     }
 
@@ -303,11 +286,6 @@ go_again:
             continue;
         }
         if (res != ETIMEDOUT) {
-            if (res == 0) {
-                if (WmCheckInterceptReceivedMessage(app, msg_out)) {
-                    goto go_again;
-                }
-            }
             return res;
         }
 

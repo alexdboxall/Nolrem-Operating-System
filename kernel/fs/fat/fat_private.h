@@ -133,7 +133,9 @@ struct fat {
     struct file* disk;
     int type;                           /* FAT_TYPE_12, FAT_TYPE_16 or FAT_TYPE_32 */
     uint32_t sectors_per_cluster;
+    uint8_t sectors_per_cluster_log2;
     uint32_t cluster_bytes;
+    uint8_t cluster_bytes_log2;         /* so shift can be used instead of big divide */
     uint32_t root_cluster;              /* 0 on FAT12/FAT16 (see above), the real first cluster on FAT32. */
     uint32_t root_dir_start_sector;     /* FAT12/FAT16 only. */
     uint32_t root_dir_sectors;          /* FAT12/FAT16 only. */

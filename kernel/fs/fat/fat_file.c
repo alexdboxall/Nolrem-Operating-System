@@ -107,8 +107,8 @@ int FatReadFileSync(struct fat* fat, struct fat_file* file, struct transfer* io)
     * Find the cluster that the offset is in. 'index' is how far along the chain
     * it is (0 for the first cluster of the file).
     */
-    uint32_t index = (uint32_t) ((uint64_t) io->offset / fat->cluster_bytes);
-    uint32_t within = (uint32_t) ((uint64_t) io->offset % fat->cluster_bytes);
+    uint32_t index = (uint32_t) ((uint64_t) io->offset >> fat->cluster_bytes_log2);
+    uint32_t within = (uint32_t) ((uint64_t) io->offset & (fat->cluster_bytes - 1));
     uint32_t cluster;
 
     int status = FatClusterAt(fat, first_cluster, index, &cluster);
@@ -160,7 +160,7 @@ int FatReadFileSync(struct fat* fat, struct fat_file* file, struct transfer* io)
         * consecutive clusters, so the one holding the last byte we read is
         * just 'hops' further along.
         */
-        uint32_t hops = (uint32_t) ((within + count - 1) / fat->cluster_bytes);
+        uint32_t hops = (uint32_t) ((within + count - 1) >> fat->cluster_bytes_log2);
         FatSetHint(fat, first_cluster, index + hops, cluster + hops);
 
         size_left -= count;
@@ -289,8 +289,8 @@ static int FatWriteLinear(struct fat* fat, uint64_t disk_byte, uint64_t count, s
 * written.
 */
 static int FatWriteRange(struct fat* fat, struct fat_file* file, uint64_t start, uint64_t count, struct transfer* io) {
-    uint32_t index = (uint32_t) (start / fat->cluster_bytes);
-    uint32_t within = (uint32_t) (start % fat->cluster_bytes);
+    uint32_t index = (uint32_t) (start >> fat->cluster_bytes_log2);
+    uint32_t within = (uint32_t) (start & (fat->cluster_bytes - 1));
     uint32_t cluster;
 
     int status = FatClusterAtExtend(fat, &file->first_cluster, index, &cluster);
@@ -336,7 +336,7 @@ static int FatWriteRange(struct fat* fat, struct fat_file* file, uint64_t start,
         }
 
         /* Remember where we got to (see FatReadFileSync). */
-        uint32_t hops = (uint32_t) ((within + chunk - 1) / fat->cluster_bytes);
+        uint32_t hops = (uint32_t) ((within + chunk - 1) >> fat->cluster_bytes_log2);
         FatSetHint(fat, file->first_cluster, index + hops, cluster + hops);
 
         count -= chunk;
@@ -424,7 +424,7 @@ int FatWriteFileSync(struct fat* fat, struct fat_file* file, struct transfer* io
         * (if that fails too then they're just wasted space), but never any the
         * file had to begin with.
         */
-        uint32_t keep = (uint32_t) (((uint64_t) file->size + fat->cluster_bytes - 1) / fat->cluster_bytes);
+        uint32_t keep = (uint32_t) (((uint64_t) file->size + fat->cluster_bytes - 1) >> fat->cluster_bytes_log2);
         if (keep == 0 && old_first_cluster != 0) {
             keep = 1;
         }
@@ -482,7 +482,7 @@ int FatTruncateFileSync(struct fat* fat, struct fat_file* file, uint64_t new_siz
             file->size = (uint32_t) new_size;
         } else {
             /* Give back what was added (see FatWriteFileSync). */
-            uint32_t keep = (uint32_t) (((uint64_t) file->size + fat->cluster_bytes - 1) / fat->cluster_bytes);
+            uint32_t keep = (uint32_t) (((uint64_t) file->size + fat->cluster_bytes - 1) >> fat->cluster_bytes_log2);
             if (keep == 0 && old_first_cluster != 0) {
                 keep = 1;
             }
@@ -496,7 +496,7 @@ int FatTruncateFileSync(struct fat* fat, struct fat_file* file, uint64_t new_siz
         }
 
     } else if (new_size < old_size) {
-        uint32_t keep = (uint32_t) ((new_size + fat->cluster_bytes - 1) / fat->cluster_bytes);
+        uint32_t keep = (uint32_t) ((new_size + fat->cluster_bytes - 1) >> fat->cluster_bytes_log2);
         uint32_t chain_start = file->first_cluster;
 
         file->size = (uint32_t) new_size;

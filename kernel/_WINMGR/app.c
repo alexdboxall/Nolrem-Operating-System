@@ -53,6 +53,7 @@ export int WmPostMessage(struct msg msg) {
 struct sent_msg {
 	struct msg msg;
 	struct mutex* wakeup_mtx;
+	struct app* remote;
 };
 
 static int WmWaitReply(struct app* app, struct app* remote, struct sent_msg* smsg, int64_t timeout) {
@@ -68,7 +69,7 @@ static int WmWaitReply(struct app* app, struct app* remote, struct sent_msg* sms
         // then there's the case of it being processed already. the other end probably needs to set a remote->smsg_in_progress
         // and when it comes time for it to send the reply, it locks the scheduler, and checks if a flag we set is set, and if so doesn't reply
         // e.g. we set here 
-        // remote->RemoveIncomingSentMessagesFrom(us);
+		// KeMessageBoxRemoveExactMatch(remote->incoming_sent_mbx, &smsg);
         // if (remote->smsg_in_process->wakeup_mtx == &app->wait_reply_mtx) {
         //     remote->smsg_cancel_reply = true;
         // }
@@ -92,6 +93,7 @@ export int WmSendMessage(struct app* app, struct msg msg, int64_t timeout) {
 
         struct sent_msg smsg;
         smsg.msg = msg;
+		smsg.remote = msg.win->app;
         smsg.wakeup_mtx = &win->app->wait_reply_mtx;
         int retv = KePostMessage(win->app->incoming_sent_mbox, &smsg, TIMEOUT_INSTANT);
         if (retv != 0) {

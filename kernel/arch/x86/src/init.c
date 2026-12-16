@@ -12,6 +12,8 @@ pageable void ArchInit(void) {
     x86InitPerformanceCounter();
     x86InitCmos();
     Ps2Init();
+
+    x86EnableFeatures();
 }
 
 pageable void ArchInit2(void) {

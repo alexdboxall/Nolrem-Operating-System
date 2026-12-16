@@ -79,3 +79,46 @@ pageable int x86GetCpuFamily(void) {
     }
     return family;
 }
+
+#define CPUID_SMEP 7
+#define CPUID_SMAP 20
+#define CPU_CR4_SMEP_BIT 20
+#define CPU_CR4_SMAP_BIT 21
+
+static size_t x86GetCr4(void) {
+    size_t val;
+    __asm__ __volatile__("mov %%cr2, %0" : "=r" (val) :: );
+    return val;
+}
+
+static void x86SetCr4(size_t val) {
+    asm volatile("mov %0, %%cr4" : : "r"(val) : "memory");
+}
+
+pageable void x86EnableFeatures(void) {
+    if (!x86HasCpuid()) {
+        return;
+    }
+    uint32_t max_leaf, b, c, d;
+    x86Cpuid(7, &max_leaf, &b, &c, &d);
+    size_t cr4 = x86GetCr4();
+    /* Prevents kernel from executing ring 0 code in ring-3 accessible pages. */
+    if (b & CPUID_SMEP) {
+        cr4 |= CPU_CR4_SMEP_BIT;
+    }
+
+    /* Prevents kernel from accessing ring-3 accessible pages, unless the AC flag is set. */
+    if (b & CPUID_SMAP) {
+        /* TODO: ensure kernel works with this */
+        cr4 |= CPU_CR4_SMAP_BIT;
+    }
+    x86SetCr4(cr4);
+}
+
+void ArchPermitKernelAccessUsermode(void) {
+    __asm__ volatile ("stac" ::: "cc");
+}
+
+void ArchRevokeKernelAccessUsermode(void) {
+    __asm__ volatile ("clac" ::: "cc");
+}

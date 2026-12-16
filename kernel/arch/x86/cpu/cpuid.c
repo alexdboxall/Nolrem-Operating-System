@@ -80,8 +80,11 @@ pageable int x86GetCpuFamily(void) {
     return family;
 }
 
-#define CPUID_SMEP 7
-#define CPUID_SMAP 20
+#define CPUID_SMEP (1 << 7)
+#define CPUID_SMAP (1 << 20)
+#define CPUID_IBPB_INTEL (1 << 26)
+#define CPUID_IBPB_AMD   (1 << 12)
+
 #define CPU_CR4_SMEP_BIT 20
 #define CPU_CR4_SMAP_BIT 21
 
@@ -94,6 +97,19 @@ static size_t x86GetCr4(void) {
 static void x86SetCr4(size_t val) {
     asm volatile("mov %0, %%cr4" : : "r"(val) : "memory");
 }
+
+void x86WriteMSR(uint32_t msr_id, uint64_t msr_value) {
+    asm volatile ( "wrmsr" : : "c" (msr_id), "A" (msr_value) );
+}
+
+uint64_t x86ReadMSR(uint32_t msr_id) {
+    uint64_t msr_value;
+    asm volatile ( "rdmsr" : "=A" (msr_value) : "c" (msr_id) );
+    return msr_value;
+}
+
+/* TODO: per-cpu */
+static bool has_IA32_PRED_CMD_bit0 = false;
 
 pageable void x86EnableFeatures(void) {
     if (!x86HasCpuid()) {
@@ -112,7 +128,26 @@ pageable void x86EnableFeatures(void) {
         /* TODO: ensure kernel works with this */
         cr4 |= CPU_CR4_SMAP_BIT;
     }
+
+    if (d & CPUID_IBPB_INTEL) {
+        has_IA32_PRED_CMD_bit0 = true;
+    }
+    
+    x86Cpuid(0x80000008, &max_leaf, &b, &c, &d);
+    if (b & CPUID_IBPB_AMD) {
+        has_IA32_PRED_CMD_bit0 = true;
+    }
+    
     x86SetCr4(cr4);
+}
+
+#define MSR_IA32_PRED_CMD    0x49
+
+void ArchFlushBranchPredictor(void) {
+    if (has_IA32_PRED_CMD_bit0) {
+        /* Clear IBPB */
+        x86WriteMSR(MSR_IA32_PRED_CMD, 1);
+    }
 }
 
 void ArchPermitKernelAccessUsermode(void) {

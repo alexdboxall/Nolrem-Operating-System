@@ -35,7 +35,9 @@ static int KeCopyIntoKernel(void* kernel_addr, const void* user_addr, size_t siz
         return status;
     }
 
+    ArchPermitKernelAccessUsermode();
     memcpy(kernel_addr, user_addr, size);
+    ArchRevokeKernelAccessUsermode();
     return 0;
 }
 
@@ -45,7 +47,9 @@ static int KeCopyOutOfKernel(const void* kernel_addr, void* user_addr, size_t si
         return status;
     }
 
+    ArchPermitKernelAccessUsermode();
     memcpy(user_addr, kernel_addr, size);
+    ArchRevokeKernelAccessUsermode();
     return 0;
 }
 

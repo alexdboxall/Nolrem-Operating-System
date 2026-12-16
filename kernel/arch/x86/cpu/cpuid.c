@@ -154,7 +154,7 @@ pageable void x86EnableFeatures(void) {
     /* Prevents kernel from accessing ring-3 accessible pages, unless the AC flag is set. */
     if (b & CPUID_SMAP) {
         /* TODO: ensure kernel works with this */
-        has_SMAP_on = true;
+        KeGetCpu()->platform_specific->has_SMAP_on = true;
         cr4 |= CPU_CR4_SMAP_BIT;
     }
 
@@ -164,12 +164,12 @@ pageable void x86EnableFeatures(void) {
     }
 
     if (d & CPUID_IBPB_INTEL) {
-        has_IA32_PRED_CMD_bit0 = true;
+        KeGetCpu()->platform_specific->has_MSR_IA32_PRED_CMD_bit0 = true;
     }
     
     x86Cpuid(0x80000008, &max_leaf, &b, &c, &d);
     if (b & CPUID_IBPB_AMD) {
-        has_IA32_PRED_CMD_bit0 = true;
+        KeGetCpu()->platform_specific->has_MSR_IA32_PRED_CMD_bit0 = true;
     }
     
     x86SetCr4(cr4);
@@ -179,20 +179,20 @@ pageable void x86EnableFeatures(void) {
 #define MSR_IA32_PRED_CMD    0x49
 
 void ArchFlushBranchPredictor(void) {
-    if (has_IA32_PRED_CMD_bit0) {
+    if (KeGetCpu()->platform_specific->has_MSR_IA32_PRED_CMD_bit0) {
         /* Clear IBPB */
         x86WriteMSR(MSR_IA32_PRED_CMD, 1);
     }
 }
 
 void ArchPermitKernelAccessUsermode(void) {
-    if (has_SMAP_on) {
+    if (KeGetCpu()->platform_specific->has_SMAP_on) {
         __asm__ volatile ("stac" ::: "cc");
     }
 }
 
 void ArchRevokeKernelAccessUsermode(void) {
-    if (has_SMAP_on) {
+    if (KeGetCpu()->platform_specific->has_SMAP_on) {
         __asm__ volatile ("clac" ::: "cc");
     }
 }

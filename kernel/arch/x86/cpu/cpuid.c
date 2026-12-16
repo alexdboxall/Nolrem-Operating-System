@@ -80,17 +80,32 @@ pageable int x86GetCpuFamily(void) {
     return family;
 }
 
+#define CPUID_UMIP (1 << 2)
 #define CPUID_SMEP (1 << 7)
 #define CPUID_SMAP (1 << 20)
 #define CPUID_IBPB_INTEL (1 << 26)
 #define CPUID_IBPB_AMD   (1 << 12)
 
-#define CPU_CR4_SMEP_BIT 20
-#define CPU_CR4_SMAP_BIT 21
+#define CPU_CR4_TSD_BIT                  (1 << 2)
+#define CPU_CR4_UMIP_BIT                 (1 << 11)
+#define CPU_CR4_SMEP_BIT                 (1 << 20)
+#define CPU_CR4_SMAP_BIT                 (1 << 21)
+
+#define CPU_CR0_WRITE_PROTECT_BIT        (1 << 16)
+
+static size_t x86GetCr0(void) {
+    size_t val;
+    __asm__ __volatile__("mov %%cr0, %0" : "=r" (val) :: );
+    return val;
+}
+
+static void x86SetCr0(size_t val) {
+    asm volatile("mov %0, %%cr0" : : "r"(val) : "memory");
+}
 
 static size_t x86GetCr4(void) {
     size_t val;
-    __asm__ __volatile__("mov %%cr2, %0" : "=r" (val) :: );
+    __asm__ __volatile__("mov %%cr4, %0" : "=r" (val) :: );
     return val;
 }
 
@@ -110,16 +125,27 @@ uint64_t x86ReadMSR(uint32_t msr_id) {
 
 /* TODO: per-cpu */
 static bool has_IA32_PRED_CMD_bit0 = false;
+static bool has_SMAP_on = false;
 
 pageable void x86EnableFeatures(void) {
+    size_t cr0 = x86GetCr0();
+    /* Prevent kernel from writing to read-only pages. */
+    cr0 |= CPU_CR0_WRITE_PROTECT_BIT;
+    x86SetCr0(cr0);
+    
     if (!x86HasCpuid()) {
         return;
     }
+    
     uint32_t max_leaf, b, c, d;
     x86Cpuid(7, &max_leaf, &b, &c, &d);
+    
     size_t cr4 = x86GetCr4();
-    /* Prevents kernel from executing ring 0 code in ring-3 accessible pages. */
 
+    /* Prevent user mode from running RDTSC */
+    cr4 |= CPU_CR4_TSD_BIT;
+
+    /* Prevents kernel from executing ring 0 code in ring-3 accessible pages. */
     // "userexec" code that the kernel uses will break here.
     /*if (b & CPUID_SMEP) {
         cr4 |= CPU_CR4_SMEP_BIT;
@@ -128,7 +154,13 @@ pageable void x86EnableFeatures(void) {
     /* Prevents kernel from accessing ring-3 accessible pages, unless the AC flag is set. */
     if (b & CPUID_SMAP) {
         /* TODO: ensure kernel works with this */
+        has_SMAP_on = true;
         cr4 |= CPU_CR4_SMAP_BIT;
+    }
+
+    /* Prevent usermode from using SGDT/SIDT/SLDT/SMSW/STR */
+    if (c & CPUID_UMIP) {
+        cr4 |= CPU_CR4_UMIP_BIT;
     }
 
     if (d & CPUID_IBPB_INTEL) {
@@ -141,6 +173,7 @@ pageable void x86EnableFeatures(void) {
     }
     
     x86SetCr4(cr4);
+
 }
 
 #define MSR_IA32_PRED_CMD    0x49
@@ -153,9 +186,13 @@ void ArchFlushBranchPredictor(void) {
 }
 
 void ArchPermitKernelAccessUsermode(void) {
-    __asm__ volatile ("stac" ::: "cc");
+    if (has_SMAP_on) {
+        __asm__ volatile ("stac" ::: "cc");
+    }
 }
 
 void ArchRevokeKernelAccessUsermode(void) {
-    __asm__ volatile ("clac" ::: "cc");
+    if (has_SMAP_on) {
+        __asm__ volatile ("clac" ::: "cc");
+    }
 }

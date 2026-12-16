@@ -202,6 +202,6 @@ bool ArchComputeRelocation(uint8_t mode, size_t S, size_t base, size_t offset, s
 size_t ArchGetRelocationSize(uint8_t mode);
 
 
-
+void ArchFlushBranchPredictor(void);
 void ArchPermitKernelAccessUsermode(void);
 void ArchRevokeKernelAccessUsermode(void);

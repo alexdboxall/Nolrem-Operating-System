@@ -119,9 +119,11 @@ pageable void x86EnableFeatures(void) {
     x86Cpuid(7, &max_leaf, &b, &c, &d);
     size_t cr4 = x86GetCr4();
     /* Prevents kernel from executing ring 0 code in ring-3 accessible pages. */
-    if (b & CPUID_SMEP) {
+
+    // "userexec" code that the kernel uses will break here.
+    /*if (b & CPUID_SMEP) {
         cr4 |= CPU_CR4_SMEP_BIT;
-    }
+    }*/
 
     /* Prevents kernel from accessing ring-3 accessible pages, unless the AC flag is set. */
     if (b & CPUID_SMAP) {

@@ -30,7 +30,8 @@ pageable void ArchInitPlatformSpecificData(struct cpu_data* cpu) {
     cpu->platform_specific->tss = NULL;
     cpu->platform_specific->gdt = NULL;
     cpu->platform_specific->idt = NULL;
-    cpu->feature_flags = 0;                /* the x86 init code later sets these */
     cpu->irq_disable_counter = 0;
     cpu->saved_interrupt_enabled = true;
+    cpu->feature_flags = 0;        /* set by x86EnableFeatures */
+    x86EnableFeatures();
 }

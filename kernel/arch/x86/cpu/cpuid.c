@@ -44,18 +44,8 @@ pageable bool x86HasCpuid(void) {
     return ((before ^ after) & X86_EFLAGS_ID) != 0;
 }
 
-pageable bool x86HasTsc(void) {
-    if (!x86HasCpuid()) {
-        return false;
-    }
-    uint32_t max_leaf, b, c, d;
-    x86Cpuid(0, &max_leaf, &b, &c, &d);
-    if (max_leaf < 1) {
-        return false;
-    }
-    uint32_t a;
-    x86Cpuid(1, &a, &b, &c, &d);
-    return (d & X86_CPUID_TSC) != 0;
+bool x86HasTsc(void) {
+    return KeGetCpu()->platform_specific->has_TSC;
 }
 
 /*
@@ -136,6 +126,19 @@ pageable void x86EnableFeatures(void) {
     if (!x86HasCpuid()) {
         return;
     }
+
+    KeGetCpu()->platform_specific->has_CPUID = true;
+
+    uint32_t max_leaf, b, c, d;
+    x86Cpuid(0, &max_leaf, &b, &c, &d);
+    if (max_leaf < 1) {
+        return;
+    }
+    
+    uint32_t a;
+    x86Cpuid(1, &a, &b, &c, &d);
+    bool has_tsc = (d & X86_CPUID_TSC) != 0;
+    KeGetCpu()->platform_specific->has_TSC = true;
     
     uint32_t max_leaf, b, c, d;
     x86Cpuid(7, &max_leaf, &b, &c, &d);
@@ -173,7 +176,6 @@ pageable void x86EnableFeatures(void) {
     }
     
     x86SetCr4(cr4);
-
 }
 
 #define MSR_IA32_PRED_CMD    0x49

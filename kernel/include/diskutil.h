@@ -27,7 +27,7 @@ struct disk_partition_helper {
 void KeInitDiskUtil(void);
 char* KeGenerateNewRawDiskName(int type);
 char* KeGenerateNewMountedDiskName();
-void KeCreateDiskPartitions(struct file* disk);
+void KeCreateDiskPartitions(struct file* disk, int disk_type);
 void KeInitDiskPartitionHelper(struct disk_partition_helper* helper);
 
 int KeDiskFollowHelper(struct disk_partition_helper* helper, struct vnode** out, const char* name);

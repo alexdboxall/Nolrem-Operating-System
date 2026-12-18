@@ -98,11 +98,11 @@ static void x86HandleInterruptProper(struct x86_regs* r) {
 }
 
 static bool x86IsInterruptFromUserspace(struct x86_regs* r) {
-    return r->cs > 0x10;
+    return (r->cs & 3) == 3;
 }
 
 void x86HandleInterrupt(struct x86_regs* r) {
-    bool user = x86IsInterruptFromUserspace();
+    bool user = x86IsInterruptFromUserspace(r);
     if (user) {
         ArchFlushBranchPredictor();
     }

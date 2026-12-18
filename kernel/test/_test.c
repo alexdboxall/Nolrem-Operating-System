@@ -9,6 +9,8 @@ extern void RunSemTimeoutTests(void);
 extern void RunUserSyncTests(void);
 
 extern void RunSfnTests(void);
+extern void RunCdfsTests(void);
+extern void RunPartscanTests(void);
 
 export void RunTestSuite(void) {
 #ifndef NDEBUG
@@ -21,5 +23,11 @@ export void RunTestSuite(void) {
 
     /* FAT tests */
     RunSfnTests();
+
+    /* Optical disc filesystem tests */
+    RunCdfsTests();
+
+    /* Partition table tests */
+    RunPartscanTests();
 #endif
 }

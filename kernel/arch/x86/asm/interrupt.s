@@ -23,7 +23,7 @@ InterruptCommonHandler:
 
 	; Clear alignment check and single step flags.
 	pushf
-	and dword ptr, [esp], ~0x00040100    ; Clear bit 8 (TF) and bit 18 (AC)
+	and dword [esp], ~0x00040100    ; Clear bit 8 (TF) and bit 18 (AC)
 	popf
 	
     ; Do NOT enable interrupts here - let the Irql stuff work its magic. Unholy

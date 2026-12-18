@@ -129,13 +129,13 @@ static pageable char* KeGetPartitionNameString(int index) {
 }
 
 /**
- * Given a disk, this function detects, creates and mounts partitions on that 
- * disk. For each detected partition, the filesystem is also detected, and that 
+ * Given a disk (and what kind of disk it is, a DISKUTIL_TYPE_ value), this function detects, creates and mounts
+ * partitions on that disk. For each detected partition, the filesystem is also detected, and that 
  * is mounted if it exists. If the disk has no partitions,= a 'whole disk 
  * partition' will be created, the filesystem will still be detected.
  */
-export pageable void KeCreateDiskPartitions(struct file* disk) {
-    struct file** partitions = KeGetPartitionsForDisk(disk);
+export pageable void KeCreateDiskPartitions(struct file* disk, int disk_type) {
+    struct file** partitions = KeGetPartitionsForDisk(disk, disk_type);
 
     /*
      * The disk keeps the name strings for as long as it exists (the partition
@@ -181,6 +181,7 @@ export int KeDiskFollowHelper(
     for (int i = 0; i < helper->num_partitions; ++i) {
         if (!strcmp(helper->partition_names[i], name)) {
             *out = helper->partitions[i];
+            KeRefObject(*out);      /* what VnodeFollow gives back is the caller's to give back */
             return 0;
         }
     }

@@ -98,6 +98,15 @@ struct virt_page {
     uint8_t busy;
 } __attribute__((packed));
 
+/*
+ * One per physical frame, 20 bytes (the table of them has to fit in the identity mapped part of memory, so every
+ * byte here is RAM the system can't track).
+ *
+ * The physical memory manager (phys.c) owns 'refs', which is how many things hold the frame (0 is free), and
+ * 'exists'. Everything else is the VMM's, and only means anything for a frame the VMM has taken for itself: a
+ * free frame, or one that belongs to a driver, the page table allocator, a kernel stack, etc, has all of them
+ * zero. The VMM puts them back to zero before it drops its reference to a frame (KeResetFrame() in vmm.c).
+ */
 struct phys_page {
     struct page_origin* origin;
     /*
@@ -112,14 +121,18 @@ struct phys_page {
      * via KeFreeMemory - that asserts). A count rather than a flag so
      * independent users can wire the same frame. Protected by 'lock'.
      * Doesn't fault anything in; see KeWireVirt() for that.
+     *
+     * This is the VMM's idea of 'locked in memory', and nothing to do with the reference count: the VMM
+     * just doesn't drop its reference to a frame that's wired.
      */
     uint16_t wired;
-    struct spinlock lock;
-    uint8_t allocated : 5;    
-    uint8_t exists : 1;     /* there's actually RAM here */
-    uint8_t dirty  : 1;     /* synced in critical section on eviction */
-    uint8_t discardable_counted : 1;    /* whether this page is in the discardable count (see KeUpdateDiscardableCount) */
+    _Atomic uint16_t refs;                /* phys.c: references to the frame. 0 = free. Atomic, takes no lock. */
+    struct spinlock lock;                 /* protects the VMM's fields */
+    uint8_t exists : 1;                   /* phys.c: there's actually RAM here (set once at boot, never changes) */
+    uint8_t dirty  : 1;                   /* synced in critical section on eviction */
+    uint8_t discardable_counted : 1;      /* whether this page is in the discardable count (see KeUpdateDiscardableCount) */
 };
+_Static_assert(sizeof(void*) != 4 || sizeof(struct phys_page) == 20, "struct phys_page grew: this shrinks how much RAM the kernel can track");
 
 
 #define MAPPINGS_PER_LEVEL  128

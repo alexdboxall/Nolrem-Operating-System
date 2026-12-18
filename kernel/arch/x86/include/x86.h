@@ -2,6 +2,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <machine/config.h>
 
 /*
  * x86-internal declarations. Functions called x86...() belong to the x86
@@ -13,7 +14,7 @@
 
 struct tss;
 
-void x86EnableFeatures(void);
+void x86EnableFeatures(platform_cpu_data_t* pd);
 
 void x86InitGdt(void);
 void x86InitIdt(void);

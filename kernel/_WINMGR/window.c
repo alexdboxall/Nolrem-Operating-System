@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <harderror.h>
 #include "winmgr_internal.h"
+#include <string.h>
 
 #define MAX_NESTED_WIN_DEPTH 6
 
@@ -130,6 +131,9 @@ export void WmSetForegroundWindow(struct window* win) {
 static void WmCleanupWindow(void* _win) {
     struct window* win = _win;
     KeDerefObject(win->winclass);
+    if (win->managed_window_text != NULL) {
+        FreeHeap(win->managed_window_text);
+    }
     FreeHeap(win);
 }
 
@@ -480,6 +484,9 @@ export struct window* WmCreateWindow(struct app* app, struct window* parent, con
         KeDerefObject(wc);      /* WmOpenWindowClass took a reference for the window we failed to make */
         return NULL;
     }
+    /* The extra pointers are the application's to use and are expected to start as NULL, and app_next_win is only set
+       for windows that have an app; the heap gives back what it last held (0xCC) otherwise. */
+    memset(win, 0, sizeof(struct window) + wc->extra_ptrs * sizeof(void*));
     KeInitObject(win, OBJ_WINDOW);
 
     if (lock) WmLock();
@@ -669,11 +676,16 @@ void WmSetManagedWindowText(struct window* win, const char* text, bool lock) {
 }
 
 void WmGetManagedWindowText(struct window* win, char** ptr_to_out_buffer, size_t max, bool lock) {
+    if (ptr_to_out_buffer == NULL) {
+        return;
+    }
     if (lock) WmLock();
-    if (ptr_to_out_buffer == NULL || *ptr_to_out_buffer == NULL) {
+    if (*ptr_to_out_buffer == NULL) {
         *ptr_to_out_buffer = win->managed_window_text == NULL ? NULL : KeStrdup(win->managed_window_text);
     } else if (max > 0) {
-        strncpy(*ptr_to_out_buffer, win->managed_window_text, max - 1);
+        /* A window that has never been given any text has none, which reads as an empty string. */
+        const char* text = win->managed_window_text == NULL ? "" : win->managed_window_text;
+        strncpy(*ptr_to_out_buffer, text, max - 1);
         (*ptr_to_out_buffer)[max - 1] = 0;
     }
     if (lock) WmUnlock();
@@ -691,6 +703,12 @@ export struct dc* WmBeginPaint(struct window* win) {
         return NULL;
     }
 
+    /*
+     * The regions here are freed and replaced by the window manager's thread whenever a window is moved, raised or
+     * invalidated (with the lock held), and this runs on the application's thread, so without the lock it could read
+     * or free a region that is already gone, or lose an invalidation made while it was working.
+     */
+    WmLock();
     struct region invl_rgn = CdIntersectRegion(win->vis_rgn, win->dirty_rgn);
 
     struct region new_dirty = CdSubtractRegion(win->dirty_rgn, invl_rgn);
@@ -701,18 +719,22 @@ export struct dc* WmBeginPaint(struct window* win) {
     CdFreeRegion(invl_rgn);
 
     CdSetTranslation(dc, win->global_offset_cached.x, win->global_offset_cached.y);
+    bool has_nonclient = !(win->winclass->flags & CS_ALLCLIENT);
+    WmUnlock();
 
-    if (!(win->winclass->flags & CS_ALLCLIENT)) {
+    if (has_nonclient) {
         KeLogPrintf("Dispatching WM_NCPAINT...\n");
         WmDispatchMessage((struct msg) {
             .type = WM_NCPAINT,
             .p_arg = dc,
             .win = win,
         });
+        WmLock();
         CdSetTranslation(dc, 0, 0);
         CdRestrictClipRegion(dc, win->client_rgn);
         int cx = win->global_offset_cached.x + (win->local_client_bound.x - win->local_win_bound.x);
         int cy = win->global_offset_cached.y + (win->local_client_bound.y - win->local_win_bound.y);
+        WmUnlock();
         CdSetTranslation(dc, cx, cy);
     }
     

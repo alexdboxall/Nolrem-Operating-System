@@ -22,6 +22,7 @@
 #include <mutex.h>
 #include <sys/types.h>
 #include <dirent.h>
+#include <divmod.h>
 #include <fs/fat/fat_private.h>
 
 static char FatToUpper(char c) {
@@ -334,11 +335,15 @@ int FatReadDirectoryEntrySync(struct fat* fat, uint32_t dir_cluster, struct tran
     struct dirent dir;
     memset(&dir, 0, sizeof(dir));
 
-    if (io->offset % sizeof(struct dirent) != 0) {
+    /*
+    * A 64-bit offset divided by the size of a directory entry (a small constant), which the
+    * CPU can do without libgcc.
+    */
+    uint32_t offset_in_entry;
+    uint64_t entry_number = KeUDivMod64By32(io->offset, sizeof(struct dirent), &offset_in_entry);
+    if (offset_in_entry != 0) {
         return EINVAL;
     }
-
-    uint64_t entry_number = io->offset / sizeof(struct dirent);
 
     /*
     * Other directories have "." and ".." entries on disk, but the root

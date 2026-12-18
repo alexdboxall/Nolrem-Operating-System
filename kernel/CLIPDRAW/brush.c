@@ -155,6 +155,9 @@ export struct user_obj_ref* CdGetStockBrushHandle(int type) {
 }
 
 export pageable struct user_obj_ref* CdFindStockBrushHandle(struct brush* br) {
+    if (br == NULL) {
+        return NULL;            /* not matching the slots that have no brush (yet) */
+    }
     for (int i = 0; i < NUM_STOCK_BRUSHES; ++i) {
         if (stock_brushes[i] == br) {
             return stock_brush_handles[i];
@@ -164,6 +167,9 @@ export pageable struct user_obj_ref* CdFindStockBrushHandle(struct brush* br) {
 }
 
 export bool CdIsStockBrush(struct brush* br) {
+    if (br == NULL) {
+        return false;
+    }
     for (int i = 0; i < NUM_STOCK_BRUSHES; ++i) {
         if (stock_brushes[i] == br) {
             return true;

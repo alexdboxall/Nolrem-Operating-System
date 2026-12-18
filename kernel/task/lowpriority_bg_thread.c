@@ -43,7 +43,7 @@ void KeLowPriorityBackgroundThread(void*) {
 #if 1
         if (time_running_for_ns >= MS_TO_NS(75) && !low_mem) {
             if (spare_frame == 0) {
-                spare_frame = KeAllocPhys(true);
+                spare_frame = KeAllocPhys();
                 is_zeroed = false;
                 
             } else if (!is_zeroed) {

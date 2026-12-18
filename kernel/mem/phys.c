@@ -7,6 +7,7 @@
 #include <vmm.h>
 #include <scheduler.h>
 #include <arch.h>
+#include <assert.h>
 
 /* At or below this number of physical pages, we start discarding. */
 #define LOW_MEM_THRESHOLD   16
@@ -25,7 +26,9 @@ static _Atomic size_t sys_free_pp;
  * moves when a page's answer changes.
  */
 static _Atomic size_t sys_discardable_pp;
-static size_t sys_pp_table_max_index;
+
+/* How many entries sys_pp_table has (every frame below this address * PAGE_SIZE has one). */
+static size_t sys_pp_count;
 
 struct phys_page* KeGetPhysPage(size_t addr) {
     return sys_pp_table + (addr / PAGE_SIZE);
@@ -40,7 +43,7 @@ struct phys_page* KeGetFirstPhysPage(void) {
 }
 
 struct phys_page* KeGetNextPhysPage(struct phys_page* pp) {
-    struct phys_page* last_valid = sys_pp_table + sys_pp_table_max_index;
+    struct phys_page* last_valid = sys_pp_table + sys_pp_count - 1;
     if (pp == last_valid) {
         return NULL;
     } else {
@@ -108,22 +111,6 @@ bool KeVerifyDiscardableCount(void) {
     return ok;
 }
 
-void KeFreeDiscardedPhys(struct phys_page* pp) {
-    /*
-     * Reset ALL the state, not just 'allocated'. A frame that had been dirtied
-     * once came back from the allocator still marked dirty, and since
-     * FindDiscardPage() requires !dirty it was permanently unreclaimable.
-     */
-    pp->chain = NULL;
-    pp->origin = NULL;
-    pp->allocated = 0;
-    pp->dirty = 0;
-    pp->wired = 0;
-    pp->lru = 0;
-    KeUpdateDiscardableCount(pp);       /* now has no origin, so it stops being counted */
-    ++sys_free_pp;
-}
-
 export bool KeIsMemoryRunningLow(void) {
     return sys_free_pp <= LOW_MEM_THRESHOLD * 2;
 }
@@ -137,45 +124,94 @@ export bool KeIsOutOfMemory(void) {
 }
 
 /*
-export int KeRefPhys(struct phys_page* pp) {
-    KeAcquireSpinlock(pp->lock);
-    int retv = 0;
-    if (pp->allocated == 31) {
-        retv = EOVERFLOW;
-    } else {
-        pp->allocated++;
+ * The entry for a frame that this can hand out or take back, or NULL if 'phys' isn't one (not page aligned,
+ * past the end of the table, or not RAM).
+ */
+static struct phys_page* KeGetOwnablePhysPage(size_t phys) {
+    size_t index = phys / PAGE_SIZE;
+    if (phys % PAGE_SIZE != 0 || index >= sys_pp_count || !sys_pp_table[index].exists) {
+        return NULL;
     }
-    KeReleaseSpinlock(pp->lock);
-    return retv;
-} 
-*/
+    return &sys_pp_table[index];
+}
 
-export size_t KeAllocPhys(bool pin) {
-    struct phys_page* curr = KeGetFirstPhysPage();
-    while (curr != NULL) {
-        bool acquired = KeTryAcquireSpinlock(&curr->lock);
-        if (!acquired) {
-            curr = KeGetNextPhysPage(curr);
+/*
+ * A frame is free when its count is 0, and the count only ever goes 0 -> 1 here, by compare-exchange, so two
+ * CPUs can't both get the same frame. The VMM's fields in the phys_page (origin, vp, chain, lru, wired, dirty)
+ * are not touched: they have to be back to their initial values before the last reference is dropped (see
+ * KeDerefPhys), and are the new owner's to use from the moment it has the frame.
+ */
+export size_t KeAllocPhys(void) {
+    for (struct phys_page* curr = KeGetFirstPhysPage(); curr != NULL; curr = KeGetNextPhysPage(curr)) {
+        if (!curr->exists || atomic_load(&curr->refs) != 0) {
             continue;
         }
-        if (curr->exists && !curr->allocated) {
-            curr->allocated = 1;
-            curr->wired = pin;
-            if (sys_free_pp <= LOW_MEM_THRESHOLD) {
-                KeLogPrintf("Sending low memory...\n");
-                KePostMessageIrq((struct msg) {
-                    .type = SYSMSG_LOWMEMORY
-                });
-            }
-            --sys_free_pp;
-            KeReleaseSpinlock(&curr->lock);
-            return KeGetPhysAddr(curr);
+        uint16_t expected = 0;
+        if (!atomic_compare_exchange_strong(&curr->refs, &expected, 1)) {
+            continue;       /* someone else just got it */
         }
-        KeReleaseSpinlock(&curr->lock);
-        curr = KeGetNextPhysPage(curr);
+
+        size_t free_before = atomic_fetch_sub(&sys_free_pp, 1);
+        if (free_before <= LOW_MEM_THRESHOLD) {
+            KeLogPrintf("Sending low memory...\n");
+            KePostMessageIrq((struct msg) {
+                .type = SYSMSG_LOWMEMORY
+            });
+        }
+        return KeGetPhysAddr(curr);
     }
     KeLogPrintf("Could not alloc phys!\n");
     return 0;
+}
+
+export void KeRefPhys(size_t phys) {
+    struct phys_page* pp = KeGetOwnablePhysPage(phys);
+    assert(pp != NULL);                 /* not a frame at all */
+    if (pp == NULL) {
+        return;
+    }
+
+    uint16_t old = atomic_load(&pp->refs);
+    do {
+        assert(old != 0);               /* it's free: nobody holds it, so there is nothing to take a reference from */
+        assert(old != UINT16_MAX);      /* overflow */
+        if (old == 0 || old == UINT16_MAX) {
+            return;
+        }
+    } while (!atomic_compare_exchange_weak(&pp->refs, &old, (uint16_t) (old + 1)));
+}
+
+export void KeDerefPhys(size_t phys) {
+    struct phys_page* pp = KeGetOwnablePhysPage(phys);
+    assert(pp != NULL);                 /* not a frame at all */
+    if (pp == NULL) {
+        return;
+    }
+
+    uint16_t old = atomic_load(&pp->refs);
+    for (;;) {
+        assert(old != 0);               /* double free */
+        if (old == 0) {
+            return;
+        }
+        if (old > 1) {
+            if (atomic_compare_exchange_weak(&pp->refs, &old, (uint16_t) (old - 1))) {
+                return;
+            }
+            continue;
+        }
+
+        /*
+         * The last reference. The frame is counted as free BEFORE it can be allocated (which is when the count
+         * reaches 0), so a CPU that gets it straight away can't make the free count go below zero. If we lose
+         * the race for the count, whoever beat us changed it and we start again.
+         */
+        atomic_fetch_add(&sys_free_pp, 1);
+        if (atomic_compare_exchange_weak(&pp->refs, &old, 0)) {
+            return;
+        }
+        atomic_fetch_sub(&sys_free_pp, 1);
+    }
 }
 
 pageable void KeInitPhys(struct boot_memory_entry* table, size_t count) {
@@ -200,12 +236,12 @@ pageable void KeInitPhys(struct boot_memory_entry* table, size_t count) {
     size_t max_pp = (max_id_mapped - max_kernel_addr) / sizeof(struct phys_page);
 
     sys_pp_table = (struct phys_page*) (0xC0000000 + max_kernel_addr);
-    sys_pp_table_max_index = MIN(max_phys_page_idx, max_pp) - 1;
+    sys_pp_count = MIN(max_phys_page_idx, max_pp);
 
     size_t max_addr_used_now = max_kernel_addr
-            + ((sys_pp_table_max_index * sizeof(struct phys_page) + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1)); 
+            + ((sys_pp_count * sizeof(struct phys_page) + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1)); 
 
-    for (size_t i = 0; i < sys_pp_table_max_index; ++i) {
+    for (size_t i = 0; i < sys_pp_count; ++i) {
         memset(&sys_pp_table[i], 0, sizeof(struct phys_page));
         KeInitSpinlock(&sys_pp_table[i].lock);
     }
@@ -230,7 +266,7 @@ pageable void KeInitPhys(struct boot_memory_entry* table, size_t count) {
                     // TODO: a more stable way of getting this info!!
                     continue;
                 }
-                if (j < sys_pp_table_max_index) {
+                if (j < sys_pp_count) {
                     ++sys_free_pp;
                     KeLogPrintf("Phys page at 0x%X usable!\n", j * PAGE_SIZE);
                     sys_pp_table[j].exists = true;
@@ -270,7 +306,7 @@ size_t KeAllocZeroedPhys(void) {
     }
 
     please_provide_zeroed_phys = ZEROED_PHYS_BUFFER_COUNT;
-    size_t frame = KeAllocPhys(true);
+    size_t frame = KeAllocPhys();
     if (frame == 0) {
         return 0;       /* out of memory: there is no frame to zero (frame 0 is not a frame we own) */
     }

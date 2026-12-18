@@ -24,8 +24,8 @@ size_t KeUnmapKernelStackPages(size_t from, size_t to) {
     for (size_t virt = from; virt < to; virt += PAGE_SIZE) {
         size_t phys = ArchUnmapKernelPageDirectly(virt);
         if (phys != 0) {
-            /* Not owned by any VMM page, so there is nothing to detach first. */
-            KeFreeDiscardedPhys(KeGetPhysPage(phys));
+            /* The stack's own frame (the VMM never saw it), so this is its only reference. */
+            KeDerefPhys(phys);
             ++freed;
         }
     }

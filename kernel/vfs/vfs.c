@@ -341,7 +341,9 @@ static int KeGetVnodeFromPath(const char* path, struct vnode** out, bool want_pa
 		if (status != 0) {
 			KeDerefObject(current_vnode);
 			return status;
-		}	
+		}
+		/* next_vnode has its own reference, so the one we held on the directory it came from is no longer needed. */
+		KeDerefObject(current_vnode);
 		current_vnode = next_vnode;
 	}
 
@@ -476,8 +478,8 @@ export int KeOpenFile(const char* path, int flags, mode_t mode, struct file** ou
 
 	// TODO: may need to actually have a VnodeOpOpen, for things like FatFS.
 
-	node->flags = flags & (O_NONBLOCK | O_APPEND);
-	struct file* file = KeCreateFile(node, mode, flags & O_CLOEXEC, can_read, can_write);
+	/* These are per open file: stored on the vnode, one opener's O_NONBLOCK would change what every other opener of it gets. */
+	struct file* file = KeCreateFile(node, mode, flags & (O_CLOEXEC | O_NONBLOCK | O_APPEND), can_read, can_write);
 
 	/* The file holds its own reference to the vnode, so drop the one the path walk gave us. */
 	KeDerefObject(node);
@@ -511,7 +513,7 @@ static int KeFileAccess(struct aio* aio, bool write) {
         return EBADF;
     }
 	
-	io->blockable = !(file->node->flags & O_NONBLOCK);
+	io->blockable = !(file->flags & O_NONBLOCK);
 
 	struct aio* subaio = AllocHeap(sizeof(struct aio));
 	if (subaio == NULL) {

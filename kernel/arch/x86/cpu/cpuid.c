@@ -1,8 +1,11 @@
 #include <common.h>
+#include <cpu.h>
 #include <machine/x86.h>
 
 #define X86_EFLAGS_ID       0x00200000      /* can be changed iff CPUID exists */
 #define X86_CPUID_TSC       (1u << 4)       /* CPUID.1:EDX */
+/* CPUID.1:EDX features that only exist with CR4, so CR4 exists if any is set (it is missing on early 486s). */
+#define X86_CPUID_CR4_FEATS ((1u << 1) | (1u << 2) | (1u << 3) | (1u << 4) | (1u << 6) | (1u << 7))
 
 /*
  * CPUID has a different register to save with position independent code (EBX),
@@ -70,11 +73,13 @@ pageable int x86GetCpuFamily(void) {
     return family;
 }
 
-#define CPUID_UMIP (1 << 2)
-#define CPUID_SMEP (1 << 7)
-#define CPUID_SMAP (1 << 20)
-#define CPUID_IBPB_INTEL (1 << 26)
-#define CPUID_IBPB_AMD   (1 << 12)
+/* CPUID.(EAX=7,ECX=0) */
+#define CPUID_SMEP          (1u << 7)       /* EBX */
+#define CPUID_SMAP          (1u << 20)      /* EBX */
+#define CPUID_UMIP          (1u << 2)       /* ECX */
+#define CPUID_IBPB_INTEL    (1u << 26)      /* EDX (IBRS/IBPB) */
+/* CPUID.(EAX=0x80000008) */
+#define CPUID_IBPB_AMD      (1u << 12)      /* EBX */
 
 #define CPU_CR4_TSD_BIT                  (1 << 2)
 #define CPU_CR4_UMIP_BIT                 (1 << 11)
@@ -113,69 +118,81 @@ uint64_t x86ReadMSR(uint32_t msr_id) {
     return msr_value;
 }
 
-/* TODO: per-cpu */
-static bool has_IA32_PRED_CMD_bit0 = false;
-static bool has_SMAP_on = false;
-
-pageable void x86EnableFeatures(void) {
+/*
+ * Must run on the CPU being set up (CR0 and CR4 are per CPU). The data to fill in is passed rather than found with
+ * KeGetCpu(), as that is not known to work yet when this is called.
+ */
+pageable void x86EnableFeatures(platform_cpu_data_t* pd) {
     size_t cr0 = x86GetCr0();
     /* Prevent kernel from writing to read-only pages. */
     cr0 |= CPU_CR0_WRITE_PROTECT_BIT;
     x86SetCr0(cr0);
-    
+
     if (!x86HasCpuid()) {
         return;
     }
+    pd->has_CPUID = true;
 
-    KeGetCpu()->platform_specific->has_CPUID = true;
-
-    uint32_t max_leaf, b, c, d;
+    uint32_t max_leaf, a, b, c, d;
     x86Cpuid(0, &max_leaf, &b, &c, &d);
     if (max_leaf < 1) {
         return;
     }
-    
-    uint32_t a;
-    x86Cpuid(1, &a, &b, &c, &d);
-    bool has_tsc = (d & X86_CPUID_TSC) != 0;
-    KeGetCpu()->platform_specific->has_TSC = true;
-    
-    uint32_t max_leaf, b, c, d;
-    x86Cpuid(7, &max_leaf, &b, &c, &d);
-    
-    size_t cr4 = x86GetCr4();
 
-    /* Prevent user mode from running RDTSC */
-    cr4 |= CPU_CR4_TSD_BIT;
+    x86Cpuid(1, &a, &b, &c, &d);
+    pd->has_TSC = (d & X86_CPUID_TSC) != 0;
+
+    /* Some late 486s have CPUID but no CR4, and reading it there is an invalid opcode. */
+    bool has_cr4 = (d & X86_CPUID_CR4_FEATS) != 0;
+
+    /* Leaf 7 only exists if the CPU says so. Without it these are all zero, rather than left over from leaf 1. */
+    uint32_t b7 = 0, c7 = 0, d7 = 0;
+    if (max_leaf >= 7) {
+        x86Cpuid(7, &a, &b7, &c7, &d7);
+    }
+
+    size_t cr4 = has_cr4 ? x86GetCr4() : 0;
+
+    if (has_cr4 && pd->has_TSC) {
+        /* Prevent user mode from running RDTSC */
+        cr4 |= CPU_CR4_TSD_BIT;
+    }
 
     /* Prevents kernel from executing ring 0 code in ring-3 accessible pages. */
     // "userexec" code that the kernel uses will break here.
-    /*if (b & CPUID_SMEP) {
+    /*if (b7 & CPUID_SMEP) {
         cr4 |= CPU_CR4_SMEP_BIT;
     }*/
 
     /* Prevents kernel from accessing ring-3 accessible pages, unless the AC flag is set. */
-    if (b & CPUID_SMAP) {
+    if (has_cr4 && (b7 & CPUID_SMAP)) {
         /* TODO: ensure kernel works with this */
-        KeGetCpu()->platform_specific->has_SMAP_on = true;
+        pd->has_SMAP_on = true;
         cr4 |= CPU_CR4_SMAP_BIT;
     }
 
     /* Prevent usermode from using SGDT/SIDT/SLDT/SMSW/STR */
-    if (c & CPUID_UMIP) {
+    if (has_cr4 && (c7 & CPUID_UMIP)) {
         cr4 |= CPU_CR4_UMIP_BIT;
     }
 
-    if (d & CPUID_IBPB_INTEL) {
-        KeGetCpu()->platform_specific->has_MSR_IA32_PRED_CMD_bit0 = true;
+    if (d7 & CPUID_IBPB_INTEL) {
+        pd->has_MSR_IA32_PRED_CMD_bit0 = true;
     }
-    
-    x86Cpuid(0x80000008, &max_leaf, &b, &c, &d);
-    if (b & CPUID_IBPB_AMD) {
-        KeGetCpu()->platform_specific->has_MSR_IA32_PRED_CMD_bit0 = true;
+
+    /* The extended leaves have their own maximum. */
+    uint32_t max_ext;
+    x86Cpuid(0x80000000, &max_ext, &b, &c, &d);
+    if (max_ext >= 0x80000008) {
+        x86Cpuid(0x80000008, &a, &b, &c, &d);
+        if (b & CPUID_IBPB_AMD) {
+            pd->has_MSR_IA32_PRED_CMD_bit0 = true;
+        }
     }
-    
-    x86SetCr4(cr4);
+
+    if (has_cr4) {
+        x86SetCr4(cr4);
+    }
 }
 
 #define MSR_IA32_PRED_CMD    0x49

@@ -5,6 +5,7 @@
 #include <kgfx.h>
 #include <timer.h>
 #include <stdatomic.h>
+#include <errno.h>
 #include "winmgr_internal.h"
 #include "../CLIPDRAW/font/font_structures.h"
 
@@ -15,6 +16,9 @@
 
 static void WmHandleWmPaint(struct window* win) {
     struct dc* dc = WmBeginPaint(win);
+    if (dc == NULL) {
+        return;     /* out of memory; the window stays dirty */
+    }
     CdPaintRectWithBrush(
         dc, 
         0,
@@ -262,7 +266,12 @@ static int WmDefaultSetWindowText(struct window* win, struct msg msg) {
 }
 
 static int WmDefaultGetWindowText(struct window* win, struct msg msg) {
-    WmGetManagedWindowText(win, &((char*) msg.p_arg), msg.i_arg, true);
+    /* The message is passed by value, so a buffer made for the caller couldn't be handed back (and would leak). */
+    char* buffer = msg.p_arg;
+    if (buffer == NULL || msg.i_arg <= 0) {
+        return EINVAL;
+    }
+    WmGetManagedWindowText(win, &buffer, (size_t) msg.i_arg, true);
     return 0;
 }
 

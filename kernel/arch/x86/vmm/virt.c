@@ -129,7 +129,7 @@ static void x86SetPte(struct vas* vas, size_t virt, size_t entry) {
     size_t* directory = x86GetRecursiveTable(1023);
     if (!(directory[level1_index] & PAGE_PRESENT)) {
         /* Time to map a new table. */
-        size_t phys = KeAllocPhys(true);
+        size_t phys = KeAllocPhys();
         if (phys == 0) {
             /* Mapping frame 0 as the page table would corrupt whatever lives there. */
             KePanic(PANIC_OUT_OF_MEMORY);

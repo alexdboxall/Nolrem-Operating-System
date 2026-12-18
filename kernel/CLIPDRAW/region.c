@@ -631,7 +631,7 @@ int CdIterateRegionCoroutine(
                 int sy0 = cx.y0;
                 int sy1 = cx.y1;
                 if (scale_dc) {
-                    int dummy;
+                    int dummy = 0;
                     CdMapDCCoordinates(scale_dc, &dummy, &sy0, &dummy, &sy1);
                 }
                 cx.scaled_y0 = sy0;
@@ -690,14 +690,14 @@ int CdIterateRegionCoroutine(
                 int sx0 = x0;
                 int sx1 = x1;
                 if (scale_dc) {
-                    int dummy;
+                    int dummy = 0;
                     CdMapDCCoordinates(scale_dc, &sx0, &dummy, &sx1, &dummy);
                 }
 
                 int sy0 = cx.y0;
                 int sy1 = cx.y1;
                 if (scale_dc) {
-                    int dummy;
+                    int dummy = 0;
                     CdMapDCCoordinates(scale_dc, &dummy, &sy0, &dummy, &sy1);
                 }
                 cx.scaled_y0 = sy0;

@@ -12,6 +12,8 @@
 
 //#include <fs/demofs/demofs.h>
 #include <fs/fat/fat.h>
+#include <fs/iso9660/iso9660.h>
+#include <fs/udf/udf.h>
 
 struct filesystem {
     fs_mount_creator mount_creator;
@@ -24,6 +26,13 @@ static struct mutex fs_table_lock;
 
 pageable void KeInitFilesystemTable(void) {
     KeInitStaticMutex(&fs_table_lock);
+    /*
+    * The most recently registered is tried first, so this is the order they're tried in: FAT (which rejects
+    * a CD straight away, and so a floppy isn't read by the others for nothing), then UDF, then ISO 9660. A disc
+    * that has both (most DVDs: UDF with an ISO 9660 "bridge" for old systems) is mounted as UDF, like Windows does.
+    */
+    IsoInit();
+    UdfInit();
     FatInit();
 }
 
@@ -79,8 +88,17 @@ export int KeMountFilesystemForDisk(struct file* partition) {
 
     int res = VnodeCreate(partition->node, &file_out->node, "fs", 0, 0);
     if (res != 0) {
+        KeDerefObject(file_out);
         return res;
     }
 
-    return KeMount(file_out->node, KeGenerateNewMountedDiskName());
+    char* name = KeGenerateNewMountedDiskName();
+    res = KeMount(file_out->node, name);        /* copies the name, so it is still ours to free */
+    if (name != NULL) {
+        FreeHeap(name);
+    }
+    /* The partition and the mount list each made a file of their own for the filesystem's vnode; this one, which the
+       mount creator made to hand it over, was never given back. */
+    KeDerefObject(file_out);
+    return res;
 }

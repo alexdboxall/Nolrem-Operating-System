@@ -38,7 +38,7 @@ void CdMapDCCoordinates(struct dc* dc, int* x1, int* y1, int* x2, int* y2) {
 
 
 void CdLogicalToDevice(struct dc* dc, int* x, int* y) {
-    int dummy;
+    int dummy = 0;
     CdMapDCCoordinates(dc, x, y, &dummy, &dummy);
 }
 

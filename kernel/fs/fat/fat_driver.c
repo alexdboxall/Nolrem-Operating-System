@@ -122,7 +122,11 @@ static int FatPostFileRequest(struct fat* fat, struct vnode* node, struct fat_fi
         .node = node,
     };
 
-    return KePostMessage(fat->msgbox, (const void*) &req, TIMEOUT_INSTANT);
+    /*
+    * Waits for room if the queue is full. It used to give up at once, and an instant EAGAIN from here
+    * reached the page fault handler as a failed read, which it reports as running out of memory.
+    */
+    return KePostMessage(fat->msgbox, (const void*) &req, TIMEOUT_DISK_OPERATION);
 }
 
 int FatReadFile(struct fat* fat, struct fat_file* file, struct aio* aio) {
@@ -146,5 +150,5 @@ int FatReadDirectoryEntry(struct fat* fat, uint32_t dir_cluster, struct aio* aio
         .node = NULL,
     };
 
-    return KePostMessage(fat->msgbox, (const void*) &req, TIMEOUT_INSTANT);
+    return KePostMessage(fat->msgbox, (const void*) &req, TIMEOUT_DISK_OPERATION);
 }

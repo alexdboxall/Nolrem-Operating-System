@@ -760,7 +760,7 @@ pageable void FloppyInit(void) {
         return;
     }
 
-    size_t phys_buffer = KeAllocPhys(true);
+    size_t phys_buffer = KeAllocPhys();
     if (phys_buffer == 0) {
         KeLogPrintf("FDC: no memory for the DMA buffer\n");
         return;
@@ -768,7 +768,7 @@ pageable void FloppyInit(void) {
     size_t virt_buffer = (size_t) KeAllocFixedMemory(phys_buffer, PAGE_SIZE, VP_WRITE);
     if (virt_buffer == 0) {
         KeLogPrintf("FDC: couldn't map the DMA buffer\n");
-        KeFreeDiscardedPhys(KeGetPhysPage(phys_buffer));
+        KeDerefPhys(phys_buffer);
         return;
     }
     
@@ -779,7 +779,7 @@ pageable void FloppyInit(void) {
     if (flp == NULL) {
         KeLogPrintf("FDC: no memory for the drive data\n");
         KeFreeMemory((void*) virt_buffer, PAGE_SIZE);
-        KeFreeDiscardedPhys(KeGetPhysPage(phys_buffer));
+        KeDerefPhys(phys_buffer);
         return;
     }
 
@@ -804,7 +804,7 @@ pageable void FloppyInit(void) {
         if (floppy_irq_mutex == NULL) {
             KeLogPrintf("FDC: no memory for the interrupt mutex\n");
             KeFreeMemory((void*) virt_buffer, PAGE_SIZE);
-            KeFreeDiscardedPhys(KeGetPhysPage(phys_buffer));
+            KeDerefPhys(phys_buffer);
             FreeHeap(flp);
             return;
         }
@@ -820,7 +820,7 @@ pageable void FloppyInit(void) {
         KeLogPrintf("FDC doesn't work...\n");
         /* Unmap before the frame goes back to the allocator. */
         KeFreeMemory((void*) virt_buffer, PAGE_SIZE);
-        KeFreeDiscardedPhys(KeGetPhysPage(phys_buffer));
+        KeDerefPhys(phys_buffer);
         outb(flp->base + FLOPPY_DOR, DOR_MOTOR_OFF);
         FreeHeap(flp);
         return;
@@ -869,7 +869,7 @@ pageable void FloppyInit(void) {
     }
 
     /* 'disk' is deliberately kept: the partitions refer to it for as long as the system runs. */
-    KeCreateDiskPartitions(disk);
+    KeCreateDiskPartitions(disk, DISKUTIL_TYPE_FLOPPY);
     return;
 
 no_memory:
@@ -880,7 +880,7 @@ no_memory:
     if (flp->msgbox != NULL) KeDerefObject(flp->msgbox);
     if (new_lock != NULL) KeDerefObject(new_lock);
     KeFreeMemory((void*) virt_buffer, PAGE_SIZE);
-    KeFreeDiscardedPhys(KeGetPhysPage(phys_buffer));
+    KeDerefPhys(phys_buffer);
     outb(flp->base + FLOPPY_DOR, DOR_MOTOR_OFF);
     FreeHeap(flp);
 }

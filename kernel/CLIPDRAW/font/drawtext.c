@@ -3,6 +3,7 @@
 #include <string.h>
 #include <obj.h>
 #include <log.h>
+#include <thread.h>
 #include "../api.h"
 #include "../clipdraw_internal.h"
 #include "../gfx_driver.h"
@@ -332,7 +333,7 @@ static int CdPaintTextBackground(struct dc* dc, struct region area) {
 export int CdDrawTextLine(struct dc* dc, struct font* fn, const char* str, struct point pt, int max_width,
     struct region clip, colour_t text_colour, int flags, int* chars_drawn, int interchar_spacing_addon) {
 
-    KeEnsureStack(2048);
+    KeEnsureKernelStack(2048);
 
     if (dc == NULL || fn == NULL) {
         return EINVAL;

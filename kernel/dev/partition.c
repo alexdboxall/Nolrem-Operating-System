@@ -16,6 +16,11 @@
 #include <dirent.h>
 #include <aio.h>
 #include <filesystem.h>
+#include <diskutil.h>
+#include <partition.h>
+#include <partscan.h>
+#include <divmod.h>
+#include <stdbit.h>
 
 struct partition_data {
     struct file* fs;
@@ -104,7 +109,10 @@ static int KePartitionCreate(struct vnode* node, struct vnode** fs, const char*,
         return EALREADY;
     }
 
-    partition->fs = KeCreateFile(*fs, flags, mode, true, true);
+    partition->fs = KeCreateFile(*fs, (int) mode, flags, true, true);
+    if (partition->fs == NULL) {
+        return ENOMEM;
+    }
     return 0;
 }
 
@@ -117,6 +125,7 @@ static int KePartitionFollow(struct vnode* node, struct vnode** out, const char*
         }
         
         *out = partition->fs->node;
+        KeRefObject(*out);          /* what VnodeFollow gives back is the caller's to give back */
         return 0;
     }
 
@@ -150,7 +159,7 @@ pageable struct file* KeCreatePartition(
     struct vnode* node = KeCreateVnode(dev_ops, (struct stat) {
         .st_mode = S_IFBLK | S_IRWXU | S_IRWXG | S_IRWXO,
         .st_blksize = sector_size,
-        .st_blocks = length / sector_size,
+        .st_blocks = (blkcnt_t) KeUDivMod64By32(length, (uint32_t) sector_size, &(uint32_t) { 0 }),
         .st_nlink = 1,
         .st_size = length,
         .st_dev = KeNextDevId()
@@ -174,94 +183,95 @@ pageable struct file* KeCreatePartition(
     return partition;
 }
 
-static pageable struct file* KeTryCreateMbrPartition(
-    struct file* disk, uint8_t* mem, int index, int sector_size
-) {
-    int offset = 0x1BE + index * 16;
+/*
+ * A synchronous read of whole sectors of the disk, for the scanner.
+ */
+static pageable int KeReadDiskSectors(void* context, uint64_t lba, uint32_t count, void* buffer) {
+    struct file* disk = context;
+    uint32_t sector_size = disk->node->stat.st_blksize;
+    uint64_t length = (uint64_t) count * sector_size;
 
-    uint8_t active = mem[offset + 0];
-    if (active & 0x7F) {
-        return NULL;
+    struct aio aio;
+    KeCreateIO(&aio, disk, KeCreateKernelTransfer(buffer, length, lba * sector_size, TRANSFER_READ), NULL, NULL);
+
+    int status = KeReadFile(&aio);
+    if (status != 0) {
+        /* Not queued, so nothing will signal it: do it ourselves so that waiting for it can clean it up. */
+        aio.callback = NULL;
+        aio.sub = NULL;
+        KeSignalDoneIO(&aio, status);
+        KeWaitIO(&aio, TIMEOUT_INFINITE);
+        return status;
     }
 
-    int media_type = mem[offset + 4];
-
-    uint32_t start_sector = mem[offset + 11];
-    start_sector <<= 8;
-    start_sector |= mem[offset + 10];
-    start_sector <<= 8;
-    start_sector |= mem[offset + 9];
-    start_sector <<= 8;
-    start_sector |= mem[offset + 8];
-
-    uint32_t total_sectors = mem[offset + 15];
-    total_sectors <<= 8;
-    total_sectors |= mem[offset + 14];
-    total_sectors <<= 8;
-    total_sectors |= mem[offset + 13];
-    total_sectors <<= 8;
-    total_sectors |= mem[offset + 12];
-
-    if (start_sector == 0 && total_sectors == 0) {
-        return NULL;
+    status = KeWaitIO(&aio, TIMEOUT_INFINITE);
+    if (status == 0 && aio.transfer.length_remaining != 0) {
+        status = EIO;       /* the disk ended before the sector did */
     }
-
-    return KeCreatePartition(
-        disk, 
-        ((uint64_t) start_sector) * sector_size, 
-        ((uint64_t) total_sectors) * sector_size, 
-        index, sector_size, media_type, active & 0x80
-    );
+    return status;
 }
 
 /*
- * Caller to free return value.
+ * Returns a null terminated array of partitions (to be freed by the caller, but not the partitions in it), or NULL
+ * if the disk is to be used as a single piece. That is what a disk with no partition table is, and it's what is wanted for
+ * the kinds of media that don't have them: a floppy disk (whose boot sector, with the same 0x55 0xAA at the end, looks
+ * enough like an MBR to fool anything that doesn't check), and an optical disc (where a hybrid ISO image
+ * does have a table in its first sector, but the filesystem is on the whole disc).
  */
-static pageable struct file** KeGetMbrPartitions(struct file* disk) {
-    size_t block_size = disk->node->stat.st_blksize;
-
-    uint8_t* mem = AllocHeap(block_size);
-    if (mem == NULL) {
+export pageable struct file** KeGetPartitionsForDisk(struct file* disk, int disk_type) {
+    if (disk_type == DISKUTIL_TYPE_FLOPPY || disk_type == DISKUTIL_TYPE_OPTICAL) {
         return NULL;
     }
 
-    if (mem[0x1FE] != 0x55) {
-        FreeHeap(mem);
-        return NULL;
-    }
-    if (mem[0x1FF] != 0xAA) {
-        FreeHeap(mem);
+    uint32_t sector_size = disk->node->stat.st_blksize;
+    if (sector_size < 512 || sector_size > 4096 || (sector_size & (sector_size - 1)) != 0) {
         return NULL;
     }
 
-    struct file** partitions = AllocHeap(sizeof(struct file*) * 5);
+    /* How many sectors there are (0, meaning not known, if the size doesn't fit what a disk can say about itself). */
+    uint64_t total_sectors = 0;
+    uint32_t size_bytes = disk->node->stat.st_size;
+    if (size_bytes != 0 && size_bytes != 0xFFFFFFFFu) {
+        total_sectors = size_bytes >> stdc_trailing_zeros(sector_size);
+    }
+
+    struct part_info* found = AllocHeap(sizeof(struct part_info) * MAX_PARTITIONS_PER_DISK);
+    if (found == NULL) {
+        return NULL;
+    }
+
+    int count = 0;
+    enum part_scheme scheme;
+    int status = KeScanPartitionTable(KeReadDiskSectors, disk, sector_size, total_sectors,
+                                      found, MAX_PARTITIONS_PER_DISK, &count, &scheme);
+    if (status != 0 || scheme == PART_SCHEME_NONE) {
+        if (status != 0) {
+            KeLogPrintf("PART: couldn't read the partition table (error %d)\n", status);
+        }
+        FreeHeap(found);
+        return NULL;
+    }
+    KeLogPrintf("PART: %s partition table, %d partition(s)\n", scheme == PART_SCHEME_GPT ? "GPT" : "MBR", count);
+
+    struct file** partitions = AllocHeap(sizeof(struct file*) * (count + 1));
     if (partitions == NULL) {
-        FreeHeap(mem);
+        FreeHeap(found);
         return NULL;
     }
-    memset(partitions, 0, sizeof(struct file*) * 5);
+    memset(partitions, 0, sizeof(struct file*) * (count + 1));
 
-    int partitions_found = 0;
-    for (int i = 0; i < 4; ++i) {
-        struct file* partition = KeTryCreateMbrPartition(disk, mem, i, block_size);
+    int created = 0;
+    for (int i = 0; i < count; ++i) {
+        const struct part_info* p = &found[i];
+        struct file* partition = KeCreatePartition(
+            disk, p->first_lba * sector_size, p->sectors * sector_size,
+            i, sector_size, p->mbr_type, p->boot
+        );
         if (partition != NULL) {
-            partitions[partitions_found++] = partition;
+            partitions[created++] = partition;
         }
     }
 
-    FreeHeap(mem);
-    return partitions;
-}
-
-/*
- * Returns a null terminated array of partitions.
- */
-export pageable struct file** KeGetPartitionsForDisk(struct file* disk) {
-    struct file** partitions = KeGetMbrPartitions(disk);
-    
-    if (partitions == NULL) {
-        // check for GPT
-    }
-
+    FreeHeap(found);
     return partitions;
 }

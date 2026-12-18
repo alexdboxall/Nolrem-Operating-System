@@ -67,7 +67,7 @@ void* VmmSpecialHeapGetMemory(size_t* bytes) {
         }
         size_t pages = (*bytes + PAGE_SIZE - 1) / PAGE_SIZE;
         for (size_t i = 0; i < pages; ++i) {
-            size_t frame = KeAllocPhys(true);
+            size_t frame = KeAllocPhys();
             if (frame == 0) {
                 /* We are on the fault path, so there is nothing to wait for or fail back to. Mapping frame 0 instead
                  * would corrupt whatever lives there. */
@@ -1008,7 +1008,7 @@ retry:
             size_t frame;
             retry_enomem2:
             if (origin->is_file) {
-                frame = KeAllocPhys(true);    /* unpinned manually see later newpp->wired = 0*/
+                frame = KeAllocPhys();
             } else {
                 frame = KeAllocZeroedPhys();
             }
@@ -1041,7 +1041,7 @@ retry:
                     if (res == 0) {
                         goto retry_enomem1;
                     }
-                    /* free 'frame' here */
+                    KeDerefPhys(frame);
                     KeReleaseMutex(&origin->mtx);
                     KeDerefObject(origin);
                     KePanic(PANIC_OUT_OF_MEMORY);  /* TODO: SIGBUS / kill process */
@@ -1054,7 +1054,7 @@ retry:
             newpp->origin = origin;
             KeRefObject(origin);
             newpp->dirty = 0;
-            newpp->wired = 0;               /* manually unwire */
+            assert(newpp->wired == 0);      /* free frames have none of the VMM's state, see KeResetFrame() */
             newpp->lru = 0xFFFF;            /* fresh: don't reclaim immediately */
             KeUpdateDiscardableCount(newpp);
             KeReleaseSpinlock(&newpp->lock);
@@ -1114,6 +1114,22 @@ retry:
     }
 }
 
+/*
+ * Puts a frame's VMM state back to what a free frame has, so that whoever KeAllocPhys() gives it to next (the VMM
+ * or anyone else) finds it clean. The caller holds pp->lock and has already dealt with what the state pointed at,
+ * and goes on to drop its reference with KeDerefPhys() - this does not, as the frame can have other holders.
+ */
+static void KeResetFrame(struct phys_page* pp) {
+    assert(pp->wired == 0);             /* the VMM doesn't give up a frame that's wired */
+    pp->vp = NULL;
+    pp->chain = NULL;
+    pp->origin = NULL;
+    pp->dirty = 0;                      /* or it would come back permanently unreclaimable: FindDiscardPage() wants !dirty */
+    pp->wired = 0;
+    pp->lru = 0;
+    KeUpdateDiscardableCount(pp);       /* now has no origin, so it stops being counted */
+}
+
 struct phys_page* KeDiscardPage(void) {
     struct phys_page* pp = KeFindDiscardPage();
     if (pp == NULL) {
@@ -1155,7 +1171,8 @@ struct phys_page* KeDiscardPage(void) {
     KeUnloadOriginFromFrame(pp->origin, KeGetPhysAddr(pp));
 
     KeDerefObject(pp->origin);
-    KeFreeDiscardedPhys(pp);
+    KeResetFrame(pp);
+    KeDerefPhys(KeGetPhysAddr(pp));     /* the VMM's reference; the frame is free unless someone else holds it too */
     KeReleaseSpinlock(&pp->lock);
     return pp;
 }
@@ -1305,7 +1322,10 @@ static void KeReleaseVirtPage(struct vas* vas, size_t virt) {
              * already be loading a different frame concurrently.
              */
             KeUnloadOriginFromFrame(dead_origin, phys);
-            KeFreeDiscardedPhys(KeGetPhysPage(phys));
+            KeAcquireSpinlock(&pp->lock);
+            KeResetFrame(pp);
+            KeReleaseSpinlock(&pp->lock);
+            KeDerefPhys(phys);                /* the VMM's reference; the frame is free unless someone else holds it too */
             KeDerefObject(dead_origin);       /* the phys_page's reference */
         }
         if (node != NULL) {

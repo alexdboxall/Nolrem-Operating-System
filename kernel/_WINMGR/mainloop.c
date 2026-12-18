@@ -292,7 +292,11 @@ static void WmProcessMessage(struct msg msg) {
 }
 
 static void WmRepaintIfNeeded(struct window* win) {
-    if (WmCheckIfPaintRequired(win)) {
+    /* The application threads change a window's regions (under the lock) at any time. */
+    WmLock();
+    bool needed = WmCheckIfPaintRequired(win);
+    WmUnlock();
+    if (needed) {
         WmCallWinProc(win, (struct msg) {
             .type = WM_PAINT,
             .win = win

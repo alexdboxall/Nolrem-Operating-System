@@ -12,6 +12,8 @@
 #include <timer.h>
 #include <phys.h>
 #include <assert.h>
+#include <string.h>
+#include <mutex.h>
 
 /* How much address space each kernel stack gets. Only what is in use is backed by memory (see KeEnsureKernelStack). */
 #define KSTACK_SIZE     (1024 * 32)
@@ -116,6 +118,10 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
     if (thr == NULL) {
         return NULL;
     }
+    /* Heap memory that has been used before holds 0xCC, and not every field is set below (user_stack_base is only
+       set for threads with a user stack, so kernel threads had garbage there; last_error and the time totals were
+       never set at all). */
+    memset(thr, 0, sizeof(*thr));
     KeInitObject(thr, OBJ_THREAD);
 
 	KeRefObject(vas);
@@ -176,6 +182,13 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
     thr->saved_interrupt_enabled = true;
     thr->process = NULL;
 	KeInitStaticMutex(&thr->termination_wait_gate);
+	/*
+	 * The gate is held until the thread terminates (KeTerminateThread releases it), which is what makes
+	 * KeWaitForThreadTermination() wait. A mutex starts out free, so without this a wait on a running thread
+	 * returned at once, and the release on termination took its count below zero.
+	 * Never blocks: nobody else has seen the thread yet.
+	 */
+	KeAcquireMutex(&thr->termination_wait_gate, TIMEOUT_INFINITE);
     
     if (vas != KeGetKernelVas()) {
 		/* Set up the user stack - but we don't use it yet as all user threads start in kernel mode. */

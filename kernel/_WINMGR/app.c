@@ -155,15 +155,39 @@ static void WmCheckGenerateSynthMessages(struct app* app) {
        painting (which unlocks), so that whatever is invalidated from now on sends a new one. */
     app->synth_wake_pending = false;
 
+    /*
+     * A window that is still dirty after being sent WM_PAINT is left alone for the rest of this pass. A procedure
+     * that doesn't paint (it ignored the message, or WmBeginPaint ran out of memory, or it is one in usermode that
+     * can't be called yet) never makes it clean, and asking again straight away would keep this application from ever
+     * getting back to its messages. Only compared, never dereferenced, so a window that has gone is no problem.
+     */
+    struct window* stuck[4];
+    int num_stuck = 0;
+
     struct window* win = app->win_list_head;
     while (win) {
-        if (WmCheckIfPaintRequired(win)) {
+        bool skip = false;
+        for (int i = 0; i < num_stuck; ++i) {
+            if (stuck[i] == win) {
+                skip = true;
+            }
+        }
+        if (!skip && WmCheckIfPaintRequired(win)) {
+            KeRefObject(win);               /* it has to be there to be looked at again when the lock is back */
             WmUnlock();
             WmDispatchMessage((struct msg) {
                 .win = win,
                 .type = WM_PAINT,
             });
             WmLock();
+            if (WmCheckIfPaintRequired(win)) {
+                if (num_stuck == (int) (sizeof(stuck) / sizeof(stuck[0]))) {
+                    KeDerefObject(win);
+                    return;
+                }
+                stuck[num_stuck++] = win;
+            }
+            KeDerefObject(win);
             win = app->win_list_head;       /* Restart whole loop as we unlocked*/
             continue;
         }

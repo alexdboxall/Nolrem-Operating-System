@@ -4,6 +4,8 @@
 #include <heap.h>
 #include <string.h>
 #include <log.h>
+#include <scheduler.h>
+#include <mutex.h>
 #include <errno.h>
 #include <arch.h>
 #include "winmgr_internal.h"
@@ -56,6 +58,7 @@ struct sent_msg {
 	struct app* remote;
 };
 
+#if 0
 static int WmWaitReply(struct app* app, struct app* remote, struct sent_msg* smsg, int64_t timeout) {
     KeInitStaticMutex(&app->wait_reply_mtx);
     int res = KeAcquireMutex(&app->wait_reply_mtx, timeout);
@@ -106,6 +109,7 @@ export int WmSendMessage(struct app* app, struct msg msg, int64_t timeout) {
         return retv;
     }
 }
+#endif 
 
 export bool WmIsKernelAddress(size_t addr) {
     if (addr < ARCH_USER_AREA_BASE) return true;
@@ -233,7 +237,7 @@ static int WmAppTryGetMessage(struct app* app, struct msg* msg_out) {
 }
 
 static void WmProcessIncomingSentMessages(struct app* app) {
-    while (true) {
+    /*while (true) {
         struct msg msg;
         int res = KeGetMessage(app->incoming_sent_mbox, &msg, TIMEOUT_INSTANT);
         if (res == 0) {
@@ -247,7 +251,8 @@ static void WmProcessIncomingSentMessages(struct app* app) {
         } else {
             break;
         }
-    }
+    }*/
+    (void) app;
 }
 
 export int WmAppGetMessage(struct app* app, struct msg* msg_out, bool peek) {
@@ -259,7 +264,6 @@ export int WmAppGetMessage(struct app* app, struct msg* msg_out, bool peek) {
      * again, so anything it generated is returned straight away. WmLock is
      * held across the peek and the synth call.
      */
-go_again:
     WmLock();
     /* Not zero: that means 'blocked, waiting for a message'. Painting happens in here (in WmCheckGenerateSynthMessages),
        and an application stuck in its WM_PAINT is just as hung as one stuck anywhere else. */

@@ -24,8 +24,8 @@
 
 struct dirent {
     ino_t d_ino;
-    char d_name[256];
+    size_t d_disk;
     uint8_t d_namlen;
     uint8_t d_type;
-    size_t d_disk;
+    char d_name[246];       /* Gives struct(dirent) as 256 on 32 bit machines */
 };

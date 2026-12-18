@@ -9,7 +9,7 @@
 
 static const char set1_map_lower_norm[] = 
     "  1234567890-=  QWERTYUIOP[]  ASDFGHJKL;'` \\ZXCVBNM,./ *       "
-    "        789-456+1230.                                           ";
+    "        789-456+1230.";
 
 #define SET1_ENTER          0x1C
 #define SET1_BACKSPACE      0x0E
@@ -37,9 +37,22 @@ static void Ps2KeyboardSetLEDs(void) {
     Ps2DeviceWrite(data, false);
 }
 
+
+#if 0
 static uint8_t x86TranslateCharacter(uint8_t scancode) {
     return set1_map_lower_norm[scancode];
 }
+#else
+static inline uint8_t x86TranslateCharacter(uint8_t scancode) {
+    /* Give XLAT some love. You paid for the whole CPU, so you might as
+     * well use the whole CPU. */
+    asm("xlatb"
+        : "+a" (scancode)
+        : "b" (set1_map_lower_norm)
+        : "memory");
+    return scancode;
+}
+#endif
 
 static void x86SendKeystrokeConsole(char c) {
     KeLogPrintf("%c", c);
@@ -103,7 +116,7 @@ static void Ps2KeyboardTranslateSet1(uint8_t scancode) {
             }
             break;
         default:
-            if (scancode < strlen(set1_map_lower_norm)) {
+            if (scancode < sizeof(set1_map_lower_norm)) {
                 c = x86TranslateCharacter(scancode);
             }
         }

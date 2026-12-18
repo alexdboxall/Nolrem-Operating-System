@@ -7,6 +7,7 @@
 #include <module.h>
 #include <heap.h>
 #include <vfs.h>
+#include <cpz.h>
 #include <errno.h>
 #include <machine/x86.h>
 
@@ -161,18 +162,18 @@ static int x86ReadSymbolsFromMapping(size_t mem, size_t size, bool use_hash,
     return 0;
 }
 
-int ArchLoadSymbols(struct file* file, bool use_hash, struct module_sym_entry** out_symbols, int* out_count) {
-    size_t size = (size_t) file->node->stat.st_size;
+int ArchLoadSymbols(struct file* file, struct cpz_image* cpz, bool use_hash, struct module_sym_entry** out_symbols, int* out_count) {
+    size_t size = cpz != NULL ? KeGetCpzImageSize(cpz) : (size_t) file->node->stat.st_size;
 
     if (size < sizeof(struct Elf32_Ehdr)) {
         return ENOEXEC;
     }
 
     /*
-     * Read-only, kernel-only (flags == 0), demand-loaded from 'file' by the
+     * Read-only, kernel-only (flags == 0), demand-loaded from 'file' (decompressed, if 'cpz') by the
      * page fault handler as we touch it. Not relocated.
      */
-    void* map = KeAllocFileMemory(file, 0, size, 0, 0);
+    void* map = cpz != NULL ? KeAllocCompressedFileMemory(cpz, 0, size, 0) : KeAllocFileMemory(file, 0, size, 0, 0);
     if (map == NULL) {
         return ENOMEM;
     }

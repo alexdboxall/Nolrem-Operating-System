@@ -1,11 +1,20 @@
 #!/usr/bin/env python3
 """CPZ: compress a whole file one 4096-byte page at a time (every page independent).
 
-    python3 cpz.py compress   in  out.cpz [--no-dict] [--effort 0|1|2] [-j N]
+    python3 cpz.py compress   in  out.cpz [--no-dict] [--effort 0|1|2] [-j N] [--cache DIR] [--quiet]
     python3 cpz.py decompress in.cpz out
     python3 cpz.py selftest
 
 The input is zero padded up to a whole number of pages first; the header remembers how long it really was.
+
+Speed (none of this changes the format: any reader of the format reads every setting's output):
+    --effort 0   one pass of dictionary choosing, no local search: several times faster than 1, about 1% bigger
+    --effort 1   (default) also tries more entry sets and does a local search on the winner
+    --effort 2   searches harder still
+    -j N         encode N pages at a time (-j 0 = one per CPU core). The output is the same whatever N is.
+    --cache DIR  remember each page's result in DIR, keyed by the page, the settings and this script's own text, so a
+                 page that has been compressed before (a driver that didn't change, say) costs nothing the next time.
+                 Entries are checked by decoding them, so a damaged or stale one is just ignored.
 
 FILE FORMAT (little endian)
     0   'C' 'P' 'Z' 0x00      signature + version 0
@@ -220,11 +229,10 @@ def _nibbles(v):
 
 def _run_header(kind, count):
     """Bytes of header (prefixes + op) for a run: 'L' literal (count >= 1), 'Z' zeros or 'P' repeat (count >= 2)."""
-    if kind == 'L':
-        return len(_nibbles(count - 1))
     if kind == 'Z' and count <= ZLONG_MAX:
         return 1
-    return len(_nibbles(count - 2))
+    v = count - 1 if kind == 'L' else count - 2          # the value that is written, in 4 bit groups
+    return max(1, (v.bit_length() + 3) // 4)
 
 
 def _dict_emit(kind, count, out):
@@ -335,56 +343,76 @@ def _parse(data, refs_in, forced_in, lb, scale):
     from collections import deque
     n = len(data)
     ltiers, ztiers, ptiers = _tiers(n, 1, 16), _tiers(n, 2, ZLONG_MAX), _tiers(n, 2, 17)
-    dp = [DICT_INF] * (n + 1)
+    INF = DICT_INF
+    dp = [INF] * (n + 1)
     dp[0] = 0
     back = [None] * (n + 1)
     run = [0] * (n + 1)                            # length of the run of equal bytes ending at i
     for i in range(1, n + 1):
         run[i] = run[i - 1] + 1 if i > 1 and data[i - 1] == data[i - 2] else 1
-    lq = [deque() for _ in ltiers]                 # (dp[j] - j*scale, j): literals starting at j
-    zq = [deque() for _ in ztiers]                 # (dp[j], j): zero runs starting at j
-    pq = [deque() for _ in ptiers]                 # (dp[j], j): repeats starting at j
+    # Everything per tier is looked up once here, not once per position.
+    lq = [(deque(), t, lo, hi) for t, lo, hi in ltiers]             # (dp[j] - j*scale, j): literals starting at j
+    lq = [(q, q.append, q.pop, q.popleft, t, lo, hi) for q, t, lo, hi in lq]
+    # A run of equal bytes can only start inside the run (a start before it would cover different bytes), so the queue
+    # for zero runs / repeats is only brought up to date when the position is inside one: 'nxt' is the next start
+    # that hasn't been offered to it. Same result as offering every start at every position, with far less work.
+    zstate = [[deque(), t, lo, hi, 0] for t, lo, hi in ztiers]      # (dp[j], j): zero runs starting at j
+    pstate = [[deque(), t, lo, hi, 0] for t, lo, hi in ptiers]      # (dp[j], j): repeats starting at j
     for i in range(1, n + 1):
-        best, pick = DICT_INF, None
-        for ti, (t, lo, hi) in enumerate(ltiers):
+        best, pick = INF, None
+        lbi = lb[i]
+        iscale = i * scale
+        for q, qappend, qpop, qpopleft, t, lo, hi in lq:
             j = i - lo                             # the newest start this header size can reach
-            if j >= 0 and dp[j] < DICT_INF:
+            if j >= 0 and dp[j] < INF:
                 kv = dp[j] - j * scale
-                q = lq[ti]
                 while q and q[-1][0] >= kv:
-                    q.pop()
-                q.append((kv, j))
-            q = lq[ti]
-            left = max(i - hi, lb[i])
+                    qpop()
+                qappend((kv, j))
+            left = i - hi
+            if lbi > left:
+                left = lbi
             while q and q[0][1] < left:
-                q.popleft()
+                qpopleft()
             if q:
-                c = q[0][0] + (i + t) * scale
+                c = q[0][0] + iscale + t * scale
                 if c < best:
                     best, pick = c, ('L', q[0][1], None)
-        zero = data[i - 1] == 0
-        for tiers, queues, kind in ((ztiers, zq, 'Z'), (ptiers, pq, 'P')):
-            for ti, (t, lo, hi) in enumerate(tiers):
-                j = i - lo
-                if j >= 0 and dp[j] < DICT_INF:
-                    q = queues[ti]
-                    while q and q[-1][0] >= dp[j]:
-                        q.pop()
-                    q.append((dp[j], j))
-                if run[i] >= lo and zero == (kind == 'Z'):
-                    left = max(i - hi, lb[i], i - run[i])
-                    q = queues[ti]
-                    while q and q[0][1] < left:
-                        q.popleft()
-                    if q:
-                        c = q[0][0] + (t + (kind == 'P')) * scale
-                        if c <= best:              # on a tie prefer the run
-                            best, pick = c, (kind, q[0][1], None)
+        r = run[i]
+        if r >= 2:
+            zero = data[i - 1] == 0
+            kind = 'Z' if zero else 'P'
+            extra = 0 if zero else scale
+            for st in (zstate if zero else pstate):
+                q, t, lo, hi, nxt = st
+                if r < lo:
+                    continue
+                start = i - r                      # the first start that is in this run
+                if nxt < start:
+                    nxt = start
+                for j in range(nxt, i - lo + 1):
+                    d = dp[j]
+                    if d < INF:
+                        while q and q[-1][0] >= d:
+                            q.pop()
+                        q.append((d, j))
+                st[4] = i - lo + 1 if i - lo + 1 > nxt else nxt
+                left = i - hi
+                if lbi > left:
+                    left = lbi
+                if start > left:
+                    left = start
+                while q and q[0][1] < left:
+                    q.popleft()
+                if q:
+                    c = q[0][0] + (t * scale) + extra
+                    if c <= best:                  # on a tie prefer the run
+                        best, pick = c, (kind, q[0][1], None)
         for j, length, entry, cost in refs_in[i]:
-            if dp[j] < DICT_INF and dp[j] + cost < best:
+            if dp[j] < INF and dp[j] + cost < best:
                 best, pick = dp[j] + cost, ('R', j, entry)
         for j, length, entry in forced_in[i]:
-            if dp[j] < DICT_INF and dp[j] + (1 + length) * scale < best:
+            if dp[j] < INF and dp[j] + (1 + length) * scale < best:
                 best, pick = dp[j] + (1 + length) * scale, ('D', j, entry)
         dp[i], back[i] = best, pick
     if dp[n] >= DICT_INF:
@@ -468,6 +496,43 @@ def _without_entry(segs, entry):
         else:
             out.append((kind, a, b, e))
     return out
+
+
+def _costs_without_entries(segs):
+    """{entry: _parse_cost(_without_entry(segs, entry))} for every entry that segs defines or uses, without building a
+    covering for each one: removing an entry only changes the pieces that use it and the literals next to them, so only
+    those are looked at (the rest of the covering costs what it costs)."""
+    base = []
+    for kind, a, b, e in segs:                          # literals that touch are one literal, as _without_entry makes them
+        if kind == 'L' and base and base[-1][0] == 'L':
+            base[-1] = ('L', base[-1][1], b, None)
+        else:
+            base.append((kind, a, b, e))
+    piece = [_parse_cost([x]) for x in base]
+    total = sum(piece)
+    where = {}
+    for k, (kind, a, b, e) in enumerate(base):
+        if kind in ('D', 'R'):
+            where.setdefault(e, []).append(k)
+    result = {}
+    for e, idxs in where.items():
+        cost = total
+        k = 0
+        while k < len(idxs):
+            first = last = idxs[k]
+            k += 1
+            while k < len(idxs) and (idxs[k] == last + 1 or (idxs[k] == last + 2 and base[last + 1][0] == 'L')):
+                last = idxs[k]
+                k += 1
+            lo, hi = first, last
+            if lo > 0 and base[lo - 1][0] == 'L':       # a literal just before or after joins the new one
+                lo -= 1
+            if hi + 1 < len(base) and base[hi + 1][0] == 'L':
+                hi += 1
+            length = base[hi][2] - base[lo][1]
+            cost += length + _run_header('L', length) - sum(piece[lo:hi + 1])
+        result[e] = cost
+    return result
 
 
 def _candidates(data):
@@ -561,8 +626,8 @@ def dict_encode(data, overhead=(8, 16, 24), effort=1):
     3. Cover the page again, exactly this time: the definitions are forced, references are only allowed after the
        definition, and every cost is real. Entries nobody references are dropped and it is repeated.
     The best of the strengths in `overhead` (and of using no dictionary at all) wins.
-    4. effort >= 1: local search on the winner's entries (see _refine). effort 0 skips it (about 20x faster, a few
-       percent bigger); effort 2 searches harder.
+    4. effort >= 1: local search on the winner's entries (see _refine). effort 0 skips it, and only tries the first
+       strength in `overhead` (several times faster, a fraction of a percent bigger); effort 2 searches harder.
     """
     data = bytes(data)
     n = len(data)
@@ -576,7 +641,7 @@ def dict_encode(data, overhead=(8, 16, 24), effort=1):
     best_chosen = None
     cands = _candidates(data)
     if cands:
-        for k in overhead:
+        for k in (overhead if effort >= 1 else overhead[:1]):
             refs_in = [[] for _ in range(n + 1)]
             for s, (ps, count) in cands.items():
                 c = S + -(-k * S // count)                       # the byte, plus this entry's share of its overhead
@@ -601,7 +666,8 @@ def dict_encode(data, overhead=(8, 16, 24), effort=1):
                     used = {s for kind, a, b, s in segs if kind == 'R'}
                     dead = [s for s in chosen if s not in used]
                     if not dead:                                 # none unused: drop any that don't pay for themselves
-                        dead = [s for s in chosen if _parse_cost(_without_entry(segs, s)) <= cost]
+                        without = _costs_without_entries(segs)
+                        dead = [s for s in chosen if without[s] <= cost]
                     if not dead:
                         stream = _stream(data, segs)
                         assert len(stream) == cost, 'encoder cost bookkeeping is inconsistent'
@@ -648,14 +714,74 @@ def _page_task(args):
     return choose_page_mode(page, use_dict, effort)
 
 
-def pack(data, use_dict=True, effort=1, jobs=1):
+def _cache_key(page, use_dict, effort):
+    import hashlib
+    global _SELF_HASH
+    if _SELF_HASH is None:                    # any change to this file (the encoder included) starts a new set of entries
+        with open(__file__, 'rb') as f:
+            _SELF_HASH = hashlib.sha1(f.read()).digest()
+    return hashlib.sha1(_SELF_HASH + bytes((use_dict, effort)) + page).hexdigest()
+
+
+_SELF_HASH = None
+
+
+def _cache_load(cache, page, use_dict, effort):
+    """The (type, stored bytes) saved for this page, or None. Never trusts the file: what it holds must decode to the page."""
+    import os
+    try:
+        with open(os.path.join(cache, _cache_key(page, use_dict, effort)), 'rb') as f:
+            blob = f.read()
+    except OSError:
+        return None
+    if not blob:
+        return None
+    t, body = blob[0], blob[1:]
+    try:
+        if t == T_RAW and not body:
+            return (T_RAW, page)
+        if t == T_COMP and len(body) < RAW_LIMIT and decode(body, 0, PAGE) == (page, len(body)):
+            return (T_COMP, body)
+        if t == T_DICT and use_dict and len(body) < RAW_LIMIT and dict_decode(body, 0, PAGE) == (page, len(body)):
+            return (T_DICT, body)
+    except ValueError:
+        pass
+    return None
+
+
+def _cache_store(cache, page, use_dict, effort, result):
+    import os
+    t, body = result
+    try:
+        os.makedirs(cache, exist_ok=True)
+        path = os.path.join(cache, _cache_key(page, use_dict, effort))
+        tmp = f'{path}.{os.getpid()}.tmp'
+        with open(tmp, 'wb') as f:
+            f.write(bytes((t,)) + (b'' if t == T_RAW else body))
+        os.replace(tmp, path)                  # whole file or nothing, so another build running at once is fine
+    except OSError:
+        pass                                   # a cache that can't be written is just not a cache
+
+
+def pack(data, use_dict=True, effort=1, jobs=1, cache=None):
     """Returns (cpz_bytes, [(type, stored_length), ...]). Pages are independent, so `jobs` > 1 encodes that many at a time
-    (the output is identical whatever `jobs` is)."""
+    (0 = one per CPU core; the output is identical whatever `jobs` is). `cache` is a directory that remembers
+    what each page came to (see the top of this file); the output is identical with or without it."""
     data = bytes(data)
     npages = _page_count(len(data))
     padded = data + bytes(npages * PAGE - len(data))
     pages = [padded[i * PAGE:(i + 1) * PAGE] for i in range(npages)]
     todo = [i for i, pg in enumerate(pages) if pg.count(0) != PAGE]
+    done = {}
+    if cache:
+        for i in list(todo):
+            hit = _cache_load(cache, pages[i], use_dict, effort)
+            if hit is not None:
+                done[i] = hit
+        todo = [i for i in todo if i not in done]
+    if jobs <= 0:
+        import os
+        jobs = os.cpu_count() or 1
     work = [(pages[i], use_dict, effort) for i in todo]
     if jobs > 1 and len(work) > 1:
         import multiprocessing
@@ -663,7 +789,10 @@ def pack(data, use_dict=True, effort=1, jobs=1):
             results = pool.map(_page_task, work, chunksize=1)
     else:
         results = [_page_task(w) for w in work]
-    done = dict(zip(todo, results))
+    for i, r in zip(todo, results):
+        done[i] = r
+        if cache:
+            _cache_store(cache, pages[i], use_dict, effort, r)
     pieces = [done.get(i, (T_ZERO, b'')) for i in range(npages)]
     pos = HEADER_SIZE + 4 * (npages + 1)                      # data starts after the table + end marker
     table = bytearray()
@@ -730,13 +859,14 @@ def unpack(blob, trim=False):
 TYPE_NAMES = {T_RAW: 'uncompressed', T_DICT: 'dictionary', T_ZERO: 'zero', T_COMP: 'RLE'}
 
 
-def report(src_len, out, info):
-    print(f'{"page":>4}  {"type":<12} {"offset":>7} {"stored":>7}')
-    pos = HEADER_SIZE + 4 * (len(info) + 1)
-    for i, (t, n) in enumerate(info):
-        print(f'{i:>4}  {TYPE_NAMES[t]:<12} {pos:>7} {n:>7}')
-        pos += n
-    print(f'{"end":>4}  {"end marker":<12} {pos:>7}')
+def report(src_len, out, info, quiet=False):
+    if not quiet:
+        print(f'{"page":>4}  {"type":<12} {"offset":>7} {"stored":>7}')
+        pos = HEADER_SIZE + 4 * (len(info) + 1)
+        for i, (t, n) in enumerate(info):
+            print(f'{i:>4}  {TYPE_NAMES[t]:<12} {pos:>7} {n:>7}')
+            pos += n
+        print(f'{"end":>4}  {"end marker":<12} {pos:>7}')
     padded = len(info) * PAGE
     print(f'original {src_len} bytes, zero padded to {padded} ({len(info)} pages), '
           f'compressed file {len(out)} bytes ({100 * len(out) / max(src_len, 1):.1f}% of original)')
@@ -855,6 +985,7 @@ def selftest():
     print('ok: 65535-page limit enforced')
     selftest_tail()
     selftest_dictionary()
+    selftest_speed()
 
 
 def selftest_tail():
@@ -1160,11 +1291,72 @@ def selftest_dictionary():
     print('ok: 3 bit types, 29 bit offsets')
 
 
+def selftest_speed():
+    """The speed-ups change how long it takes, never what comes out (the cache and -j) or only how small it is (effort)."""
+    import random, tempfile, os, shutil
+    rng = random.Random(99)
+    ms = [bytes(rng.randint(0, 255) for _ in range(rng.randint(2, 17))) for _ in range(30)]
+    pages = [b''.join(rng.choice(ms) if rng.random() < .8 else bytes(rng.randint(1, 30)) for _ in range(600))[:PAGE] for _ in range(5)]
+    data = bytes(PAGE) + b''.join(pages) + bytes(rng.randint(1, 255) for _ in range(PAGE))
+    plain = {e: pack(data, effort=e) for e in (0, 1)}
+    assert all(unpack(b) == data for b, _ in plain.values())
+    assert len(plain[1][0]) <= len(plain[0][0])
+    cache = tempfile.mkdtemp()
+    try:
+        for e in (0, 1):
+            first = pack(data, effort=e, cache=cache)
+            again = pack(data, effort=e, cache=cache)                 # all from the cache this time
+            assert first == again == plain[e], e
+        assert pack(data, effort=0, jobs=2, cache=cache)[0] == plain[0][0]
+        assert pack(data, effort=0, jobs=0)[0] == plain[0][0]
+        entries = sorted(os.listdir(cache))
+        assert entries and not [e for e in entries if e.endswith('.tmp')]
+        for name in entries:                                           # break every entry in a different way
+            path = os.path.join(cache, name)
+            body = open(path, 'rb').read()
+            k = rng.randint(0, 3)
+            open(path, 'wb').write(b'' if k == 0 else body[:-1] if k == 1 else bytes((body[0] ^ 1,)) + body[1:] if k == 2 else body[:1] + bytes((body[1] ^ 0x40,)) + body[2:] if len(body) > 1 else b'\x07')
+        assert pack(data, effort=0, cache=cache)[0] == plain[0][0]    # nothing broken is believed
+        assert pack(data, use_dict=False, cache=cache)[0] == pack(data, use_dict=False)[0]   # other settings, other entries
+    finally:
+        shutil.rmtree(cache)
+    # removing an entry's cost is worked out locally; it has to be what rebuilding the covering would say
+    checked = 0
+    for page in pages:
+        cands = _candidates(page)
+        refs = [[] for _ in range(PAGE + 1)]
+        for st, (ps, c) in cands.items():
+            for q in ps:
+                refs[q + len(st)].append((q, len(st), st, 8 + -(-128 // c)))
+        nf, nlb = _no_forced(PAGE)
+        guess, _ = _parse(page, refs, nf, nlb, 8)
+        chosen = {}
+        for kind, a, b, st in guess:
+            if kind == 'R':
+                chosen.setdefault(st, a)
+        if not chosen:
+            continue
+        segs, cost = _evaluate(page, cands, chosen)
+        for st, c in _costs_without_entries(segs).items():
+            assert c == _parse_cost(_without_entry(segs, st)), 'cost without an entry differs from rebuilding'
+            checked += 1
+    assert checked
+    print(f'ok: page cache (hit, damaged entries ignored, per-setting), -j 0/2 same output, {checked} entry removals priced the same as rebuilding')
+
+
 if __name__ == '__main__':
     args = sys.argv[1:]
     use_dict = '--no-dict' not in args
     args = [a for a in args if a != '--no-dict']
-    effort, jobs = 1, 1
+    quiet = '--quiet' in args or '-q' in args
+    args = [a for a in args if a not in ('--quiet', '-q')]
+    effort, jobs, cache = 1, 1, None
+    if '--cache' in args:
+        k = args.index('--cache')
+        if k + 1 >= len(args):
+            sys.exit('error: --cache needs a folder')
+        cache = args[k + 1]
+        del args[k:k + 2]
     for flag in ('--effort', '-j'):
         if flag in args:
             k = args.index(flag)
@@ -1174,21 +1366,21 @@ if __name__ == '__main__':
                 sys.exit(f'error: {flag} needs a number')
             effort, jobs = (val, jobs) if flag == '--effort' else (effort, val)
             del args[k:k + 2]
-    if effort not in (0, 1, 2) or jobs < 1:
-        sys.exit('error: --effort is 0, 1 or 2 and -j is at least 1')
+    if effort not in (0, 1, 2) or jobs < 0:
+        sys.exit('error: --effort is 0, 1 or 2 and -j is 0 (every core) or more')
     if args == ['selftest']:
         selftest()
     elif len(args) == 3 and args[0] == 'compress':
         src = open(args[1], 'rb').read()
         try:
-            out, info = pack(src, use_dict=use_dict, effort=effort, jobs=jobs)
+            out, info = pack(src, use_dict=use_dict, effort=effort, jobs=jobs, cache=cache)
             back = unpack(out)                                   # never write what we can't read back
         except ValueError as e:
             sys.exit(f'error: {e}')
         assert back[:len(src)] == src and not any(back[len(src):]) and unpack(out, trim=True) == src, 'round trip failed'
         open(args[2], 'wb').write(out)
         print(f'{args[1]} -> {args[2]}')
-        report(len(src), out, info)
+        report(len(src), out, info, quiet)
     elif len(args) == 3 and args[0] == 'decompress':
         try:
             out = unpack(open(args[1], 'rb').read(), trim=True)

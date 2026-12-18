@@ -5,6 +5,7 @@
 #include <obj.h>
 
 struct file;
+struct cpz_image;
 struct vas;
 struct page_origin;
 struct virt_loader;
@@ -99,6 +100,8 @@ struct module_reloc_entry {
 #define MODSEG_READ     1
 #define MODSEG_WRITE    2
 #define MODSEG_EXEC     4
+#define MODSEG_PAGEABLE 8       /* may be paged out. Without it, a segment in the kernel's address space is read in and
+                                   pinned when the module is opened (so it can be used where a page fault can't be served) */
 
 struct module_segment {
     size_t vaddr;
@@ -125,6 +128,8 @@ struct module {
 
     size_t image_size;          // the address space an instance takes up, whole pages
     struct file* file;          // what the pages of an instance are loaded (and relocated) from
+    struct cpz_image* cpz;      // if that is CPZ compressed (see cpz.h): the image of it, and every file offset in
+                                // `segments` is in the decompressed image. NULL for a plain file. Held for the module's life.
     bool builtin;               // the kernel: it is where it is, and there is only one instance of it
 
     /* Both protected by the module lock. */

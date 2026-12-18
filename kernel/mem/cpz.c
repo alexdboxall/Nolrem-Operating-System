@@ -180,8 +180,38 @@ static int KeCpzReadFile(struct file* file, size_t offset, void* buf, size_t len
     return res;
 }
 
+/*
+ * Disks only read whole sectors, and the filesystem has no cache of file data: a read that starts or ends partway
+ * through a sector costs a request of its own for that sector, besides the one for the sectors in between. A stored
+ * page (or stream) isn't on a sector boundary, so read it with the aligned blocks that hold it, in a single request,
+ * and take what is wanted out of that. (A floppy that is asked for things one at a time can spend most of a turn
+ * waiting for each, and the sectors of one page are all in one place.)
+ *
+ * Returns 0 and a heap buffer ('*buf', to FreeHeap) with the bytes at '*at' in it, or an error: ENOMEM if there was
+ * no memory (the caller can fall back to a plain read), or the read's.
+ */
+#define CPZ_READ_ALIGN      512
+
+static int KeCpzReadAligned(struct file* file, size_t offset, size_t len, uint8_t** buf, size_t* at) {
+    size_t start = offset & ~(size_t) (CPZ_READ_ALIGN - 1);
+    size_t end = (offset + len + CPZ_READ_ALIGN - 1) & ~(size_t) (CPZ_READ_ALIGN - 1);
+    uint8_t* mem = AllocHeap(end - start);
+    if (mem == NULL) {
+        return ENOMEM;
+    }
+    memset(mem, 0, end - start);        /* a read that runs off the end of the file leaves the rest as it was */
+    int res = KeCpzReadFile(file, start, mem, end - start);
+    if (res != 0) {
+        FreeHeap(mem);
+        return res;
+    }
+    *buf = mem;
+    *at = offset - start;
+    return 0;
+}
+
 /* ========================================================================
- * Decoding. A page is expanded directly into its frame; nothing is allocated.
+ * Decoding. A page is expanded directly into its frame.
  * ====================================================================== */
 
 /* The compressed stream of one page, read from the file a window at a time. */
@@ -190,7 +220,9 @@ struct cpz_in {
     size_t next;                /* file offset of the next stream byte that has not been read from the file yet */
     size_t left;                /* stream bytes not yet read from the file */
     size_t pos, end;            /* win[pos..end) has been read from the file but not consumed */
-    uint8_t win[CPZ_WINDOW];
+    uint8_t* win;               /* where the stream is read to: small[], or a buffer the size of the whole stream */
+    size_t cap;                 /* how much of it a read may fill */
+    uint8_t small[CPZ_WINDOW];
 };
 
 static void KeInInit(struct cpz_in* in, struct file* file, size_t offset, size_t length) {
@@ -198,10 +230,12 @@ static void KeInInit(struct cpz_in* in, struct file* file, size_t offset, size_t
     in->next = offset;
     in->left = length;
     in->pos = in->end = 0;
+    in->win = in->small;
+    in->cap = CPZ_WINDOW;
 }
 
 static int KeInRefill(struct cpz_in* in) {
-    size_t n = in->left < CPZ_WINDOW ? in->left : CPZ_WINDOW;
+    size_t n = in->left < in->cap ? in->left : in->cap;
     if (n == 0) {
         return EIO;             /* the stream ended before the page was complete */
     }
@@ -230,7 +264,7 @@ static int KeInByte(struct cpz_in* in, uint8_t* byte) {
 static int KeInCopy(struct cpz_in* in, uint8_t* dst, size_t n) {
     while (n > 0) {
         if (in->pos == in->end) {
-            if (n >= CPZ_WINDOW && in->left >= n) {
+            if (n >= in->cap && in->left >= n) {
                 int res = KeCpzReadFile(in->file, in->next, dst, n);      /* a long run: straight into the frame */
                 if (res != 0) return res;
                 in->next += n;
@@ -393,7 +427,31 @@ static int KeCpzDecodeDict(struct cpz_in* in, uint8_t out[CPZ_PAGE_SIZE]) {
 static int KeCpzDecodePage(struct file* file, const struct cpz_page* page, uint8_t out[CPZ_PAGE_SIZE]) {
     struct cpz_in in;
     KeInInit(&in, file, page->offset, page->length);
-    return page->type == CPZ_PAGE_DICT ? KeCpzDecodeDict(&in, out) : KeCpzDecodeRle(&in, out);
+
+    /*
+     * The whole stream is read with ONE request (see KeCpzReadAligned), not through the small window: a page's stream
+     * is 10 or more windows long, and each of those is a request for the sector it is in, which on a floppy is
+     * slow enough to be the whole boot. If there is no memory for it the small window still works, just slowly.
+     */
+    uint8_t* whole = NULL;
+    if (page->length > CPZ_WINDOW && page->length <= CPZ_PAGE_SIZE) {
+        size_t at;
+        int res = KeCpzReadAligned(file, page->offset, page->length, &whole, &at);
+        if (res == 0) {
+            in.win = whole;
+            in.pos = at;
+            in.end = at + page->length;
+            in.left = 0;
+            in.cap = in.end;
+        } else if (res != ENOMEM) {
+            return res;
+        }
+    }
+    int res = page->type == CPZ_PAGE_DICT ? KeCpzDecodeDict(&in, out) : KeCpzDecodeRle(&in, out);
+    if (whole != NULL) {
+        FreeHeap(whole);
+    }
+    return res;
 }
 
 /* ========================================================================
@@ -419,27 +477,42 @@ export pageable int KeCheckCpzSignature(struct file* file, bool* is_cpz) {
     return 0;
 }
 
-export pageable struct cpz_image* KeOpenCpzImage(struct file* file) {
+/*
+ * Opens a file that might be CPZ with one request for everything that is at the start of it. Sets *is_cpz to whether it
+ * has the signature, and when it has, makes the image: returns 0 and it in *out, or EINVAL if what follows isn't sound,
+ * ENOMEM, or the read's error.
+ */
+#define CPZ_HEAD_BYTES      CPZ_READ_ALIGN
+#define CPZ_HEAD_ENTRIES    ((CPZ_HEAD_BYTES - CPZ_HEADER_SIZE) / sizeof(uint32_t))
+
+static pageable int KeCpzOpen(struct file* file, bool* is_cpz, struct cpz_image** out) {
+    *is_cpz = false;
+    *out = NULL;
     if (file == NULL) {
-        return NULL;
+        return EINVAL;
     }
     KeEnsureKernelStack(2048);
 
-    uint8_t header[CPZ_HEADER_SIZE];
-    memset(header, 0, sizeof(header));
-    if (KeCpzReadFile(file, 0, header, sizeof(header)) != 0) {
-        return NULL;
+    uint8_t head[CPZ_HEAD_BYTES];       /* the header, and the table too if it is short (it is 4 bytes a page) */
+    memset(head, 0, sizeof(head));
+    int res = KeCpzReadFile(file, 0, head, sizeof(head));
+    if (res != 0) {
+        return res;
     }
+    if (head[0] != 'C' || head[1] != 'P' || head[2] != 'Z') {
+        return 0;
+    }
+    *is_cpz = true;
 
     size_t pages, size;
-    if (KeCpzParseHeader(header, &pages, &size) != 0) {
-        return NULL;
+    if (KeCpzParseHeader(head, &pages, &size) != 0) {
+        return EINVAL;
     }
 
     size_t table_bytes = KeCpzTableBytes(pages);
     struct cpz_image* img = AllocHeap(sizeof(*img) + table_bytes);
     if (img == NULL) {
-        return NULL;
+        return ENOMEM;
     }
     KeInitObject(img, OBJ_CPZ_INST);
     KeRefObject(file);
@@ -448,23 +521,96 @@ export pageable struct cpz_image* KeOpenCpzImage(struct file* file) {
     img->size = size;
     memset(img->table, 0, table_bytes);
 
-    if (KeCpzReadFile(file, CPZ_HEADER_SIZE, img->table, table_bytes) != 0) {
-        KeDerefObject(img);
-        return NULL;
+    size_t in_head = table_bytes < sizeof(head) - CPZ_HEADER_SIZE ? table_bytes : sizeof(head) - CPZ_HEADER_SIZE;
+    memcpy(img->table, head + CPZ_HEADER_SIZE, in_head);
+    if (in_head < table_bytes) {        /* a long table: the rest, from the next block boundary on */
+        res = KeCpzReadFile(file, sizeof(head), (uint8_t*) img->table + in_head, table_bytes - in_head);
+        if (res != 0) {
+            KeDerefObject(img);
+            return res;
+        }
     }
     KeCpzLoadTable(img->table, pages);
 
     /* A truncated file reads back as zeros, which fails this (no end marker). */
     if (KeCpzValidateTable(img->table, pages) != 0) {
         KeDerefObject(img);
-        return NULL;
+        return EINVAL;
     }
-    return img;
+    *out = img;
+    return 0;
+}
+
+export pageable struct cpz_image* KeOpenCpzImage(struct file* file) {
+    bool is_cpz;
+    struct cpz_image* img;
+    return KeCpzOpen(file, &is_cpz, &img) == 0 ? img : NULL;
+}
+
+export pageable int KeOpenCpzImageIfCpz(struct file* file, struct cpz_image** out) {
+    bool is_cpz;
+    int res = KeCpzOpen(file, &is_cpz, out);
+    if (res == 0 && !is_cpz) {
+        *out = NULL;
+    }
+    return res;
 }
 
 /* The size of the original file. (Mapping it gives zeros from there to the end of the last page, like any file.) */
 export size_t KeGetCpzImageSize(struct cpz_image* image) {
     return image->size;
+}
+
+/*
+ * Expands page 'index' of the decompressed image into 'out' (CPZ_PAGE_SIZE bytes, all of which are written: it starts
+ * as zeros whatever the type, and is left as zeros if this fails). The compressed bytes are read from 'file'.
+ *
+ * May block. Allocates nothing.
+ */
+static int KeCpzReadPage(struct cpz_image* img, struct file* file, size_t index, uint8_t* out) {
+    struct cpz_page page;
+    int res = KeCpzGetPage(img->table, img->pages, index, &page);
+    if (res != 0) {
+        memset(out, 0, CPZ_PAGE_SIZE);
+        return res;
+    }
+
+    /* Whatever the type, the page starts as zeros: a zero page is done, and the decoders and a short read rely on it. */
+    memset(out, 0, CPZ_PAGE_SIZE);
+
+    switch (page.type) {
+    case CPZ_PAGE_ZERO:
+        res = 0;
+        break;
+
+    case CPZ_PAGE_RAW: {
+        uint8_t* whole;
+        size_t at;
+        res = KeCpzReadAligned(file, page.offset, CPZ_PAGE_SIZE, &whole, &at);
+        if (res == 0) {
+            memcpy(out, whole + at, CPZ_PAGE_SIZE);
+            FreeHeap(whole);
+        } else if (res == ENOMEM) {
+            res = KeCpzReadFile(file, page.offset, out, CPZ_PAGE_SIZE);
+        }
+        break;
+    }
+
+    case CPZ_PAGE_RLE:
+    case CPZ_PAGE_DICT:
+        KeEnsureKernelStack(2048);
+        res = KeCpzDecodePage(file, &page, out);
+        break;
+
+    default:
+        res = EINVAL;
+        break;
+    }
+
+    if (res != 0) {
+        memset(out, 0, CPZ_PAGE_SIZE);      /* don't leave half a page of somebody's data in a frame we hand back */
+    }
+    return res;
 }
 
 /*
@@ -482,44 +628,61 @@ static int KeCpzReload(size_t frame, struct virt_loader* vr, struct page_origin*
         return EINVAL;
     }
 
-    struct cpz_page page;
-    int res = KeCpzGetPage(img->table, img->pages, po->file_offset / PAGE_SIZE, &page);
-    if (res != 0) {
-        return res;
-    }
-
     uint8_t* out = VmmMapFrame(frame);
     if (out == NULL) {
         return ENOMEM;
     }
-
-    /* Whatever the type, the page starts as zeros: a zero page is done, and the decoders and a short read rely on it. */
-    memset(out, 0, PAGE_SIZE);
-
-    switch (page.type) {
-    case CPZ_PAGE_ZERO:
-        res = 0;
-        break;
-
-    case CPZ_PAGE_RAW:
-        res = KeCpzReadFile(po->file, page.offset, out, PAGE_SIZE);
-        break;
-
-    case CPZ_PAGE_RLE:
-    case CPZ_PAGE_DICT:
-        KeEnsureKernelStack(2048);
-        res = KeCpzDecodePage(po->file, &page, out);
-        break;
-
-    default:
-        res = EINVAL;
-        break;
-    }
-
-    if (res != 0) {
-        memset(out, 0, PAGE_SIZE);      /* don't leave half a page of somebody's data in a frame we hand back */
-    }
+    int res = KeCpzReadPage(img, po->file, po->file_offset / PAGE_SIZE, out);
     VmmUnmapFrame(out);
+    return res;
+}
+
+/*
+ * For a custom loader that is built on an image (the module loader's, which has to relocate what it reads). Expands
+ * page 'index' of the decompressed image into 'out', which is PAGE_SIZE bytes. Same rules as the reload_func above.
+ */
+export int KeReadCpzImagePage(struct cpz_image* image, size_t index, void* out) {
+    if (image == NULL || out == NULL) {
+        return EINVAL;
+    }
+    return KeCpzReadPage(image, image->file, index, out);
+}
+
+/*
+ * Reads 'len' bytes at 'offset' in the DECOMPRESSED image into 'buf', for anything that isn't a whole page. What is
+ * past the end of the image reads as zeros. Allocates a page to expand into, so don't use it where that can't be had.
+ */
+export int KeReadCpzImageBytes(struct cpz_image* image, size_t offset, void* buf, size_t len) {
+    if (image == NULL || (buf == NULL && len != 0)) {
+        return EINVAL;
+    }
+    memset(buf, 0, len);
+    if (len == 0) {
+        return 0;
+    }
+    uint8_t* page = AllocHeap(CPZ_PAGE_SIZE);
+    if (page == NULL) {
+        return ENOMEM;
+    }
+
+    int res = 0;
+    uint8_t* dst = buf;
+    while (len > 0 && offset < (size_t) image->pages * CPZ_PAGE_SIZE) {
+        size_t within = offset % CPZ_PAGE_SIZE;
+        size_t chunk = CPZ_PAGE_SIZE - within;
+        if (chunk > len) {
+            chunk = len;
+        }
+        res = KeCpzReadPage(image, image->file, offset / CPZ_PAGE_SIZE, page);
+        if (res != 0) {
+            break;
+        }
+        memcpy(dst, page + within, chunk);
+        dst += chunk;
+        offset += chunk;
+        len -= chunk;
+    }
+    FreeHeap(page);
     return res;
 }
 

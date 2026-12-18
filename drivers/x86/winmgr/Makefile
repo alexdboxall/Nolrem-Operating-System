@@ -1,0 +1,54 @@
+# WINMGR.SYS: the window manager (windows, messages, the desktop, applications). The kernel loads it after CLIPDRAW,
+# and calls its InitDriver() and then its WmMainloop().
+# Built by the top level Makefile ('make drivers'), which copies this folder to build/drvsrc/drivers/winmgr and runs
+# 'make build' in it, so the paths below are relative to that.
+#
+# Every .c (and .s) below here is part of the driver. (The headers are in the kernel's _WINMGR folder.)
+
+DRIVER_NAME = WINMGR.SYS
+
+# What this module is called to others, and what it needs (the loader finds a dependency by this name, which is the
+# name of the file without its extension). The kernel is always there, so it is not listed.
+MODULE_NAME = WINMGR
+NEEDS = CLIPDRAW
+
+CC = /Users/alex/Desktop/TOS/toolchain/output/bin/i386-elf-gcc
+AS = nasm
+STRIP = /Users/alex/Desktop/TOS/toolchain/output/bin/i386-elf-strip
+FAKE_CROSS_COMPILER = -m32 -march=i486 -I"." -I"../../../source/include" -I"../../../source" -I"../../../../common"
+
+# -fvisibility=internal: only what is marked 'export' can be found by anyone else (that is InitDriver()).
+COMPILE_FLAGS = -fvisibility=internal -c -Os -fomit-frame-pointer -fno-strict-aliasing -fno-asynchronous-unwind-tables -fno-pic -fno-stack-protector -fcf-protection=none -DCOMPILE_KERNEL -Wall -Wextra -Wpedantic -Werror -Wcast-align=strict -Wpointer-arith -fmax-errors=5 -std=gnu2x -ffreestanding $(FAKE_CROSS_COMPILER)
+
+# The entry point is InitDriver(). The linker script is the same one that the other drivers use.
+LINK_FLAGS = -m32 -Wl,-Map=driver.map -Wl,-shared -Wl,-e,InitDriver -Wl,-soname,$(MODULE_NAME) -Wl,--build-id=none -Wl,-z,notext -Wl,-z,noexecstack -g -shared -nostartfiles -nostdlib -lgcc
+
+CSOURCES = $(filter-out test/%, $(wildcard *.c) $(wildcard */*.c) $(wildcard */*/*.c) $(wildcard */*/*/*.c))
+COBJECTS = $(patsubst %.c, %.o, $(CSOURCES))
+ASMOBJECTS = $(patsubst %.s, %.oo, $(wildcard *.s) $(wildcard */*.s) $(wildcard */*/*.s) $(wildcard */*/*/*.s))
+
+NEEDED_STUBS = $(patsubst %, lib%.so, $(NEEDS))
+
+build: $(COBJECTS) $(ASMOBJECTS) $(NEEDED_STUBS)
+	$(CC) -T ../../../source/machine/driver.ld -o $(DRIVER_NAME) $(COBJECTS) $(ASMOBJECTS) -Wl,--no-as-needed $(patsubst %, ./%, $(NEEDED_STUBS)) $(LINK_FLAGS) $(LINKER_STRIP)
+	objdump -drwC -Mintel $(DRIVER_NAME) >> disassembly.txt
+# The linker makes the internal symbols local, which are still in .symtab, and the kernel reads that to find what a
+# driver has (for every symbol that isn't hidden). So this leaves only what is exported.
+	$(STRIP) --discard-all $(DRIVER_NAME)
+	cp $(DRIVER_NAME) ../../../output/drivers
+
+# A module that uses another one is linked against an empty shared object with that module's name, which does nothing
+# except make the linker write "needs CLIPDRAW" in the file. (Linking against the real file would make the linker
+# route calls through a PLT, and the kernel only relocates what is in .rel.dyn.) The symbols that it uses stay
+# undefined, and are found in the module when it is loaded, as the kernel's are.
+lib%.so:
+	echo "" | $(CC) -x c -m32 -c -o stub_$*.o -
+	$(CC) -m32 -shared -nostdlib -nostartfiles -Wl,-shared -Wl,-z,notext -Wl,-soname,$* -o $@ stub_$*.o
+
+%.o: %.c
+	$(CC) $(CPPDEFINES) $(COMPILE_FLAGS) $^ -o $@
+	rm $^
+
+%.oo: %.s
+	$(AS) -felf32 $^ -o $@
+	rm $^

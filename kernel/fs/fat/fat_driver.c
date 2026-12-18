@@ -95,7 +95,7 @@ pageable int FatStartDriver(struct fat* fat) {
         return ENOMEM;
     }
 
-    if (KeCreateThreadEx(KeGetKernelVas(), FatDriverThread, fat, 4096) == NULL) {
+    if (KeCreateThread(KeGetKernelVas(), FatDriverThread, fat) == NULL) {
         /* Without the thread nothing queued would ever be handled, and every waiter would hang. */
         KeDerefObject(fat->msgbox);
         KeDerefObject(fat->write_lock);

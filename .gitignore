@@ -4,3 +4,4 @@ toolchain/archives/
 toolchain/build/
 toolchain/source/
 toolchain/output/
+.cpzcache/

@@ -17,6 +17,7 @@
 #include <aio.h>
 #include <transfer.h>
 #include <assert.h>
+#include <cpz.h>
 
 /*
  * See module.h for what a module and an instance are.
@@ -64,6 +65,7 @@ static void KeCleanupModule(void* _mod) {
     if (mod->relocs != NULL)        FreeHeap(mod->relocs);
     if (mod->segments != NULL)      FreeHeap(mod->segments);
     if (mod->dependencies != NULL)  FreeHeap(mod->dependencies);
+    if (mod->cpz != NULL)           KeDerefObject(mod->cpz);        /* (it has its own reference on the file) */
     if (mod->file != NULL)          KeDerefObject(mod->file);
     if (mod->path != NULL)          FreeHeap(mod->path);
     if (mod->module_name != NULL)   FreeHeap(mod->module_name);
@@ -285,6 +287,14 @@ static int KeReadFileBytes(struct file* file, size_t offset, void* buffer, size_
     return res;
 }
 
+/* `bytes` bytes at `offset` in what the module is made of: the file, or the decompressed image if it is CPZ. */
+static int KeReadModuleBytes(struct module* mod, size_t offset, void* buffer, size_t bytes) {
+    if (mod->cpz != NULL) {
+        return KeReadCpzImageBytes(mod->cpz, offset, buffer, bytes);
+    }
+    return KeReadFileBytes(mod->file, offset, buffer, bytes);
+}
+
 /* What the file has at `vaddr` (in the image), `bytes` of it, which is all in one segment. Past what is in the file, it is zeroes. */
 static int KeReadImageBytes(struct module* mod, size_t vaddr, uint8_t* buffer, size_t bytes) {
     memset(buffer, 0, bytes);
@@ -301,7 +311,7 @@ static int KeReadImageBytes(struct module* mod, size_t vaddr, uint8_t* buffer, s
         if (from_file > bytes) {
             from_file = bytes;
         }
-        return KeReadFileBytes(mod->file, seg->file_offset + seg_offset, buffer, from_file);
+        return KeReadModuleBytes(mod, seg->file_offset + seg_offset, buffer, from_file);
     }
     return 0;
 }
@@ -392,7 +402,18 @@ export int KeRelocatableReload(size_t frame, struct virt_loader* vr, struct page
         to = page_vaddr + PAGE_SIZE;
     }
     int res = 0;
-    if (from < to) {
+    if (from < to && inst->mod->cpz != NULL) {
+        /*
+         * The page is the image's page that holds those bytes (KeCreateModuleFromFile() has checked that the
+         * file offsets line up with the addresses), so it is expanded straight into the frame, and then what isn't
+         * this segment's (the end of the segment before, the start of the one after) is cleared again.
+         */
+        res = KeReadCpzImagePage(inst->mod->cpz, (seg->file_offset + (from - seg->vaddr)) / PAGE_SIZE, page);
+        if (res == 0) {
+            memset(page, 0, from - page_vaddr);
+            memset(page + (to - page_vaddr), 0, PAGE_SIZE - (to - page_vaddr));
+        }
+    } else if (from < to) {
         res = KeReadFileBytes(po->file, seg->file_offset + (from - seg->vaddr), page + (from - page_vaddr), to - from);
     }
     if (res == 0) {
@@ -444,7 +465,30 @@ static int KeCreateSegmentOrigins(struct module_instance* inst) {
     return 0;
 }
 
-/* Makes the pages of the image exist in `vas` (they are loaded as they are used). The address space has to be reserved. */
+/*
+ * What is not marked pageable (see driver.ld) is locked, which means that it is read in and pinned as soon as the
+ * instance is mapped, and is not let go until it is unmapped. It can't be left to be loaded when it is first used:
+ * a driver has things that run where a page fault can't be served (an interrupt handler can't wait for the disk, and
+ * the disk's own interrupt can't come while it is in one), and what they use has to be there already.
+ *
+ * Only for the kernel's address space. Everything else (a user program's libraries) is paged as it is used.
+ */
+static bool KeIsSegmentPinned(struct vas* vas, const struct module_segment* seg) {
+    return vas == KeGetKernelVas() && !(seg->flags & MODSEG_PAGEABLE);
+}
+
+static void KeUnpinSegments(struct vas* vas, struct module_instance* inst, int count) {
+    struct module* mod = inst->mod;
+    for (int i = 0; i < count; ++i) {
+        const struct module_segment* seg = &mod->segments[i];
+        if (KeIsSegmentPinned(vas, seg)) {
+            KeUnwireVirt((void*) (inst->reloc_base + KeSegmentFirstPage(seg)), KeSegmentPages(seg) * PAGE_SIZE);
+        }
+    }
+}
+
+/* Makes the pages of the image exist in `vas` (they are loaded as they are used, except for those that are pinned,
+ * see above). The address space has to be reserved. */
 static int KeMapInstance(struct vas* vas, struct module_instance* inst) {
     struct module* mod = inst->mod;
     for (int i = 0; i < mod->num_segments; ++i) {
@@ -461,7 +505,14 @@ static int KeMapInstance(struct vas* vas, struct module_instance* inst) {
             KeMakeSegmentLoader(inst, i, &loader);
             res = KeMapFileMemoryAt(vas, where, mod->file, KeSegmentFileOffsetOfFirstPage(seg), pages * PAGE_SIZE, flags, &loader);
         }
+        if (res == 0 && KeIsSegmentPinned(vas, seg)) {
+            res = KeWireVirt((void*) where, pages * PAGE_SIZE);
+            if (res != 0) {
+                KeUnmapMemoryAt(vas, where, pages * PAGE_SIZE);
+            }
+        }
         if (res != 0) {
+            KeUnpinSegments(vas, inst, i);
             for (int j = 0; j < i; ++j) {
                 KeUnmapMemoryAt(vas, inst->reloc_base + KeSegmentFirstPage(&mod->segments[j]), KeSegmentPages(&mod->segments[j]) * PAGE_SIZE);
             }
@@ -473,6 +524,7 @@ static int KeMapInstance(struct vas* vas, struct module_instance* inst) {
 
 static void KeUnmapInstance(struct vas* vas, struct module_instance* inst) {
     struct module* mod = inst->mod;
+    KeUnpinSegments(vas, inst, mod->num_segments);
     for (int i = 0; i < mod->num_segments; ++i) {
         KeUnmapMemoryAt(vas, inst->reloc_base + KeSegmentFirstPage(&mod->segments[i]), KeSegmentPages(&mod->segments[i]) * PAGE_SIZE);
     }
@@ -616,11 +668,28 @@ static int KeCreateModuleFromFile(const char* path, struct module** out) {
         return ENOMEM;
     }
 
+    /* A CPZ file (see cpz.h) is the module compressed a page at a time; the name is no hint, so it is the signature. */
+    res = KeOpenCpzImageIfCpz(file, &mod->cpz);
+    if (res != 0) {
+        KeDerefObject(mod);
+        return res == EINVAL ? ENOEXEC : res;
+    }
+
     /* What gets loaded, what is relocated and what it needs, and its name if it says. */
-    res = ArchLoadModuleInfo(file, mod);
+    res = ArchLoadModuleInfo(file, mod->cpz, mod);
     if (res != 0) {
         KeDerefObject(mod);
         return res;
+    }
+    if (mod->cpz != NULL) {
+        /* Pages are expanded whole, so a page of the image has to be the same page of the segment. (The linker
+         * script and every linker that makes a loadable file keep to this.) */
+        for (int i = 0; i < mod->num_segments; ++i) {
+            if (((mod->segments[i].file_offset ^ mod->segments[i].vaddr) & (PAGE_SIZE - 1)) != 0) {
+                KeDerefObject(mod);
+                return ENOEXEC;
+            }
+        }
     }
     if (mod->module_name == NULL) {
         mod->module_name = KeModuleNameFromPath(path);
@@ -641,7 +710,7 @@ static int KeCreateModuleFromFile(const char* path, struct module** out) {
     }
     KeSortModuleRelocations(mod->relocs, mod->num_relocs);
 
-    res = ArchLoadSymbols(file, false, &mod->symbols, &mod->num_symbols);
+    res = ArchLoadSymbols(file, mod->cpz, false, &mod->symbols, &mod->num_symbols);
     if (res != 0) {
         mod->symbols = NULL;
         mod->num_symbols = 0;

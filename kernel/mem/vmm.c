@@ -1036,15 +1036,17 @@ retry:
             retry_enomem1:
                 int res = KeLoadOriginIntoFrame(origin, frame);
                 if (res != 0) {
-                    KeLogPrintf("KeLoadOriginIntoFrame didn't have enough memory to complete...\n");
-                    res = KeHardError(ENOMEM);
+                    /* It isn't always memory: a disk that can't be read (EIO) comes out here as well. */
+                    KeLogPrintf("Couldn't load page 0x%X from its file (error %d)\n", (unsigned) virt, res);
+                    int load_error = res;
+                    res = KeHardError(load_error);
                     if (res == 0) {
                         goto retry_enomem1;
                     }
                     KeDerefPhys(frame);
                     KeReleaseMutex(&origin->mtx);
                     KeDerefObject(origin);
-                    KePanic(PANIC_OUT_OF_MEMORY);  /* TODO: SIGBUS / kill process */
+                    KePanic(load_error == ENOMEM ? PANIC_OUT_OF_MEMORY : PANIC_DRIVER_FAULT);  /* TODO: SIGBUS / kill process */
                 }
             }
 

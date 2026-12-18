@@ -6,6 +6,7 @@
 #include <module.h>
 #include <heap.h>
 #include <vfs.h>
+#include <cpz.h>
 #include <errno.h>
 #include <arch.h>
 #include <machine/x86.h>
@@ -92,7 +93,8 @@ static int x86ReadSegments(size_t mem, size_t size, struct module_segment** out_
         segs[at].mem_size = ph->p_memsz;
         segs[at].flags = ((ph->p_flags & PF_R) ? MODSEG_READ : 0)
                        | ((ph->p_flags & PF_W) ? MODSEG_WRITE : 0)
-                       | ((ph->p_flags & PF_X) ? MODSEG_EXEC : 0);
+                       | ((ph->p_flags & PF_X) ? MODSEG_EXEC : 0)
+                       | ((ph->p_flags & PF_PAGEABLE) ? MODSEG_PAGEABLE : 0);
     }
 
     for (int i = 1; i < count; ++i) {
@@ -452,14 +454,14 @@ static int x86ReadModuleInfoFromMapping(size_t mem, size_t size, struct module* 
     return 0;
 }
 
-int ArchLoadModuleInfo(struct file* file, struct module* mod) {
-    size_t size = (size_t) file->node->stat.st_size;
+int ArchLoadModuleInfo(struct file* file, struct cpz_image* cpz, struct module* mod) {
+    size_t size = cpz != NULL ? KeGetCpzImageSize(cpz) : (size_t) file->node->stat.st_size;
     if (size < sizeof(struct Elf32_Ehdr)) {
         return ENOEXEC;
     }
 
-    /* Read only, kernel only, demand loaded from the file as we go. */
-    void* map = KeAllocFileMemory(file, 0, size, 0, 0);
+    /* Read only, kernel only, demand loaded (and decompressed, if it is) as we go. */
+    void* map = cpz != NULL ? KeAllocCompressedFileMemory(cpz, 0, size, 0) : KeAllocFileMemory(file, 0, size, 0, 0);
     if (map == NULL) {
         return ENOMEM;
     }

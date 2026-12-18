@@ -341,7 +341,7 @@ static pageable void KeSetupInitialThread(void) {
     current_thread->state = THREAD_STATE_RUNNING;
 }
 
-void KeBeginNewThread(void) {
+export void KeBeginNewThread(void) {
     bool zero = sched_prevent_count == 0;
     KeReleaseSpinlock(&sched_lock);
     if (zero) {

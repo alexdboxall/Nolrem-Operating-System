@@ -56,4 +56,15 @@ struct graphics_driver {
         THINGS IN OVER A LOCK HOLD (WHICH MAKES THE HARDFAULT HANDLER UGLIER)
     */
     void (*blit_compatible_bitmap)(struct graphics_driver*, struct compat_bitmap* bmp, struct rect src, struct point dst);
+
+    /*
+     * Draws a line of text in the driver's own built in font (the one that `log` and `panic` use), with its top left at
+     * (x, y), in the solid colour `col`, at a size of `pt` points (8 is the font's own size). It draws straight onto the
+     * screen, without being clipped to anything else (only the screen).
+     *
+     * It is for what has to work without the rest of ClipDraw (fonts, regions, device contexts): the system error
+     * box, and debugging. Anything else should use CdDrawTextLine. Drivers without such a font leave this NULL, and
+     * whoever wants it has to cope with that.
+     */
+    void (*draw_string)(struct graphics_driver*, int x, int y, int pt, uint32_t col, const char* s, bool bold, bool italic);
 };

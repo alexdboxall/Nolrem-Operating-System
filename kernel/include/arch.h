@@ -163,6 +163,7 @@ void ArchDebugInhibitTimerAdvance(bool inhibit);
 struct module;
 struct module_sym_entry;
 struct file;
+struct cpz_image;
 
 /*
  * Reads the symbols that the module in `file` exports. They are given as they are linked (the instance adds its 
@@ -170,9 +171,12 @@ struct file;
  * reference to its name's atom. The array is not sorted. `use_hash` says whether the atoms only get the hash of the
  * name, rather than the name too.
  * 
+ * If `cpz` is not NULL, the file is a CPZ image (cpz.h) that `file` is the compressed form of, and it is the
+ * DECOMPRESSED contents that are read. Otherwise the module is `file` as it is.
+ *
  * Returns 0, ENOEXEC if the file isn't a usable module, or ENOMEM.
  */
-int ArchLoadSymbols(struct file* file, bool use_hash, struct module_sym_entry** out_symbols, int* out_count);
+int ArchLoadSymbols(struct file* file, struct cpz_image* cpz, bool use_hash, struct module_sym_entry** out_symbols, int* out_count);
 
 /*
  * Reads everything else about a module that a file has: what is to be loaded of it (`segments`, `image_size`), 
@@ -180,9 +184,11 @@ int ArchLoadSymbols(struct file* file, bool use_hash, struct module_sym_entry** 
  * what it calls itself, if it says (`module_name`, which is left NULL otherwise). `mod` has to be empty. 
  * Everything is filled in or, on failure, left empty. The names are given as they are in the file.
  *
+ * `cpz` is as for ArchLoadSymbols(). The offsets in `segments` are in the decompressed image then.
+ *
  * Returns 0, ENOEXEC if the file isn't a usable module (or has relocations that can't be done), or ENOMEM.
  */
-int ArchLoadModuleInfo(struct file* file, struct module* mod);
+int ArchLoadModuleInfo(struct file* file, struct cpz_image* cpz, struct module* mod);
 
 /*
  * Where `bytes` bytes of the running kernel, at `virt`, are in the kernel's executable file (`out_offset`).

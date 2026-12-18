@@ -6,6 +6,7 @@
 #include <log.h>
 #include <heap.h>
 #include <partition.h>
+#include <diskcache.h>
 #include <sys/stat.h>
 
 static struct spinlock lock;
@@ -135,6 +136,19 @@ static pageable char* KeGetPartitionNameString(int index) {
  * partition' will be created, the filesystem will still be detected.
  */
 export pageable void KeCreateDiskPartitions(struct file* disk, int disk_type) {
+    /*
+     * Every disk that gets partitions gets the block cache (a disk that is handed to
+     * us again has changed, so its cache is emptied). RAM disks are memory
+     * already, so caching them would only use more. Not being able to cache is not
+     * an error: the disk just works without.
+     */
+    if (disk_type != DISKUTIL_TYPE_RAM) {
+        int cache_res = KeDiskCacheAttach(disk->node);
+        if (cache_res != 0) {
+            KeLogPrintf("DISKCACHE: not caching this disk (error %d)\n", cache_res);
+        }
+    }
+
     struct file** partitions = KeGetPartitionsForDisk(disk, disk_type);
 
     /*

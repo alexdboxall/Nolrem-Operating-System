@@ -40,6 +40,14 @@ size_t KeGetCpzImageSize(struct cpz_image* image);
 int KeCheckCpzSignature(struct file* file, bool* is_cpz);
 
 /*
+ * For something that takes either: opens 'file' as CPZ if it is, with a single read of the start of it (where
+ * KeCheckCpzSignature() and KeOpenCpzImage() each make their own). Returns 0 with *out = a new image (the caller's one
+ * reference) if it is a CPZ file, or 0 with *out = NULL if it isn't one (it hasn't the signature), or an error: EINVAL
+ * if it has the signature but isn't sound, ENOMEM, or the read's.
+ */
+int KeOpenCpzImageIfCpz(struct file* file, struct cpz_image** out);
+
+/*
  * Like KeAllocFileMemory(), but memory reads as the DECOMPRESSED image. Each page is decompressed by the
  * page-fault handler when first touched, and again after a KeDiscardPage(). Nothing is read from the file here.
  *
@@ -53,3 +61,16 @@ int KeCheckCpzSignature(struct file* file, bool* is_cpz);
  * Returns NULL on a bad argument or if out of memory. Does not take ownership of, or a reference to, 'image'.
  */
 void* KeAllocCompressedFileMemory(struct cpz_image* image, size_t offset, size_t bytes, int flags);
+
+/*
+ * For a loader of your own that has to do something to what it reads (the module loader relocates it), and so can't
+ * use KeAllocCompressedFileMemory().
+ *
+ * KeReadCpzImagePage() expands page 'index' of the decompressed image into 'out' (PAGE_SIZE bytes, all written; zeros
+ * if it fails). It allocates nothing, so it can be used where a page is being filled in.
+ *
+ * KeReadCpzImageBytes() is for the odd few bytes: 'len' bytes from 'offset' in the decompressed image, zeros from
+ * where the image ends. It allocates a page to expand into (so ENOMEM is possible).
+ */
+int KeReadCpzImagePage(struct cpz_image* image, size_t index, void* out);
+int KeReadCpzImageBytes(struct cpz_image* image, size_t offset, void* buf, size_t len);

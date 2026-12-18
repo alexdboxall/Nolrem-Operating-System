@@ -90,10 +90,42 @@ driver_header:
 	cp -r $(DRIVER_DIR)/* $(BUILD_DRIVER_SOURCE_DIR)/drivers || true
 	cp -r $(COMMON_DRIVER_DIR)/* $(BUILD_DRIVER_SOURCE_DIR)/drivers || true
 
+# Drivers must be compiled with the same defines as the kernel (osrelease sets this to -DNDEBUG), or the layout of
+# shared structures differs: struct obj_header has an extra signature field unless NDEBUG, which moves every field
+# of every object (struct file, struct vnode, ...) that the driver is handed.
+DRIVER_CPPDEFINES =
+
 driver_all:
 	for dir in $(wildcard ./$(BUILD_DRIVER_SOURCE_DIR)/drivers/*/.); do \
-        $(MAKE) -C $$dir build; \
+        $(MAKE) -C $$dir build CPPDEFINES="$(DRIVER_CPPDEFINES)"; \
     done
+
+# Every driver is compressed with tools/cpz.py (a page at a time, so the loader can decompress it as it pages it in) and
+# keeps its .SYS name: the module loader goes by the signature at the start of the file, not by the extension.
+# This has to be after everything that wants to read the plain files (the drivers' own Makefiles disassemble and strip
+# them as they build), and is skipped for a file that already is compressed. 'make DRIVER_COMPRESS=0 ...' leaves them plain.
+#
+# How long it takes is up to the settings (none of them change the format, the same loader reads all of them):
+#   CPZ_EFFORT  0 is fast and about 1% bigger than 1; 1 does a search for the best dictionaries (several times slower);
+#               2 searches harder still.
+#   CPZ_JOBS    pages encoded at once; 0 is one per CPU core.
+#   CPZ_CACHE   where every page's result is kept, so a driver (or just the pages of it) that hasn't changed since the
+#               last build costs nothing. It is safe to delete, and is not in build/ so that 'make clean' doesn't lose it.
+DRIVER_COMPRESS = 1
+CPZ_EFFORT = 0
+CPZ_JOBS = 0
+CPZ_CACHE = .cpzcache
+CPZ = python tools/cpz.py compress
+
+driver_compress:
+	if [ "$(DRIVER_COMPRESS)" != "0" ]; then \
+        for f in $(BUILD_OUTPUT_DIR)/drivers/*.SYS; do \
+            [ -e "$$f" ] || continue; \
+            if [ "`head -c 3 $$f`" = "CPZ" ]; then continue; fi; \
+            $(CPZ) $$f $$f.cpz --effort $(CPZ_EFFORT) -j $(CPZ_JOBS) --cache $(CPZ_CACHE) --quiet || exit 1; \
+            mv -f $$f.cpz $$f || exit 1; \
+        done; \
+    fi
 
 bootloader:
 	./boot/build.sh
@@ -102,7 +134,8 @@ cstdlib:
 #	$(MAKE) -C $(LIBC_MAKEFILE_DIR)
 
 applications: #app_header app_all
-drivers: driver_header driver_all
+drivers: driver_header driver_all driver_compress
+osrelease: DRIVER_CPPDEFINES = -DNDEBUG
 osrelease: common_header release_compile bootloader cstdlib drivers applications common_footer
 osdebug:   common_header debug_compile   bootloader cstdlib drivers applications common_footer
 

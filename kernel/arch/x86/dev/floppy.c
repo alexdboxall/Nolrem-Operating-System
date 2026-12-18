@@ -615,6 +615,7 @@ static int FloppyIo(struct floppy_data* flp, struct transfer* io) {
     }
 
     int lba = offset / SECTOR_SIZE;
+    KeLogPrintf("FloppyIo: lba = %d\n", lba);
     int remaining = length / SECTOR_SIZE;
     int error = KeAcquireMutex(floppy_lock, TIMEOUT_DISK_ACCESS);
     if (error != 0) {
@@ -851,7 +852,7 @@ pageable void FloppyInit(void) {
 
     floppy_lock = new_lock;
     floppy_drives_installed[0] = flp;
-    if (KeCreateThreadEx(KeGetKernelVas(), FloppyDriverThread, flp, 1200) == NULL) {
+    if (KeCreateThread(KeGetKernelVas(), FloppyDriverThread, flp) == NULL) {
         floppy_drives_installed[0] = NULL;
         floppy_lock = NULL;
         goto no_memory;

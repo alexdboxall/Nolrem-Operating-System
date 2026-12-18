@@ -24,6 +24,7 @@
 #include <scheduler.h>
 #include <thread.h>
 #include <diskutil.h>
+#include <diskcache.h>
 #include <dev.h>
 #include <msgbox.h>
 #include <arch.h>
@@ -36,21 +37,48 @@
 
 #include <_test.h>
 
-export _Noreturn void KeInitKernelResidentPortion(void) {
-    extern void CdInit();
-    extern void WmInit();
-    extern _Noreturn void WmMainloop();
+/*
+ * ClipDraw and the window manager are modules, which are loaded here (so the system can't be used without them) and
+ * are never closed. WINMGR depends on CLIPDRAW, so that one goes first (the loader finds a dependency by the name
+ * of a module that is already loaded). Each has an InitDriver(), and the window manager also has WmMainloop(),
+ * which is what this thread is from then on.
+ */
+#define CLIPDRAW_PATH   "drv0:/SYSTEM/CLIPDRAW.SYS"
+#define WINMGR_PATH     "drv0:/SYSTEM/WINMGR.SYS"
 
+static pageable struct module_instance* KeLoadResidentModule(const char* path) {
+    struct module_instance* inst;
+    int res = KeOpenModule(KeGetKernelVas(), path, MODVER_ANY, 0, 0, &inst);
+    if (res != 0) {
+        KeLogPrintf("Couldn't load %s (error %d)\n", path, res);
+        KePanic(PANIC_DRIVER_FAULT);
+    }
+    return inst;
+}
+
+static pageable size_t KeFindResidentModuleSymbol(struct module_instance* inst, const char* path, const char* name) {
+    size_t addr = KeResolveSymbol(inst, name);
+    if (addr == 0) {
+        KeLogPrintf("%s has no %s()\n", path, name);
+        KePanic(PANIC_DRIVER_FAULT);
+    }
+    return addr;
+}
+
+typedef void (*wm_mainloop_func_t)(void) __attribute__((noreturn));
+
+export _Noreturn void KeInitKernelResidentPortion(void) {
     KeMarkPageableSegmentsDiscardable();
-    
-    CdInit();
+
+    struct module_instance* clipdraw = KeLoadResidentModule(CLIPDRAW_PATH);
+    ((void (*)(void)) KeFindResidentModuleSymbol(clipdraw, CLIPDRAW_PATH, "InitDriver"))();
 #ifndef NDEBUG
     RunTestSuite();
 #endif
 
-    WmInit();
-
-    WmMainloop();
+    struct module_instance* winmgr = KeLoadResidentModule(WINMGR_PATH);
+    ((void (*)(void)) KeFindResidentModuleSymbol(winmgr, WINMGR_PATH, "InitDriver"))();
+    ((wm_mainloop_func_t) KeFindResidentModuleSymbol(winmgr, WINMGR_PATH, "WmMainloop"))();
 }
 
 
@@ -94,10 +122,11 @@ export _Noreturn pageable void KeInitKernel(struct kernel_boot_info* boot_info) 
     KeInitUserRefType();
     KeInitSyscalls();
     KeInitVfs();
+    KeInitDiskCache();
     KeInitNullDevice();
     ArchInit2();
     KeLoadKernelModule();
-    if (KeCreateThreadEx(KeGetKernelVas(), KeLowPriorityBackgroundThread, NULL, 1024) == NULL) {
+    if (KeCreateThread(KeGetKernelVas(), KeLowPriorityBackgroundThread, NULL) == NULL) {
         /* Not fatal: it only does housekeeping (zeroed pages, purging caches), so just say so. */
         KeLogPrintf("Couldn't start the low priority background thread.\n");
     }

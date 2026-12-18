@@ -12,8 +12,6 @@
 
 //#include <fs/demofs/demofs.h>
 #include <fs/fat/fat.h>
-#include <fs/iso9660/iso9660.h>
-#include <fs/udf/udf.h>
 
 struct filesystem {
     fs_mount_creator mount_creator;
@@ -27,12 +25,15 @@ static struct mutex fs_table_lock;
 pageable void KeInitFilesystemTable(void) {
     KeInitStaticMutex(&fs_table_lock);
     /*
-    * The most recently registered is tried first, so this is the order they're tried in: FAT (which rejects
-    * a CD straight away, and so a floppy isn't read by the others for nothing), then UDF, then ISO 9660. A disc
-    * that has both (most DVDs: UDF with an ISO 9660 "bridge" for old systems) is mounted as UDF, like Windows does.
+    * The most recently registered is tried first. ISO 9660 and UDF are not built in: they are in CDFS.SYS
+    * (drivers/common/cdfs), which registers them itself, from its InitDriver(), when it is loaded. The kernel
+    * doesn't load it yet, so for now discs can't be read.
+    *
+    * (That will make the order they are tried in UDF, then ISO 9660, then FAT, as FAT is registered first: a disc that
+    * has both UDF and ISO 9660 (most DVDs: UDF with an ISO 9660 "bridge" for old systems) is mounted as UDF, like
+    * Windows does. FAT rejects a CD straight away, but a floppy will be looked at by the other two before it gets
+    * to it, which costs a few reads.)
     */
-    IsoInit();
-    UdfInit();
     FatInit();
 }
 

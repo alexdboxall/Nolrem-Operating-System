@@ -244,7 +244,7 @@ static void KeCleanupThread(void* _thr) {
 }
 
 /* called by mainloop thr on SYSMSG_THREAD_TERM */
-void KeCleanupTerminatedThread(struct thread* thr) {
+export void KeCleanupTerminatedThread(struct thread* thr) {
 	assert(thr != KeGetCurrentThread());
 	if (thr->process != NULL) {
 		//KeRemoveTerminatedThreadFromProcess(thr);		/* this must also remove a ref from the process */

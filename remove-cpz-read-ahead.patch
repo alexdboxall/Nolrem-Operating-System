@@ -1,0 +1,312 @@
+diff --git a/kernel/dynlib/module.c b/kernel/dynlib/module.c
+index b89059e..93dc602 100644
+--- a/kernel/dynlib/module.c
++++ b/kernel/dynlib/module.c
+@@ -516,15 +516,9 @@ static int KeMapInstance(struct vas* vas, struct module_instance* inst) {
+             for (int j = 0; j < i; ++j) {
+                 KeUnmapMemoryAt(vas, inst->reloc_base + KeSegmentFirstPage(&mod->segments[j]), KeSegmentPages(&mod->segments[j]) * PAGE_SIZE);
+             }
+-            if (mod->cpz != NULL) {
+-                KeCpzDropReadAhead(mod->cpz);
+-            }
+             return res;
+         }
+     }
+-    if (mod->cpz != NULL) {
+-        KeCpzDropReadAhead(mod->cpz);       /* what was wanted is in memory now; pages that are paged in later are read as needed */
+-    }
+     return 0;
+ }
+ 
+@@ -680,12 +674,6 @@ static int KeCreateModuleFromFile(const char* path, struct module** out) {
+         KeDerefObject(mod);
+         return res == EINVAL ? ENOEXEC : res;
+     }
+-    if (mod->cpz != NULL) {
+-        /* Parsing it and then wiring its locked pages read nearly all of it, in order: keep a window of it in memory, so
+-         * that is a few requests and not one for each page (KeMapInstance() gives the memory back). If there is none to
+-         * spare, a page at a time still works. */
+-        (void) KeCpzReadAhead(mod->cpz);
+-    }
+ 
+     /* What gets loaded, what is relocated and what it needs, and its name if it says. */
+     res = ArchLoadModuleInfo(file, mod->cpz, mod);
+diff --git a/kernel/include/cpz.h b/kernel/include/cpz.h
+index 9190b30..99a9c12 100644
+--- a/kernel/include/cpz.h
++++ b/kernel/include/cpz.h
+@@ -74,16 +74,3 @@ void* KeAllocCompressedFileMemory(struct cpz_image* image, size_t offset, size_t
+  */
+ int KeReadCpzImagePage(struct cpz_image* image, size_t index, void* out);
+ int KeReadCpzImageBytes(struct cpz_image* image, size_t offset, void* buf, size_t len);
+-
+-/*
+- * Speeds up reading a lot of an image at once (a module being loaded). KeCpzReadAhead() gives the image a window of
+- * memory onto the file: a page that isn't in it moves it to start there, with one read, and the pages after that are
+- * decompressed from it without reads of their own. The window is a small part of the free memory (1/32, but between
+- * 5 KB and 32 KB), so it is a few requests for a module, not one for each page, and costs little where there is little.
+- * It is a speed-up only: returns 0, or ENOMEM / EINVAL and everything works (slower) without it.
+- *
+- * KeCpzDropReadAhead() gives the window back. Do that as soon as the burst is over. It is safe to call while pages
+- * are being read, and when there isn't one.
+- */
+-int KeCpzReadAhead(struct cpz_image* image);
+-void KeCpzDropReadAhead(struct cpz_image* image);
+diff --git a/kernel/mem/cpz.c b/kernel/mem/cpz.c
+index 3190763..7321c54 100644
+--- a/kernel/mem/cpz.c
++++ b/kernel/mem/cpz.c
+@@ -8,8 +8,6 @@
+ #include <vfs.h>
+ #include <aio.h>
+ #include <cpz.h>
+-#include <mutex.h>
+-#include <phys.h>
+ #include <arch.h>
+ 
+ /*
+@@ -153,27 +151,11 @@ struct cpz_image {
+     struct file* file;
+     uint32_t pages;             /* pages in the decompressed image */
+     size_t size;                /* its exact size in bytes: what the caller's file was before it was compressed */
+-
+-    /*
+-     * See KeCpzReadAhead(): a window onto the file that is held in memory, [ahead_off, ahead_off + ahead_len) of it, in a
+-     * buffer of ahead_cap bytes (NULL when there is none). All protected by ahead_mtx.
+-     */
+-    struct mutex ahead_mtx;
+-    uint8_t* ahead;
+-    size_t ahead_cap;
+-    size_t ahead_off;
+-    size_t ahead_len;
+-    size_t ahead_last_end;      /* where the stream of the page that was last decoded from it ended */
+-
+     uint32_t table[];           /* pages + 1 entries, host byte order, already validated */
+ };
+ 
+ static void KeCleanupCpzImage(void* _img) {
+     struct cpz_image* img = _img;
+-    if (img->ahead != NULL) {
+-        FreeHeap(img->ahead);
+-    }
+-    KeDestroyStaticMutex(&img->ahead_mtx);
+     KeDerefObject(img->file);
+     FreeHeap(img);
+ }
+@@ -442,18 +424,10 @@ static int KeCpzDecodeDict(struct cpz_in* in, uint8_t out[CPZ_PAGE_SIZE]) {
+ }
+ 
+ /* Expands one RLE or dictionary page of 'file' into 'out' (which must be zeroed). */
+-static int KeCpzDecodePage(struct file* file, const struct cpz_page* page, uint8_t out[CPZ_PAGE_SIZE], const uint8_t* stream) {
++static int KeCpzDecodePage(struct file* file, const struct cpz_page* page, uint8_t out[CPZ_PAGE_SIZE]) {
+     struct cpz_in in;
+     KeInInit(&in, file, page->offset, page->length);
+ 
+-    if (stream != NULL) {               /* the stream is in memory already (KeCpzReadAhead): no read at all */
+-        in.win = (uint8_t*) stream;     /* only ever read from */
+-        in.pos = 0;
+-        in.end = in.cap = page->length;
+-        in.left = 0;
+-        return page->type == CPZ_PAGE_DICT ? KeCpzDecodeDict(&in, out) : KeCpzDecodeRle(&in, out);
+-    }
+-
+     /*
+      * The whole stream is read with ONE request (see KeCpzReadAligned), not through the small window: a page's stream
+      * is 10 or more windows long, and each of those is a request for the sector it is in, which on a floppy is
+@@ -545,9 +519,6 @@ static pageable int KeCpzOpen(struct file* file, bool* is_cpz, struct cpz_image*
+     img->file = file;
+     img->pages = (uint32_t) pages;
+     img->size = size;
+-    img->ahead = NULL;
+-    img->ahead_cap = img->ahead_off = img->ahead_len = img->ahead_last_end = 0;
+-    KeInitStaticMutex(&img->ahead_mtx);
+     memset(img->table, 0, table_bytes);
+ 
+     size_t in_head = table_bytes < sizeof(head) - CPZ_HEADER_SIZE ? table_bytes : sizeof(head) - CPZ_HEADER_SIZE;
+@@ -596,8 +567,6 @@ export size_t KeGetCpzImageSize(struct cpz_image* image) {
+  *
+  * May block. Allocates nothing.
+  */
+-static int KeCpzMoveWindow(struct cpz_image* img, size_t offset, size_t length, bool whole_window);
+-
+ static int KeCpzReadPage(struct cpz_image* img, struct file* file, size_t index, uint8_t* out) {
+     struct cpz_page page;
+     int res = KeCpzGetPage(img->table, img->pages, index, &page);
+@@ -609,72 +578,34 @@ static int KeCpzReadPage(struct cpz_image* img, struct file* file, size_t index,
+     /* Whatever the type, the page starts as zeros: a zero page is done, and the decoders and a short read rely on it. */
+     memset(out, 0, CPZ_PAGE_SIZE);
+ 
+-    /*
+-     * With a read-ahead window (KeCpzReadAhead) the stream is taken from it, and when the window doesn't have it, it is
+-     * moved on to start there (one request, which then serves the pages that follow). The lock is held while it is used, so
+-     * it can't be moved or dropped from under a decoder. Without a window the lock is let go straight away: a disk read
+-     * for one page must not keep everyone else out.
+-     */
+-    const uint8_t* stream = NULL;
+-    bool locked = false;
+-    if (page.type != CPZ_PAGE_ZERO) {
+-        KeAcquireMutex(&img->ahead_mtx, TIMEOUT_INFINITE);
+-        if (img->ahead != NULL) {
+-            if (page.offset < img->ahead_off || page.offset + page.length > img->ahead_off + img->ahead_len) {
+-                /* A page that follows the last one is the start of a run of them, and gets a whole window. One that
+-                 * doesn't (the header, the symbols at the end: a module is read in jumps first) only gets what it needs. */
+-                bool in_order = img->ahead_len != 0 && page.offset >= img->ahead_last_end
+-                             && page.offset - img->ahead_last_end < CPZ_READ_ALIGN;
+-                res = KeCpzMoveWindow(img, page.offset, page.length, in_order);
+-                if (res != 0) {
+-                    KeReleaseMutex(&img->ahead_mtx);
+-                    memset(out, 0, CPZ_PAGE_SIZE);
+-                    return res;
+-                }
+-            }
+-            stream = img->ahead + (page.offset - img->ahead_off);
+-            img->ahead_last_end = page.offset + page.length;
+-            locked = true;
+-        } else {
+-            KeReleaseMutex(&img->ahead_mtx);
+-        }
+-    }
+-
+     switch (page.type) {
+     case CPZ_PAGE_ZERO:
+         res = 0;
+         break;
+ 
+-    case CPZ_PAGE_RAW:
+-        if (stream != NULL) {
+-            memcpy(out, stream, CPZ_PAGE_SIZE);
+-            res = 0;
+-        } else {
+-            uint8_t* whole;
+-            size_t at;
+-            res = KeCpzReadAligned(file, page.offset, CPZ_PAGE_SIZE, &whole, &at);
+-            if (res == 0) {
+-                memcpy(out, whole + at, CPZ_PAGE_SIZE);
+-                FreeHeap(whole);
+-            } else if (res == ENOMEM) {
+-                res = KeCpzReadFile(file, page.offset, out, CPZ_PAGE_SIZE);
+-            }
++    case CPZ_PAGE_RAW: {
++        uint8_t* whole;
++        size_t at;
++        res = KeCpzReadAligned(file, page.offset, CPZ_PAGE_SIZE, &whole, &at);
++        if (res == 0) {
++            memcpy(out, whole + at, CPZ_PAGE_SIZE);
++            FreeHeap(whole);
++        } else if (res == ENOMEM) {
++            res = KeCpzReadFile(file, page.offset, out, CPZ_PAGE_SIZE);
+         }
+         break;
++    }
+ 
+     case CPZ_PAGE_RLE:
+     case CPZ_PAGE_DICT:
+         KeEnsureKernelStack(2048);
+-        res = KeCpzDecodePage(file, &page, out, stream);
++        res = KeCpzDecodePage(file, &page, out);
+         break;
+ 
+     default:
+         res = EINVAL;
+         break;
+     }
+-    if (locked) {
+-        KeReleaseMutex(&img->ahead_mtx);
+-    }
+ 
+     if (res != 0) {
+         memset(out, 0, CPZ_PAGE_SIZE);      /* don't leave half a page of somebody's data in a frame we hand back */
+@@ -755,93 +686,6 @@ export int KeReadCpzImageBytes(struct cpz_image* image, size_t offset, void* buf
+     return res;
+ }
+ 
+-/*
+- * Read-ahead. Loading a module wants nearly all of its pages, one after the other, and a disk takes a request for each
+- * thing that isn't already in memory. So a window of the file is kept in memory, and each time a page isn't in it
+- * the window is moved to start at that page's stream, with one request: the next several pages are then in it. The
+- * window is a fraction of the memory that is free (a machine with 1 MiB can't spare what one with 64 can), never less
+- * than a stored page and the block it starts in, and never more than CPZ_READ_AHEAD_MAX.
+- */
+-#define CPZ_READ_AHEAD_MIN      (CPZ_PAGE_SIZE + CPZ_READ_ALIGN)    /* a stored page, plus the part of a block before it */
+-#define CPZ_READ_AHEAD_MAX      (32 * 1024)
+-#define CPZ_READ_AHEAD_SHARE    32                                  /* 1 / this much of what is free */
+-
+-/*
+- * Moves the window to start at the block that has 'offset', and to hold the 'length' bytes from there at least; all of
+- * the buffer is filled if 'whole_window' (and there is that much file). Needs ahead_mtx held, and a buffer.
+- */
+-static int KeCpzMoveWindow(struct cpz_image* img, size_t offset, size_t length, bool whole_window) {
+-    size_t end = (ENTRY_OFFSET(img->table[img->pages]) + CPZ_READ_ALIGN - 1) & ~(size_t) (CPZ_READ_ALIGN - 1);
+-    size_t start = offset & ~(size_t) (CPZ_READ_ALIGN - 1);
+-    size_t n = end - start;
+-    if (!whole_window) {
+-        size_t need = (offset + length - start + CPZ_READ_ALIGN - 1) & ~(size_t) (CPZ_READ_ALIGN - 1);
+-        if (need < n) {
+-            n = need;
+-        }
+-    }
+-    if (n > img->ahead_cap) {
+-        n = img->ahead_cap;
+-    }
+-
+-    img->ahead_len = 0;                 /* (so that it isn't taken for good if the read fails) */
+-    memset(img->ahead, 0, n);
+-    int res = KeCpzReadFile(img->file, start, img->ahead, n);
+-    if (res != 0) {
+-        return res;
+-    }
+-    img->ahead_off = start;
+-    img->ahead_len = n;
+-    return 0;
+-}
+-
+-export int KeCpzReadAhead(struct cpz_image* image) {
+-    if (image == NULL) {
+-        return EINVAL;
+-    }
+-    KeAcquireMutex(&image->ahead_mtx, TIMEOUT_INFINITE);
+-    if (image->ahead != NULL) {
+-        KeReleaseMutex(&image->ahead_mtx);
+-        return 0;
+-    }
+-    size_t cap = KeGetFreeMemory() / CPZ_READ_AHEAD_SHARE;
+-    if (cap > CPZ_READ_AHEAD_MAX) {
+-        cap = CPZ_READ_AHEAD_MAX;
+-    }
+-    cap &= ~(size_t) (CPZ_READ_ALIGN - 1);
+-    uint8_t* mem = NULL;
+-    while (cap >= CPZ_READ_AHEAD_MIN && mem == NULL) {      /* the heap may be too full for it: settle for less */
+-        mem = AllocHeap(cap);
+-        if (mem == NULL) {
+-            cap /= 2;
+-            cap &= ~(size_t) (CPZ_READ_ALIGN - 1);
+-        }
+-    }
+-    if (mem == NULL) {
+-        KeReleaseMutex(&image->ahead_mtx);
+-        return ENOMEM;
+-    }
+-    image->ahead = mem;
+-    image->ahead_cap = cap;
+-    image->ahead_off = image->ahead_len = 0;                 /* nothing in it yet: the first page that is read fills it */
+-    KeReleaseMutex(&image->ahead_mtx);
+-    return 0;
+-}
+-
+-export void KeCpzDropReadAhead(struct cpz_image* image) {
+-    if (image == NULL) {
+-        return;
+-    }
+-    KeAcquireMutex(&image->ahead_mtx, TIMEOUT_INFINITE);
+-    uint8_t* mem = image->ahead;
+-    image->ahead = NULL;
+-    image->ahead_cap = image->ahead_off = image->ahead_len = 0;
+-    KeReleaseMutex(&image->ahead_mtx);
+-    if (mem != NULL) {
+-        FreeHeap(mem);
+-    }
+-}
+-
+ export pageable void* KeAllocCompressedFileMemory(struct cpz_image* image, size_t offset, size_t bytes, int flags) {
+     if (image == NULL || bytes == 0 || offset % PAGE_SIZE != 0) {
+         return NULL;

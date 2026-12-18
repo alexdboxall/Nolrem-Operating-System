@@ -18,6 +18,9 @@
 */
 static inline uint64_t KeUDivMod64By32(uint64_t n, uint32_t divisor, uint32_t* remainder) {
     if (divisor == 256) {
+        if (remainder != NULL) {
+            *remainder = (uint32_t) n & 0xFF;
+        }
         return n >> 8;
     }
 #if defined(__i386__)

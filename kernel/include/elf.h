@@ -197,3 +197,6 @@ struct Elf32_Dyn
 #define PF_X	1
 #define PF_W	2
 #define PF_R	4
+
+/* OS specific (PF_MASKOS is 0x0FF00000): a module segment that is allowed to be paged out. See driver.ld. */
+#define PF_PAGEABLE	0x00100000

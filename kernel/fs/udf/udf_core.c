@@ -17,7 +17,6 @@
 #include <heap.h>
 #include <log.h>
 #include <unaligned.h>
-#include <stdbit.h>
 #include <fs/udf/udf.h>
 #include <fs/udf/udf_private.h>
 
@@ -503,7 +502,7 @@ pageable int UdfMountCreator(struct file* raw_device, struct file** out) {
         }
 
         uv->lb_size = sizes[i];
-        uv->lb_shift = (uint8_t) stdc_trailing_zeros(sizes[i]);
+        uv->lb_shift = (uint8_t) __builtin_ctz(sizes[i]);
         uv->blocks = uv->ro.disk_bytes >> uv->lb_shift;
 
         if (uv->vat_block != NULL) {

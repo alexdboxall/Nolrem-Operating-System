@@ -11,7 +11,6 @@
 #include <string.h>
 #include <heap.h>
 #include <log.h>
-#include <stdbit.h>
 #include <unaligned.h>
 #include <fs/iso9660/iso9660.h>
 #include <fs/iso9660/iso_private.h>
@@ -117,7 +116,7 @@ pageable int IsoMountCreator(struct file* raw_device, struct file** out) {
     }
 
     iv->lb_size = primary_block_size;
-    iv->lb_shift = (uint8_t) stdc_trailing_zeros(primary_block_size);
+    iv->lb_shift = (uint8_t) __builtin_ctz(primary_block_size);
     iv->volume_blocks = primary_blocks;
 
     struct iso_rec root;
@@ -140,7 +139,7 @@ pageable int IsoMountCreator(struct file* raw_device, struct file** out) {
         if (IsoParseRecord(joliet_root, ISO_REC_MIN, &joliet) == 0 && (joliet.flags & ISO_FLAG_DIR)) {
             iv->joliet = true;
             iv->lb_size = joliet_block_size;
-            iv->lb_shift = (uint8_t) stdc_trailing_zeros(joliet_block_size);
+            iv->lb_shift = (uint8_t) __builtin_ctz(joliet_block_size);
             root = joliet;
             kind = "Joliet";
         }

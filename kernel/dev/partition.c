@@ -20,7 +20,6 @@
 #include <partition.h>
 #include <partscan.h>
 #include <divmod.h>
-#include <stdbit.h>
 
 struct partition_data {
     struct file* fs;
@@ -232,7 +231,7 @@ export pageable struct file** KeGetPartitionsForDisk(struct file* disk, int disk
     uint64_t total_sectors = 0;
     uint32_t size_bytes = disk->node->stat.st_size;
     if (size_bytes != 0 && size_bytes != 0xFFFFFFFFu) {
-        total_sectors = size_bytes >> stdc_trailing_zeros(sector_size);
+        total_sectors = size_bytes >> __builtin_ctz(sector_size);
     }
 
     struct part_info* found = AllocHeap(sizeof(struct part_info) * MAX_PARTITIONS_PER_DISK);

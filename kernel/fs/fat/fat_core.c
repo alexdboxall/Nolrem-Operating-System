@@ -17,7 +17,6 @@
 #include <log.h>
 #include <heap.h>
 #include <aio.h>
-#include <stdbit.h>
 #include <fs/fat/fat_private.h>
 
 /*
@@ -266,7 +265,7 @@ int FatMount(struct file* disk, struct fat** out) {
         return ENOTSUP;
     }
 
-    uint8_t sectors_per_cluster_log2 = stdc_trailing_zeros(sectors_per_cluster);
+    uint8_t sectors_per_cluster_log2 = __builtin_ctz(sectors_per_cluster);
     uint64_t cluster_count = (total_sectors - data_start) >> sectors_per_cluster_log2;
 
     int type;
@@ -310,7 +309,7 @@ int FatMount(struct file* disk, struct fat** out) {
     fat->sectors_per_cluster = sectors_per_cluster;
     fat->sectors_per_cluster_log2 = sectors_per_cluster_log2;
     fat->cluster_bytes = sectors_per_cluster * FAT_SECTOR_SIZE;
-    fat->cluster_bytes_log2 = stdc_trailing_zeros(fat->cluster_bytes);
+    fat->cluster_bytes_log2 = __builtin_ctz(fat->cluster_bytes);
     fat->root_cluster = root_cluster;
     fat->root_dir_start_sector = (uint32_t) root_dir_start;
     fat->root_dir_sectors = root_dir_sectors;

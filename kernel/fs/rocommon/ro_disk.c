@@ -13,7 +13,6 @@
 #include <heap.h>
 #include <aio.h>
 #include <vfs.h>
-#include <stdbit.h>
 #include <fs/rocommon/ro_common.h>
 
 /*

@@ -13,6 +13,8 @@
 
 struct tss;
 
+void x86EnableFeatures(void);
+
 void x86InitGdt(void);
 void x86InitIdt(void);
 void x86InitPic(void);

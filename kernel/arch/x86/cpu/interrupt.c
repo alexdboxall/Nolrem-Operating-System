@@ -39,7 +39,7 @@ static size_t x86GetCr2(void) {
     return val;
 }
 
-void x86HandleInterrupt(struct x86_regs* r) {
+static void x86HandleInterruptProper(struct x86_regs* r) {
     int num = r->int_no;
 
     if (num == ISR_SYSTEM_CALL) {
@@ -97,3 +97,17 @@ void x86HandleInterrupt(struct x86_regs* r) {
     KeProcessIrqPostMessage();    
 }
 
+static bool x86IsInterruptFromUserspace(struct x86_regs* r) {
+    return r->cs > 0x10;
+}
+
+void x86HandleInterrupt(struct x86_regs* r) {
+    bool user = x86IsInterruptFromUserspace();
+    if (user) {
+        ArchFlushBranchPredictor();
+    }
+    x86HandleInterruptProper(r);
+    if (user) {
+        ArchFlushBranchPredictor();
+    }
+}

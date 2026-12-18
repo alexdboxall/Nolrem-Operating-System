@@ -200,3 +200,8 @@ bool ArchComputeRelocation(uint8_t mode, size_t S, size_t base, size_t offset, s
 
 /* How many bytes (at most sizeof(size_t)) of the image a relocation of that mode changes. */
 size_t ArchGetRelocationSize(uint8_t mode);
+
+
+void ArchFlushBranchPredictor(void);
+void ArchPermitKernelAccessUsermode(void);
+void ArchRevokeKernelAccessUsermode(void);

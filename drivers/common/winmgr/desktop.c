@@ -5,9 +5,10 @@
 #include <phys.h>
 #include <mutex.h>
 #include <omf.h>
+#include <kgfx.h>
 #include <_WINMGR/winmgr_internal.h>
 
-#define DESKTOP_COLOUR 0xFF00C9FF
+#define DESKTOP_COLOUR 0xFF2080FF //0xFF00C9FF
 
 static struct window* desktop_window;
 static struct brush* desktop_brush;
@@ -33,13 +34,13 @@ int WmDesktopWinProc(struct window* win, struct msg msg) {
         if (dc == NULL) {
             return 0;       /* out of memory; still dirty, so it is painted when there is some */
         }
-        if (desktop_bitmap == NULL) {
+        /*if (desktop_bitmap == NULL) {
             struct open_mapped_file omf;
             if (KeOpenAndMapFile("drv0:/SYSTEM/WATTLE.BMP", OMF_TRANSPARENT_DECOMPRESS, &omf) == 0) {
-                desktop_bitmap = CdCreateCompatibleBitmapStretched(dc, omf.f, 640, 480);
+                desktop_bitmap = CdCreateCompatibleBitmapStretched(dc, omf.f, win->local_win_bound.w, win->local_win_bound.h);
                 KeOmfClose(&omf);
             }
-        }
+        }*/
         if (KeIsOutOfMemory() || oom > 0 || desktop_bitmap == NULL) {
             if (KeIsOutOfMemory() && oom == 0) {
                 WmInvalidateWindow(desktop_window, true);
@@ -68,5 +69,9 @@ pageable void WmInitDesktopWindowSubsystem() {
     desktop_app = WmCreateApp();
     desktop_brush = CdCreateSolidBrush(DESKTOP_COLOUR);
     WmCreateWindowClass(".DESKTOP", WmDesktopWinProc, CS_ALLCLIENT);
-    desktop_window = WmCreateWindow(desktop_app, NULL, ".DESKTOP", (struct rect) {.x = 0, .y = 0, .w = 640, .h = 480}, false);
+    struct graphics_driver* kg = KeGetKernelGraphicsDriver();
+    struct graphics_capabilities caps = kg->get_capabilities(kg);
+    int w = caps.screen_w_px;
+    int h = caps.screen_h_px;
+    desktop_window = WmCreateWindow(desktop_app, NULL, ".DESKTOP", (struct rect) {.x = 0, .y = 0, .w = w, .h = h}, false);
 }

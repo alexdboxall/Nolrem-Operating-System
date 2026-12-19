@@ -19,6 +19,7 @@
 #include <scheduler.h>
 #include <sys/stat.h>
 #include <dirent.h>
+#include <prof.h>
 #include <timer.h>
 #include <diskutil.h>
 #include <aio.h>
@@ -252,7 +253,9 @@ static void FloppyMotor(struct floppy_data* flp, bool on) {
         outb(flp->base + FLOPPY_DOR, DOR_MOTOR_ON);
         if (!flp->motor_on) {
             x86PlaySound(55);
+            PROF(flpspin_b, 0, 0);
             KeSleepMilli(MOTOR_SPINUP_MS);
+            PROF(flpspin_e, 0, 0);
         }
     } else {
         x86NoSound();
@@ -330,7 +333,15 @@ static int FloppySenseInterrupt(struct floppy_data* flp, int* st0, int* cyl) {
  * SEEK and RECALIBRATE both: send command, wait for IRQ, then SENSE INTERRUPT
  * to see if we ended up at the right cylinder.
  */
+static int FloppyStepInner(struct floppy_data* flp, const uint8_t* cmd, int length, int target_cylinder);
 static int FloppyStep(struct floppy_data* flp, const uint8_t* cmd, int length, int target_cylinder) {
+    PROF(flpseek_b, target_cylinder, 0);
+    int res = FloppyStepInner(flp, cmd, length, target_cylinder);
+    PROF(flpseek_e, target_cylinder, res);
+    return res;
+}
+
+static int FloppyStepInner(struct floppy_data* flp, const uint8_t* cmd, int length, int target_cylinder) {
     x86PlaySound(99);
     for (int attempt = 0; attempt < 5; ++attempt) {
         int st0 = -1;
@@ -653,7 +664,9 @@ static int FloppyIo(struct floppy_data* flp, struct transfer* io) {
         }
 
         int done = 0;
+        PROF(flpxfer_b, lba, count);
         error = FloppyTransferSectors(flp, write, cylinder, head, sector, count, &done);
+        PROF(flpxfer_e, lba, error);
         if (error != 0) break;
 
         if (!write) {
@@ -672,6 +685,7 @@ static int FloppyIo(struct floppy_data* flp, struct transfer* io) {
 }
 
 static int FloppyReadWrite(struct aio* aio) {
+    PROF(flp_queue, aio->transfer.offset / SECTOR_SIZE, aio->transfer.length_remaining / SECTOR_SIZE);
     if (floppy_drives_installed[0] != NULL) {
         return KePostMessage(floppy_drives_installed[0]->msgbox, (const void*) &aio, TIMEOUT_INSTANT);
     }
@@ -743,15 +757,24 @@ void FloppyDriverThread(void* _flp) {
             KeSignalDoneIO(aio, ENOTSUP);
             continue;
         }
+        if (have_request) {
+            PROF(flp_start, aio->transfer.offset / SECTOR_SIZE, 0);
+        }
         FloppyMotor(flp, have_request);
 
         if (have_request) {
             next_timeout = MS_TO_NS(MOTOR_IDLE_MS);
+            PROF(flpio_b, aio->transfer.offset / SECTOR_SIZE, aio->transfer.length_remaining / SECTOR_SIZE);
             int res = FloppyIo((struct floppy_data*) aio->node->data, &aio->transfer);
+            PROF(flpio_e, 0, res);
             KeSignalDoneIO(aio, res);
 
         } else {
             next_timeout = TIMEOUT_INFINITE;
+
+            /* Nothing has happened here for a while: a good moment to print what the profiler has recorded. */
+            PROF(flp_idle, 0, 0);
+            KeProfFlush(true);
         }
     }
 }

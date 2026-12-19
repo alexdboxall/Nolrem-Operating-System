@@ -24,6 +24,11 @@ export struct point WmGetMousePositionGlobal(void) {
     return (struct point) {.x = mouse_x, .y = mouse_y};
 }
 
+/* To be called during initialisation only - this isn't thread safe. */
+void WmSetMouseBounds(struct rect r) {
+    mouse_bounds = r;
+}
+
 void WmHandleMouseInput(uint8_t click_bits, int16_t delta_x, int16_t delta_y, int scrollx, int scrolly) {
     int new_mx = mouse_x + delta_x;
     int new_my = mouse_y + delta_y;

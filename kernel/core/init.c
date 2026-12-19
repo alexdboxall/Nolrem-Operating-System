@@ -25,6 +25,8 @@
 #include <thread.h>
 #include <diskutil.h>
 #include <diskcache.h>
+#include <prof.h>
+#include <bootvideo.h>
 #include <dev.h>
 #include <msgbox.h>
 #include <arch.h>
@@ -95,6 +97,9 @@ export _Noreturn pageable void KeInitKernel(struct kernel_boot_info* boot_info) 
     KeInitTimer();
     ArchInit();
     ArchCallGlobalConstructors();
+
+    /* Before KeInitPhys, which gives the memory that this is in back. */
+    KeInitBootVideo(boot_info);
 
     KeInitPhys(
         (void*)((size_t) boot_info->ram_table + ARCH_KRNL_MAPPING_BASE), 

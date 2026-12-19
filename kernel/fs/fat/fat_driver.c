@@ -14,6 +14,7 @@
 #include <msgbox.h>
 #include <mutex.h>
 #include <fs/fat/fat_private.h>
+#include <prof.h>
 
 #define FAT_QUEUE_DEPTH 16
 
@@ -46,6 +47,7 @@ static void FatDriverThread(void* _fat) {
         }
 
         int status;
+        PROF(fatreq_b, req.aio->transfer.offset, req.aio->transfer.length_remaining);
         if (req.directory) {
             /* Directories can only be read, and the vnode doesn't let anything else get this far. */
             status = FatReadDirectoryEntrySync(fat, req.cluster, &req.aio->transfer);
@@ -72,6 +74,7 @@ static void FatDriverThread(void* _fat) {
                 break;
             }
         }
+        PROF(fatreq_e, 0, status);
         KeSignalDoneIO(req.aio, status);
     }
 }

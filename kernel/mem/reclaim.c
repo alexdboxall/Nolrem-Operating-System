@@ -5,6 +5,7 @@
 #include <vfs.h>
 #include <vmm.h>
 #include <spinlock.h>
+#include <prof.h>
 
 #define MAX_RECLAIM_CALLBACKS   8
 
@@ -28,6 +29,7 @@ export int KeRegisterReclaimCallback(ke_reclaim_callback_t callback) {
 }
 
 export void KeReclaimMemory(void) {
+    PROF(reclaim_b, 0, 0);
     KeDiscardPage();
     KeDiscardPage();
 
@@ -44,4 +46,5 @@ export void KeReclaimMemory(void) {
 
     KePurgeOldVnodes();
     KePurgeFreeAreasFromHeap();
+    PROF(reclaim_e, 0, 0);
 }

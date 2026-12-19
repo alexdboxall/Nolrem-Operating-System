@@ -8,6 +8,7 @@
 
 ; 0x500  - 0x5FF		INITIAL RAM MAP (BIOS FORMAT)
 ; 0x900  - 0x93F		BOOTSTRAP GDT
+; 0x1000 - 0x14FF		VBE SCRATCH (INFO BLOCK, MODE INFO, MODE NUMBER LIST)
 ; 0x6F?? - 0x7000		REAL MODE (FIRMWARE.LIB STACK)
 ; 0x7C00 - 0x7DFF		STAGE 1/2 BOOTLOADER CODE/DATA
 ; 0x8000 - 0xBFFF		BOOTLOAD.EXE CODE/DATA
@@ -354,6 +355,8 @@ firmware_info:
 	dd get_file_size
 	dd read_file
 	dd exit_firmware
+	dd get_video_modes
+	dd set_video_mode
 
 putchar:
 	mov eax, [esp + 4]	; x
@@ -454,6 +457,27 @@ fail_generic2:
 	ret
 
 exit_firmware:
+	ret
+
+; size_t get_video_modes(struct boot_video_mode* out, size_t max)
+; Only looks at what VBE says (so nothing changes on the screen). 'out' has to be below 64KiB.
+get_video_modes:
+	push ebx
+	mov eax, [esp + 8]
+	mov ebx, [esp + 12]
+	mov [realModeCommand], byte 3
+	call SWITCH_TO_REAL
+	pop ebx
+	ret
+
+; int set_video_mode(size_t firmware_id)
+; Switches to that VBE mode, with a linear framebuffer. Returns 0 on success.
+set_video_mode:
+	push ebx
+	mov eax, [esp + 8]
+	mov [realModeCommand], byte 4
+	call SWITCH_TO_REAL
+	pop ebx
 	ret
 
 STR_fail_generic1_reached db "Could not find file (op: size)", 0xA, 0
@@ -785,6 +809,8 @@ rmSwitchyStack dd 0
 ; 0 = read key
 ; 1 = wait 100ms
 ; 2 = read sector
+; 3 = get the VBE modes (DATA1 = struct boot_video_mode array, DATA2 = how many fit)
+; 4 = set a VBE mode (DATA1 = VBE mode number)
 realModeCommand db 0
 
 realModeData1 dd 0
@@ -848,6 +874,10 @@ real16:
 	je bios_wait_100ms
 	cmp al, 2
 	je bios_read_sector
+	cmp al, 3
+	je bios_get_video_modes
+	cmp al, 4
+	je bios_set_video_mode
 
 	mov [realModeRet1], dword -1
 	jmp goBackHome
@@ -913,6 +943,175 @@ bios_read_sector:
 	mov dl, [boot_drive]
 	call BiosReadSector
 	jmp goBackHome
+
+; ============================================================================
+; VESA BIOS EXTENSIONS (real mode)
+; ============================================================================
+
+VBE_INFO equ 0x1000		; 512 byte VbeInfoBlock
+VBE_MODE equ 0x1200		; 256 byte ModeInfoBlock
+VBE_LIST equ 0x1300		; mode numbers (copied out of wherever the BIOS keeps them), 0xFFFF ends it
+
+; Each one the BIOS lists is looked at, and the ones with a linear framebuffer and direct colour (15, 16, 24 or
+; 32 bits a pixel) that are at least 640x480 are written to the array as a struct boot_video_mode (32 bytes):
+;	+0  width	+4  height	+8  pitch	+12 bits per pixel (the BOOTVIDEO_ info)
+;	+16 red size, red pos, green size, green pos, blue size, blue pos	+24 framebuffer	+28 VBE mode number
+; Anything the BIOS touches might be changed by it, so the state is kept in memory, not in registers.
+; OUT: EAX = number of modes written (0 if there is no VBE 2.0 or newer)
+bios_get_video_modes:
+	cld
+	mov eax, [realModeData1]
+	test eax, 0xFFFF0000
+	jnz .none			; not somewhere that real mode can reach
+	mov [vbe_out], ax
+	mov ax, [realModeData2]
+	mov [vbe_left], ax
+	mov word [vbe_found], 0
+
+	xor ax, ax
+	mov es, ax
+	mov dword [VBE_INFO], 'VBE2'	; asks for the VBE 2.0 and newer information block
+	mov di, VBE_INFO
+	mov ax, 0x4F00
+	int 0x10
+	mov bx, ax
+	xor ax, ax
+	mov ds, ax
+	cmp bx, 0x004F
+	jne .none
+	cmp dword [VBE_INFO], 'VESA'
+	jne .none
+	mov ax, [VBE_INFO + 4]
+	mov [vbe_ver], ax
+	cmp ax, 0x0200			; linear framebuffers are VBE 2.0 and up
+	jb .none
+
+	; Take the mode list somewhere that we know the BIOS won't change it.
+	mov si, [VBE_INFO + 0x0E]
+	mov fs, [VBE_INFO + 0x10]
+	mov di, VBE_LIST
+	mov cx, 250
+.copy:
+	mov ax, [fs:si]
+	add si, 2
+	cmp ax, 0xFFFF
+	je .copied
+	mov [di], ax
+	add di, 2
+	loop .copy
+.copied:
+	mov word [di], 0xFFFF
+	xor ax, ax
+	mov fs, ax
+	mov [vbe_next], word VBE_LIST
+
+.next_mode:
+	xor ax, ax
+	mov ds, ax
+	mov es, ax
+	mov bx, [vbe_next]
+	mov cx, [bx]
+	cmp cx, 0xFFFF
+	je .done
+	add word [vbe_next], 2
+	mov [vbe_number], cx
+	mov di, VBE_MODE
+	mov ax, 0x4F01
+	int 0x10
+	mov bx, ax
+	xor ax, ax
+	mov ds, ax
+	cmp bx, 0x004F
+	jne .next_mode
+
+	mov ax, [VBE_MODE]
+	and ax, 0x0099			; supported, colour, graphics, and has a linear framebuffer
+	cmp ax, 0x0099
+	jne .next_mode
+	cmp byte [VBE_MODE + 0x1B], 6	; direct colour
+	jne .next_mode
+	movzx edx, byte [VBE_MODE + 0x19]	; bits per pixel
+	cmp dl, 15
+	je .depth_ok
+	cmp dl, 16
+	je .depth_ok
+	cmp dl, 24
+	je .depth_ok
+	cmp dl, 32
+	jne .next_mode
+.depth_ok:
+	cmp word [VBE_MODE + 0x12], 640
+	jb .next_mode
+	cmp word [VBE_MODE + 0x14], 480
+	jb .next_mode
+	mov eax, [VBE_MODE + 0x28]
+	test eax, eax
+	jz .next_mode
+	cmp word [vbe_left], 0
+	je .done
+
+	; Fill in the entry.
+	mov di, [vbe_out]
+	mov [di + 24], eax			; framebuffer
+	mov [di + 12], edx			; bits per pixel
+	movzx eax, word [VBE_MODE + 0x12]
+	mov [di], eax
+	movzx eax, word [VBE_MODE + 0x14]
+	mov [di + 4], eax
+	movzx eax, word [vbe_number]
+	mov [di + 28], eax
+	mov dword [di + 20], 0			; (so the reserved word is clear too)
+
+	; VBE 3.0 has separate pitch and colour fields for the linear version of the mode.
+	movzx eax, word [VBE_MODE + 0x10]
+	mov si, VBE_MODE + 0x1F
+	cmp word [vbe_ver], 0x0300
+	jb .layout
+	cmp word [VBE_MODE + 0x32], 0
+	je .layout
+	movzx eax, word [VBE_MODE + 0x32]
+	mov si, VBE_MODE + 0x36
+.layout:
+	mov [di + 8], eax
+	add di, 16
+	movsw				; red, green and blue: size, then position, each
+	movsw
+	movsw
+
+	add word [vbe_out], 32
+	dec word [vbe_left]
+	inc word [vbe_found]
+	jmp .next_mode
+
+.none:
+	mov word [vbe_found], 0
+.done:
+	xor ax, ax
+	mov ds, ax
+	movzx eax, word [vbe_found]
+	jmp goBackHome
+
+; IN:  DATA1 = VBE mode number
+; OUT: EAX = 0 if it worked
+bios_set_video_mode:
+	mov bx, [realModeData1]
+	or bh, 0x40				; with the linear framebuffer
+	xor ax, ax
+	mov es, ax
+	xor di, di
+	mov ax, 0x4F02
+	int 0x10
+	cmp ax, 0x004F
+	setne al
+	movzx eax, al
+	jmp goBackHome
+
+vbe_ver dw 0
+vbe_next dw 0
+vbe_number dw 0
+vbe_out dw 0
+vbe_left dw 0
+vbe_found dw 0
 
 goBackHome:
 	cli
@@ -994,4 +1193,9 @@ protected_mode_return:
 	pop edi
 	ret
 
+; The RAM table copy starts here, and can be 24 bytes for every entry that e820 gave (the most that fits is 42,
+; from 0x504 to the GDT at 0x900). It has to stay in front of the sector buffer at 0xD000.
+%if ($ - $$) > 0x1000 - 42 * 24
+%error "BIOS.SYS has grown too big: the RAM table would run into the sector buffer"
+%endif
 proper_ram_table:

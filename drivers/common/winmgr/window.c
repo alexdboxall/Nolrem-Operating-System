@@ -644,12 +644,23 @@ extern void WmInitWindowSubsystem();
 
 export pageable void InitDriver(void) {
     KeInitSpinlock(&winmgr_lock);
-    /*
+
+    struct graphics_driver* kgfx = KeGetKernelGraphicsDriver();
+    struct graphics_capabilities caps = kgfx->get_capabilities(kgfx);
+    WmSetMouseBounds((struct rect) {
+        .x = 0,
+        .y = 0,
+        .w = caps.screen_w_px,
+        .h = caps.screen_h_px
+    });
+
+     /*
      * The kernel owns the system message box and the hardware hooks; this is
      * where the window manager takes on the jobs that need a user interface.
      */
     KeSetMouseHandler(WmHandleMouseInput);
     KeSetHardErrorHandler(WmHardError);
+
     WmInitDcCache();
     WmInitWindowSubsystem();
     WmInitWindowClassSubsystem();
@@ -675,6 +686,7 @@ void WmSetManagedWindowText(struct window* win, const char* text, bool lock) {
     if (lock) WmUnlock();
 }
 
+/* TODO: remove the ability for it to do unbounded - let caller use WmGetManagedWindowTextLength */
 void WmGetManagedWindowText(struct window* win, char** ptr_to_out_buffer, size_t max, bool lock) {
     if (ptr_to_out_buffer == NULL) {
         return;
@@ -689,6 +701,53 @@ void WmGetManagedWindowText(struct window* win, char** ptr_to_out_buffer, size_t
         (*ptr_to_out_buffer)[max - 1] = 0;
     }
     if (lock) WmUnlock();
+}
+
+size_t WmGetManagedWindowTextLength(struct window* win, bool lock) {
+    if (lock) WmLock();
+    size_t retv = 0;
+    if (win->managed_window_text != NULL) {
+        retv = strlen(win->managed_window_text);
+    }
+    if (lock) WmUnlock();
+    return retv;
+}
+
+size_t WmGetTextLength(struct window* win) {
+    WmLock();
+    bool remote = WmIsWindowRemote(win);
+    if (remote) {
+        size_t len = WmGetManagedWindowTextLength(win, false);
+        WmUnlock();
+        return len;
+    } else {
+        WmUnlock();
+        return WmDispatchMessage((struct msg) {
+            .win = win,
+            .type = WM_GETWINTEXTLEN,
+        });
+    }
+}
+
+int WmGetText(struct window* win, char* out_buffer, size_t max) {
+    WmLock();
+    bool remote = WmIsWindowRemote(win);
+    if (remote) {
+        WmGetManagedWindowText(win, &out_buffer, max, false);
+        WmUnlock();
+        return 0;
+    } else {
+        WmUnlock();
+        if (max > INT32_MAX - 1) {
+            return ENAMETOOLONG;
+        }
+        return WmDispatchMessage((struct msg) {
+            .win = win,
+            .type = WM_GETWINTEXT,
+            .p_arg = out_buffer,
+            .i_arg = max
+        });
+    }
 }
 
 /*

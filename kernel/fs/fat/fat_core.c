@@ -18,6 +18,7 @@
 #include <heap.h>
 #include <aio.h>
 #include <fs/fat/fat_private.h>
+#include <prof.h>
 
 /*
 * Tear down an aio that was created with KeCreateIO but which the driver failed to
@@ -40,9 +41,11 @@ static int FatDiskDo(struct file* disk, struct transfer* io, bool write) {
     struct aio aio;
     KeCreateIO(&aio, disk, *io, NULL, NULL);
 
+    PROF(fatdisk_b, io->offset, io->length_remaining);
     int status = write ? KeWriteFile(&aio) : KeReadFile(&aio);
     if (status != 0) {
         FatIoAbort(&aio, status);
+        PROF(fatdisk_e, 0, status);
         return status;
     }
 
@@ -51,6 +54,7 @@ static int FatDiskDo(struct file* disk, struct transfer* io, bool write) {
         *io = aio.transfer;
     }
 
+    PROF(fatdisk_e, 0, status);
     return status;
 }
 

@@ -18,6 +18,7 @@
 #include <transfer.h>
 #include <assert.h>
 #include <cpz.h>
+#include <prof.h>
 
 /*
  * See module.h for what a module and an instance are.
@@ -375,7 +376,16 @@ static int KeRelocateImagePage(struct module_instance* inst, size_t page_vaddr, 
     return 0;
 }
 
+static int KeRelocatableReloadInner(size_t frame, struct virt_loader* vr, struct page_origin* po);
+
 export int KeRelocatableReload(size_t frame, struct virt_loader* vr, struct page_origin* po) {
+    PROF(reloc_b, po->file_offset, vr->context_s);
+    int res = KeRelocatableReloadInner(frame, vr, po);
+    PROF(reloc_e, po->file_offset, res);
+    return res;
+}
+
+static int KeRelocatableReloadInner(size_t frame, struct virt_loader* vr, struct page_origin* po) {
     KeEnsureKernelStack(2048);
     struct module_instance* inst = vr->context_p;
     if (inst == NULL || vr->context_s >= (size_t) inst->mod->num_segments || !po->is_file) {
@@ -710,7 +720,9 @@ static int KeCreateModuleFromFile(const char* path, struct module** out) {
     }
     KeSortModuleRelocations(mod->relocs, mod->num_relocs);
 
+    PROF(symload_b, 0, 0);
     res = ArchLoadSymbols(file, mod->cpz, false, &mod->symbols, &mod->num_symbols);
+    PROF(symload_e, mod->num_symbols, res);
     if (res != 0) {
         mod->symbols = NULL;
         mod->num_symbols = 0;
@@ -1057,7 +1069,9 @@ static int KeOpenModuleInternal(struct vas* vas, const char* path, int ver_mode,
 
     struct module* mod = KeFindLoadedModuleByPath(path);
     if (mod == NULL) {
+        PROF(modload_b, 0, 0);
         int res = KeCreateModuleFromFile(path, &mod);
+        PROF(modload_e, 0, res);
         if (res != 0) {
             return res;
         }

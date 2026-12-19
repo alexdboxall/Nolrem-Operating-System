@@ -6,6 +6,7 @@
 #include <arch.h>
 #include <string.h>
 #include <vmm.h>
+#include <prof.h>
 #include <errno.h>
 #include <phys.h>
 #include <allocvirt.h>
@@ -910,10 +911,15 @@ int KeVmmDefaultReload(size_t frame, struct virt_loader* vr, struct page_origin*
 
 /* Only call on file origins. May block; called under origin->mtx. */
 static int KeLoadOriginIntoFrame(struct page_origin* origin, size_t frame) {
+    PROF(origin_b, origin->file_offset, origin->loader.reload_func != NULL);
+    int res;
     if (origin->loader.reload_func != NULL) {
-        return origin->loader.reload_func(frame, &origin->loader, origin);
+        res = origin->loader.reload_func(frame, &origin->loader, origin);
+    } else {
+        res = KeVmmDefaultReload(frame, &origin->loader, origin);
     }
-    return KeVmmDefaultReload(frame, &origin->loader, origin);
+    PROF(origin_e, origin->file_offset, res);
+    return res;
 }
 
 /*

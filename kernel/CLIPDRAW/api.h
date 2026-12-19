@@ -377,6 +377,7 @@ struct point GetPenOrigin(pen_t pen);
 #define WM_CREATE               14
 #define WM_SETWINTEXT           15
 #define WM_GETWINTEXT           16
+#define WM_GETWINTEXTLEN        17
 
 #define HIT_TOP_BORDER      (1 << 0)
 #define HIT_LEFT_BORDER     (1 << 1)

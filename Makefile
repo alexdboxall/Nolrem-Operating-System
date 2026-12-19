@@ -19,12 +19,16 @@ SYSROOT_STATIC = ./sysroot_static
 
 SUBDIRS := 
 
+# Extra defines for the kernel, e.g.  make KERNEL_DEFINES="-DKE_LOG_MUTE=1 -DKE_LOG_DIVISOR=1"  (see core/log.c and
+# include/prof.h; do a clean build after changing them, as make doesn't notice).
+KERNEL_DEFINES =
+
 debug_compile:
-	$(MAKE) -C $(BUILD_SOURCE_DIR)
+	$(MAKE) -C $(BUILD_SOURCE_DIR) CPPDEFINES="$(KERNEL_DEFINES)"
 	
 release_compile:
 #	rm -r $(BUILD_SOURCE_DIR)/test/internal
-	$(MAKE) -C $(BUILD_SOURCE_DIR) CPPDEFINES=-DNDEBUG 
+	$(MAKE) -C $(BUILD_SOURCE_DIR) CPPDEFINES="-DNDEBUG $(KERNEL_DEFINES)"
 	# we can't set LINKER_STRIP=-s, as it removes .symtab and .strtab, which we need
 	
 common_header:

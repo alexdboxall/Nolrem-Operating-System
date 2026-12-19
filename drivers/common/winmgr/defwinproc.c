@@ -116,6 +116,23 @@ static void WmDefaultNonClientPaint(struct dc* dc, struct window* win) {
         win->local_win_bound.h,
         CdGetStockBrush(STOCK_BRUSH_BLACK)
     );
+
+    char titlebar_text[96];
+    WmGetText(win, titlebar_text, sizeof(titlebar_text));
+    CdDrawTextLine(
+        dc, 
+        WmGetSystemFontBold(), 
+        titlebar_text, 
+        (struct point) {.x = border_width + 3, .y = border_width + 3}, 
+        win->local_win_bound.w - border_width * 2 - 6, 
+        CdEverythingRegion(), 
+        WhiteColour(),
+        TEXTLINEOUT_STOP_BEFORE_CLIP_CHAR | TEXTLINEOUT_TOP | TEXTLINEOUT_LEFT
+            | TEXTLINEOUT_USEKERN | TEXTLINEOUT_UTF8 
+            | TEXTLINEOUT_STOP_ON_NEWLINE | TEXTLINEOUT_STOP_ON_TAB,
+        NULL,
+        0
+    );
 }
 
 
@@ -300,6 +317,9 @@ export int WmDefaultWindowProcedure(struct window* win, struct msg msg) {
 
     case WM_GETWINTEXT:
         return WmDefaultGetWindowText(win, msg);
+
+    case WM_GETWINTEXTLEN:
+        return WmGetManagedWindowTextLength(win, true);
         
     case WM_CREATE:
     case WM_ACTIVATE:

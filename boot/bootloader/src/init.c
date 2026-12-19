@@ -1,10 +1,18 @@
 #include <bootloader.h>
 #include <elf.h>
 #include <util.h>
+#include <video.h>
 
 #define ENTRY_POINT __attribute__((__section__(".entrypoint")))
 
 struct kernel_boot_info kboot_info;
+
+/*
+ * Whether the display is NOT switched to a framebuffer mode, which it is if the firmware has any. The boot options
+ * can turn that off. (It is this way round so that it is zero, and so is in the bss, not the data: the data would
+ * push the bss, and the boot information with it, away from 0xA000.)
+ */
+static bool no_framebuffer;
 
 struct firmware_info* firmware;
 struct firmware_info* GetFw(void) {
@@ -58,6 +66,9 @@ static void ShowRamTable(void) {
 }
 
 static void BootOptionsMenu(void) {
+    /* Only worth mentioning if there is a choice. */
+    bool has_framebuffer_modes = BootHasFramebufferModes();
+
     const char* options[] = {
         "[1] - Continue booting",
         "[2] - Reboot",
@@ -85,7 +96,15 @@ static void BootOptionsMenu(void) {
         } else {
             Puts("[F] - Enable floppy drive", BOOTCOL_GREY_ON_BLACK);
         }
-        SetCursor(2, 5 + i + 2);
+        if (has_framebuffer_modes) {
+            SetCursor(4, 5 + i + 1);
+            if (!no_framebuffer) {
+                Puts("[V] - Use VGA compatibility mode for graphics", BOOTCOL_GREY_ON_BLACK);
+            } else {
+                Puts("[V] - Use a VESA mode for graphics", BOOTCOL_GREY_ON_BLACK);
+            }
+        }
+        SetCursor(2, 5 + i + 3);
         Printf("Boot structure is at 0x%X, 0x%X", (size_t) &kboot_info, (size_t) kboot_info.ram_table);
 
 retry:;
@@ -105,6 +124,8 @@ retry:;
             }
         } else if (key == 'F' || key == 'f') {
             kboot_info.enable_floppy ^= 1;
+        } else if ((key == 'V' || key == 'v') && has_framebuffer_modes) {
+            no_framebuffer = !no_framebuffer;
         } else {
             goto retry;
         }
@@ -191,6 +212,9 @@ void ENTRY_POINT InitBootloader(struct firmware_info* fw) {
         }
         BootOptionsMenu();
     }
+
+    /* Last, as there is no text screen to write to after this. */
+    BootChooseGraphics(&kboot_info, !no_framebuffer);
 
     ExitBootServices();
 

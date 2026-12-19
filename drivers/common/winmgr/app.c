@@ -13,6 +13,10 @@
 
 #define APP_QUEUE_SIZE  12
 
+export bool WmIsWindowRemote(struct window* win) {
+    return WmGetAppObjForProcess() != win->app;
+}
+
 static uint64_t WmGetCaretBlinkRate(void) {
     return MS_TO_NS(500);
 }
@@ -120,7 +124,7 @@ export bool WmIsKernelAddress(size_t addr) {
 export int WmDispatchMessage(struct msg msg) {
     WmLock();
     struct window* win = msg.win;
-    bool remote = win->app != WmGetAppObjForProcess();
+    bool remote = WmIsWindowRemote(win);
     winproc_t proc = win->winclass->proc;
     WmUnlock();
     int retv = EINVAL;

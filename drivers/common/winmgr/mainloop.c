@@ -341,6 +341,8 @@ export _Noreturn void WmMainloop(void) {
     if (test_app != NULL) {
         struct window* win = WmCreateWindow(test_app, WmGetDesktop(), NULL, w1pos, true);
         struct window* win2 = WmCreateWindow(test_app, WmGetDesktop(), NULL, w2pos, true);
+        WmSetManagedWindowText(win, "Window 1", true);
+        WmSetManagedWindowText(win2, "Window 2", true);
         if (win2 != NULL) {
             WmCreateWindow(test_app, win2, NULL, w3pos, true);
         }

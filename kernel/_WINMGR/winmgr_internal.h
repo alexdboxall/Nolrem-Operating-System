@@ -167,5 +167,13 @@ int WmAdjustWindowRect(struct rect* rect, struct window* win, struct window_clas
 
 void WmSetManagedWindowText(struct window* win, const char* text, bool lock);
 void WmGetManagedWindowText(struct window* win, char** ptr_to_out_buffer, size_t max, bool lock);
+size_t WmGetManagedWindowTextLength(struct window* win, bool lock);
 
 struct font* WmGetSystemFont(void);
+struct font* WmGetSystemFontBold(void);
+
+void WmSetMouseBounds(struct rect r);
+bool WmIsWindowRemote(struct window* win);
+
+size_t WmGetTextLength(struct window* win);
+int WmGetText(struct window* win, char* out_buffer, size_t max);

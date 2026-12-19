@@ -9,6 +9,7 @@
 #include <aio.h>
 #include <cpz.h>
 #include <arch.h>
+#include <prof.h>
 
 /*
  * CPZ: images stored as independently compressed 4096 byte pages.
@@ -645,7 +646,10 @@ export int KeReadCpzImagePage(struct cpz_image* image, size_t index, void* out) 
     if (image == NULL || out == NULL) {
         return EINVAL;
     }
-    return KeCpzReadPage(image, image->file, index, out);
+    PROF(cpz_b, index, 0);
+    int res = KeCpzReadPage(image, image->file, index, out);
+    PROF(cpz_e, index, res);
+    return res;
 }
 
 /*

@@ -29,6 +29,7 @@
 #include <transfer.h>
 #include <phys.h>
 #include <reclaim.h>
+#include <prof.h>
 
 #define DC_BUCKETS      128
 #define DC_MIN_SHIFT    9       /* 512 */
@@ -440,10 +441,12 @@ static int DcAccess(struct aio* aio, bool write) {
     uint32_t gen = 0;
     if (cacheable) {
         if (DcTryHit(dev, aio, first, last - first + 1, &gen)) {
+            PROF(dc_hit, first, last - first + 1);
             KeSignalDoneIO(aio, 0);
             DcPutDev(dev);
             return 0;
         }
+        PROF(dc_miss, first, last - first + 1);
     } else if (write) {
         /* Take the blocks out now, so nothing reads them while the write is under way. */
         if (KeAcquireMutex(&lock, TIMEOUT_INFINITE) == 0) {

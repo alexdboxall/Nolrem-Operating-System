@@ -1,6 +1,7 @@
 #include "vga16.h"
 #include <CLIPDRAW/api.h>
 #include <arch.h>
+#include <prof.h>
 #include <vmm.h>
 #include <vfs.h>
 #include <errno.h>
@@ -429,6 +430,7 @@ static int VgaBitmapReload(size_t frame, struct virt_loader* vr, struct page_ori
     if (!storage || !po->is_file) return EINVAL;
 
     KeLogPrintf("VgaBitmapReload...\n");
+    PROF(vgabmp_b, po->file_offset, 0);
     size_t offset = po->file_offset;
     size_t size = 0;
     if (offset < storage->total_len) {
@@ -447,6 +449,7 @@ static int VgaBitmapReload(size_t frame, struct virt_loader* vr, struct page_ori
                    offset, size, out);
 
     VmmUnmapFrame(out);
+    PROF(vgabmp_e, offset, 0);
     KeLogPrintf("VgaBitmapReload done...\n");
     return 0;
 }

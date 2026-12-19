@@ -4,8 +4,33 @@
 #include <kgfx.h>
 #include <common.h>
 #include <stdarg.h>
+#include <arch.h>
+#include <prof.h>
 
 #define PORT 0x3F8
+
+/*
+ * Serial speed is 115200 / KE_LOG_DIVISOR. Emulators that model the UART's speed (QEMU does) make every character wait for
+ * its turn, so at the default of 3 (38400 baud) the log can't go faster than about 3800 characters a second, and a log of
+ * 40 KB takes ten seconds to print: that time is spent inside KeLogPrintf, with everything that called it waiting. 1 is
+ * three times as fast. (On real hardware both ends have to agree, so leave it alone there.)
+ */
+#ifndef KE_LOG_DIVISOR
+#define KE_LOG_DIVISOR 3
+#endif
+
+/*
+ * KE_LOG_MUTE=1 starts the kernel with the log muted: KeLogPrintf then does nothing at all (not even the screen), so the
+ * time that printing takes can be taken out of a profile. The profiler still prints its own batches.
+ */
+#ifndef KE_LOG_MUTE
+#define KE_LOG_MUTE 0
+#endif
+
+static bool log_muted = KE_LOG_MUTE;
+static uint32_t log_calls = 0;
+static uint32_t log_chars = 0;
+static uint64_t log_ticks = 0;
 
 static inline void outb(unsigned short port, unsigned char val) {
     asm volatile("outb %0, %1" : : "a"(val), "Nd"(port));
@@ -19,6 +44,10 @@ static inline unsigned char inb(unsigned short port) {
 
 static void KeLogCharacter(char c) {
     static bool disp_mode = false;
+    if (log_muted) {
+        return;
+    }
+    log_chars++;
     if (c == 0x01) {
         disp_mode = true;
     } else if ((uint8_t) c == 0x02) { 
@@ -67,7 +96,22 @@ static void KeLogString(char* s) {
     }
 }
 
+/* Returns the old setting. */
+export bool KeLogSetMuted(bool muted) {
+    bool old = log_muted;
+    log_muted = muted;
+    return old;
+}
+
+/* How much has been logged and how long it took (in performance counter ticks), since the start. */
+export void KeGetLogStats(uint32_t* calls, uint32_t* chars, uint32_t* ticks) {
+    *calls = log_calls;
+    *chars = log_chars;
+    *ticks = (uint32_t) log_ticks;
+}
+
 export void KeLogPrintf(const char* format, ...) {
+    uint64_t started = log_muted ? 0 : ArchGetPerformanceCounter();
     va_list args;
     va_start(args, format);
 
@@ -119,6 +163,11 @@ export void KeLogPrintf(const char* format, ...) {
     }
 
     va_end(args);
+
+    if (!log_muted) {
+        log_calls++;
+        log_ticks += ArchGetPerformanceCounter() - started;
+    }
 }
 
 pageable void KeInitLog(void) {
@@ -127,7 +176,7 @@ pageable void KeInitLog(void) {
 
     outb(PORT + 1, 0x00);    // Disable all interrupts
     outb(PORT + 3, 0x80);    // Enable DLAB (set baud rate divisor)
-    outb(PORT + 0, 0x03);    // Set divisor to 3 (lo byte) -> 38400 baud
+    outb(PORT + 0, KE_LOG_DIVISOR);    // Set divisor (lo byte); 3 is 38400 baud
     outb(PORT + 1, 0x00);    //                  (hi byte)
     outb(PORT + 3, 0x03);    // 8 bits, no parity, one stop bit (8N1)
     outb(PORT + 2, 0xC7);    // Enable FIFO, clear them, with 14-byte threshold

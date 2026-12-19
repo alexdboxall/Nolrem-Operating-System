@@ -6,6 +6,7 @@
 #include <machine/x86.h>
 #include <interrupt.h>
 #include <vmm.h>
+#include <prof.h>
 #include <syscall.h>
 #include <scheduler.h>
 #include <errno.h>
@@ -78,7 +79,9 @@ static void x86HandleInterruptProper(struct x86_regs* r) {
         KeLogPrintf("            CR2 0x%X\n", cr2);
         KeLogPrintf("         REASON 0x%X\n", reason);
 
+        PROF(pf_b, cr2, reason);
         KeHandlePageFault(cr2, reason);
+        PROF(pf_e, cr2, reason);
         return;
     }
 

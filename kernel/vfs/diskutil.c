@@ -142,12 +142,12 @@ export pageable void KeCreateDiskPartitions(struct file* disk, int disk_type) {
      * already, so caching them would only use more. Not being able to cache is not
      * an error: the disk just works without.
      */
-    if (disk_type != DISKUTIL_TYPE_RAM) {
+    /*if (disk_type != DISKUTIL_TYPE_RAM) {
         int cache_res = KeDiskCacheAttach(disk->node);
         if (cache_res != 0) {
             KeLogPrintf("DISKCACHE: not caching this disk (error %d)\n", cache_res);
         }
-    }
+    }*/
 
     struct file** partitions = KeGetPartitionsForDisk(disk, disk_type);
 

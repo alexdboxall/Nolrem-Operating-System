@@ -31,8 +31,22 @@ static struct spinlock sched_lock;
 static int sched_prevent_count = 0;
 static bool sched_postponed = false;
 static struct thread* sched_postponed_thr = NULL;
-static struct thread* ready_list_head = NULL;
-static struct thread* ready_list_tail = NULL;
+
+/*
+ * The ready queue: one FIFO per priority level, plus a bitmap saying which of them are not empty, so that picking
+ * the best thread is a single bit scan rather than a walk of the whole queue. The level is the top nibble of the
+ * thread's priority (so 16 levels); threads in the same level take turns, whatever the bottom nibble says. The
+ * full priority is still what the preemption check and the quanta calculation use.
+ *
+ * A thread goes on the queue for the priority it has when it is added; changing its priority while it waits takes
+ * effect the next time it is added.
+ */
+#define READY_LEVELS            16
+#define READY_LEVEL_OF(thr)     ((thr)->priority >> 4)
+static struct thread* ready_head[READY_LEVELS];
+static struct thread* ready_tail[READY_LEVELS];
+static uint32_t ready_bitmap = 0;               /* bit N is set if level N has any threads */
+static int ready_count = 0;                     /* threads on the queue, of any level and affinity */
 static struct thread* current_thread = NULL;
 static bool sched_init = false;
 static bool has_defer_msg = 0;
@@ -85,29 +99,45 @@ static bool KeCanThreadRunOnThisCpu(struct thread* thr) {
 }
 
 /*
- * Remove and return the first thread on the ready queue that is allowed to run
- * on this CPU, or NULL if there is none. Scheduler lock must be held.
+ * Remove and return the best thread on the ready queue that is allowed to run on this CPU (the lowest level
+ * first, and the one that has waited longest within it), or NULL if there is none. Scheduler lock must be held.
+ *
+ * Without the priority order, an idle priority thread that is ahead in the queue gets the CPU before a thread that
+ * was just woken to do real work, and it can keep it for a whole timer tick.
  */
 static struct thread* KeFindNextThread(void) {
-    struct thread* prev = NULL;
-    struct thread* thr = ready_list_head;
-    while (thr != NULL) {
-        if (KeCanThreadRunOnThisCpu(thr)) {
-            /* Unlink `thr`. */
-            if (prev == NULL) {
-                ready_list_head = thr->next_ready;
-            } else {
-                prev->next_ready = thr->next_ready;
-            }
-            if (thr == ready_list_tail) {
-                /* `prev` is NULL if `thr` was the only element. */
-                ready_list_tail = prev;
-            }
-            thr->next_ready = NULL;
-            return thr;
+    uint32_t bits = ready_bitmap;
+    while (bits != 0) {
+        int level = __builtin_ctz(bits);
+        bits &= bits - 1;
+
+        /* Nearly always the first one; later ones only if it is pinned to another CPU. */
+        struct thread* prev = NULL;
+        struct thread* thr = ready_head[level];
+        while (thr != NULL && !KeCanThreadRunOnThisCpu(thr)) {
+            prev = thr;
+            thr = thr->next_ready;
         }
-        prev = thr;
-        thr = thr->next_ready;
+        if (thr == NULL) {
+            continue;
+        }
+
+        /* Unlink `thr`. */
+        if (prev == NULL) {
+            ready_head[level] = thr->next_ready;
+        } else {
+            prev->next_ready = thr->next_ready;
+        }
+        if (thr == ready_tail[level]) {
+            /* `prev` is NULL if `thr` was the only element. */
+            ready_tail[level] = prev;
+        }
+        if (ready_head[level] == NULL) {
+            ready_bitmap &= ~(1U << level);
+        }
+        --ready_count;
+        thr->next_ready = NULL;
+        return thr;
     }
     return NULL;
 }
@@ -116,13 +146,16 @@ static void KeAddToBackOfReadyQueue(struct thread* thr) {
     KeAssertSchedulerHeld();
     thr->state = THREAD_STATE_READY;
     thr->next_ready = NULL;
-    if (ready_list_tail != NULL) {
-        ready_list_tail->next_ready = thr;
+    int level = READY_LEVEL_OF(thr);
+    if (ready_tail[level] != NULL) {
+        ready_tail[level]->next_ready = thr;
     }
-    ready_list_tail = thr;
-    if (ready_list_head == NULL) {
-        ready_list_head = thr;
+    ready_tail[level] = thr;
+    if (ready_head[level] == NULL) {
+        ready_head[level] = thr;
     }
+    ready_bitmap |= 1U << level;
+    ++ready_count;
 }
 
 /* Is this CPU currently parked in the idle loop (on current_thread's stack)? */
@@ -450,7 +483,7 @@ void KeSwitchToThread(struct thread* thr) {
         KePanic(PANIC_FUCK_ME);
     }
     if (current_thread->state == THREAD_STATE_RUNNING) {
-        if (ready_list_head == NULL && thr == NULL) {
+        if (ready_count == 0 && thr == NULL) {
             /* Nothing else is available to run, so keep running. */
             return;
         }
@@ -543,7 +576,7 @@ static bool KeShouldPreempt(struct thread* thr) {
         /* Can't switch to it from here; queue it for a CPU that can. */
         return false;
     }
-    return ready_list_head == NULL || thr->priority < KeGetCurrentThread()->priority;
+    return ready_count == 0 || thr->priority < KeGetCurrentThread()->priority;
 }
 
 /*

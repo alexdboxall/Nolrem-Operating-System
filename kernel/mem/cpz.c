@@ -491,7 +491,7 @@ static pageable int KeCpzOpen(struct file* file, bool* is_cpz, struct cpz_image*
     if (file == NULL) {
         return EINVAL;
     }
-    KeEnsureKernelStack(2048);
+    KeEnsureKernelStack(4096);
 
     uint8_t head[CPZ_HEAD_BYTES];       /* the header, and the table too if it is short (it is 4 bytes a page) */
     memset(head, 0, sizeof(head));
@@ -598,7 +598,7 @@ static int KeCpzReadPage(struct cpz_image* img, struct file* file, size_t index,
 
     case CPZ_PAGE_RLE:
     case CPZ_PAGE_DICT:
-        KeEnsureKernelStack(2048);
+        KeEnsureKernelStack(4096);
         res = KeCpzDecodePage(file, &page, out);
         break;
 

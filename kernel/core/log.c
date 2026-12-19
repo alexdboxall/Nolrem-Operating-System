@@ -24,10 +24,10 @@ static void KeLogCharacter(char c) {
     } else if ((uint8_t) c == 0x02) { 
         disp_mode = false;
     } else {
-        while ((inb(PORT + 5) & 0x20) == 0) {
+        /*while ((inb(PORT + 5) & 0x20) == 0) {
             ;
         }
-        outb(PORT, c);
+        outb(PORT, c);*/
         if (disp_mode) {
             KeDisplayLog(c);
         }

@@ -130,6 +130,8 @@ export int CdPaintGradientRectHz(struct dc* dc, int x, int y, int width, int hei
     int32_t adj_b = (b2 - b1) / width;
     int32_t adj_a = (a2 - a1) / width;
 
+    colour_t prev_col = 0;
+    int num_prev = 0;
     struct brush* grad_brush = CdCreateSolidBrush(c1);
     for (int i = 0; i < width; ++i) {
         uint32_t new_r = CLAMP(r1, 0, 255 * 65536) >> 16;
@@ -137,13 +139,21 @@ export int CdPaintGradientRectHz(struct dc* dc, int x, int y, int width, int hei
         uint32_t new_b = CLAMP(b1, 0, 255 * 65536) >> 16;
         uint32_t new_a = CLAMP(a1, 0, 255 * 65536) >> 16;
         colour_t new_col = (new_a << 24) | (new_r << 16) | (new_g << 8) | new_b;
-        CdSetBrushColour(grad_brush, new_col);
-        CdPaintRectWithBrush(dc, x + i, y, 1, height, grad_brush);
+        if (new_col != prev_col) {
+            CdSetBrushColour(grad_brush, new_col);
+            CdPaintRectWithBrush(dc, x + i - num_prev, y, num_prev, height, grad_brush);
+            prev_col = new_col;
+            num_prev = 1;           /* this `new_col`, which is now `prev_col` */
+        } else {
+            num_prev++;
+        }
         r1 += adj_r;
         g1 += adj_g;
         b1 += adj_b;
         a1 += adj_a;
     }
+    CdSetBrushColour(grad_brush, prev_col);
+    CdPaintRectWithBrush(dc, x + width - num_prev, y, num_prev, height, grad_brush);
     KeDerefObject(grad_brush);
     return 0;
 }

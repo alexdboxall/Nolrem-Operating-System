@@ -10,7 +10,7 @@
 #include <CLIPDRAW/font/font_structures.h>
 
 #define TITLEBAR_COL_1              0xFF000080
-#define TITLEBAR_COL_2              0xFF00CAFF
+#define TITLEBAR_COL_2              0xFF0080E0
 #define TITLEBAR_INACTIVE_COL_1     0xFF404040
 #define TITLEBAR_INACTIVE_COL_2     0xFF808080
 

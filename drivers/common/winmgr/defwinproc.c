@@ -119,6 +119,10 @@ static void WmDefaultNonClientPaint(struct dc* dc, struct window* win) {
 
     char titlebar_text[96];
     WmGetText(win, titlebar_text, sizeof(titlebar_text));
+    if (titlebar_text[0] == 0) {
+        return;
+    }
+
     CdDrawTextLine(
         dc, 
         WmGetSystemFontBold(), 

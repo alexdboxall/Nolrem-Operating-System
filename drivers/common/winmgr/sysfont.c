@@ -43,7 +43,7 @@ export struct font* WmGetSystemFont(void) {
 
 /* Does not add reference - just like a stock brush, do NOT deref this! */
 export struct font* WmGetSystemFontBold(void) {
-    struct font* fn = atomic_load(&wm_system_font);
+    struct font* fn = atomic_load(&wm_system_font_bold);
     if (fn != NULL) {
         return fn;
     }

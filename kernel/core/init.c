@@ -8,6 +8,7 @@
 #include <phys.h>
 #include <timer.h>
 #include <allocvirt.h>
+#include <csprng.h>
 #include <dc.h>
 #include <vnode.h>
 #include <vfs.h>
@@ -113,6 +114,7 @@ export _Noreturn pageable void KeInitKernel(struct kernel_boot_info* boot_info) 
     KeInitSem();
     KeInitRwLock();
     KeInitThread();
+    KeInitCsprng();
     KeCreateInitialVas();
     KeInitScheduler();
     ArchEnableInterrupts();

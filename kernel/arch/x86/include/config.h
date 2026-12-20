@@ -41,6 +41,7 @@ typedef struct {
 			uint32_t has_MSR_IA32_PRED_CMD_bit0		: 1;
 			uint32_t has_CPUID						: 1;	
 			uint32_t has_TSC						: 1;
+			uint32_t has_RDRAND						: 1;
 		};
 	};
 

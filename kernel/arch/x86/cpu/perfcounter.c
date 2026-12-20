@@ -122,3 +122,7 @@ export uint64_t ArchGetPerformanceCounterFrequency(void) {
 export uint32_t ArchGetCpuSpeed(void) {
     return cpu_khz;
 }
+
+bool ArchIsPerformanceCounterFastToRead(void) {
+    return use_tsc;
+}

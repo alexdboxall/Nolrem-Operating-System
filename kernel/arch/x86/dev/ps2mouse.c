@@ -3,9 +3,10 @@
 #include <log.h>
 #include <errno.h>
 #include <input.h>
+#include <csprng.h>
+#include <timer.h>
 #include <machine/x86.h>
 #include "ps2controller.h"
-
 
 #define PS2_MOUSE_CMD_ENABLE_DATA_REPORTING  0xF4
 #define PS2_MOUSE_CMD_SET_DEFAULTS            0xF6
@@ -119,6 +120,7 @@ static void Ps2MouseIrqHandler(struct x86_regs*) {
             }
         }
 
+        KeAddIrqTimeAsCsprngEntropy();
         KeReportMouseInput(click_bits, delta_x, delta_y, scrollx, scrolly);
     }
 }

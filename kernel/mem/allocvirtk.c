@@ -18,6 +18,10 @@ export size_t KeAllocVirt(size_t bytes) {
     return KeAllocVirtEx(&krnl_va, bytes);
 }
 
+export size_t KeAllocVirtRandom(size_t bytes) {
+    return KeAllocVirtExRandom(&krnl_va, bytes);
+}
+
 export size_t KeAllocVirtNoHeap(size_t bytes) {
     return KeAllocVirtExNoHeap(&krnl_va, bytes);
 }

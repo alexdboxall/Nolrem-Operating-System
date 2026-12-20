@@ -8,8 +8,8 @@ static struct video_mode_info boot_mode;
 static bool have_boot_mode = false;
 
 /*
- * A bootloader that doesn't say where the colour is in a pixel (a channel size of 0 all round) gets the usual layout
- * for that depth. (The one in this tree always says.)
+ * A bootloader that doesn't say where the colour is in a pixel (a channel size 
+ * of 0 all round) gets the usual layout for that depth. 
  */
 static pageable bool KeFillColourLayout(struct video_mode_info* m) {
     switch (m->bits_per_pixel) {
@@ -30,14 +30,23 @@ static pageable bool KeFillColourLayout(struct video_mode_info* m) {
         m->blue_size = 5;  m->blue_pos = 0;
         return true;
     default:
-        return false;       /* 8 bits and fewer are paletted */
+        /* 8 bits and fewer are paletted */
+        return false;
     }
 }
 
-#define DEFAULT_GRAPHICS_DRIVER "VGA12H.SYS"
-static char graphics_driver[sizeof(((struct kernel_boot_info*) 0)->graphics_driver)] = DEFAULT_GRAPHICS_DRIVER;
+/* 
+ * The filepath of the driver for the boot graphics driver. This is set by the 
+ * bootloader to match the video mode it set. The x86 fallback is VGA mode 12.
+ * Set by `KeInitBootGraphicsDriver`.
+ */
+static char graphics_driver[sizeof(((struct kernel_boot_info*) 0)->graphics_driver)] = "VGA12H.SYS";
 
-static pageable void KeInitBootGraphicsDriver(const struct kernel_boot_info* boot_info) {
+/* 
+ * Loads the bootloader's information about the graphics driver to load into
+ * kernel memory. 
+ */
+static pageable void KeLoadBootGraphicsDriverName(const struct kernel_boot_info* boot_info) {
     const char* name = boot_info->graphics_driver;
     size_t len = 0;
     while (len < sizeof(graphics_driver) - 1 && name[len] != '\0' && name[len] != '/' && name[len] != ':') {
@@ -45,18 +54,20 @@ static pageable void KeInitBootGraphicsDriver(const struct kernel_boot_info* boo
         ++len;
     }
     if (len == 0) {
-        return;             /* an older bootloader, or one that didn't care: the default is already in there */
+        /* Use the default if the bootloader didn't provide anything. */
+        return;
     }
     graphics_driver[len] = '\0';
 }
 
 /*
- * The pointers in what the bootloader hands over are physical addresses, like the RAM table's: the first
- * 'ARCH_KRNL_MAPPING_BASE' bytes of them are what the kernel sees from there up.
+ * The pointers in what the bootloader hands over are physical addresses, like 
+ * the RAM table's: the first 'ARCH_KRNL_MAPPING_BASE' bytes of them are what 
+ * the kernel sees from there up.
  */
 pageable void KeInitBootVideo(const struct kernel_boot_info* boot_info) {
     have_boot_mode = false;
-    KeInitBootGraphicsDriver(boot_info);
+    KeLoadBootGraphicsDriverName(boot_info);
 
     if (boot_info->video == NULL) {
         return;
@@ -90,7 +101,7 @@ pageable void KeInitBootVideo(const struct kernel_boot_info* boot_info) {
     have_boot_mode = true;
 }
 
-export const char* KeGetBootGraphicsDriver(void) {
+export const char* KeGetBootGraphicsDriverName(void) {
     return graphics_driver;
 }
 

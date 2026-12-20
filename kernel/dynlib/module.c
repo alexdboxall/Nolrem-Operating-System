@@ -950,7 +950,8 @@ static int KeOpenModuleByNameInternal(struct vas* vas, const char* name, int ver
 
 /* A new instance at a new address. `mod` has to be a loaded module that is not builtin. */
 static int KeCreateInstance(struct vas* vas, struct module* mod, int depth, struct module_instance** out) {
-    size_t base = KeAllocVirtEx(vas->va, mod->image_size);
+    size_t base = KeAllocVirtExRandom(vas->va, mod->image_size);
+    KeLogPrintf("Creating instance of module at: 0x%X\n", base);
     if (base == 0) {
         return ENOMEM;
     }

@@ -36,7 +36,7 @@ void KeInitBootVideo(const struct kernel_boot_info* boot_info);
  * The file name, in the SYSTEM folder, of the graphics driver that the bootloader chose to go with the display's
  * mode, like "VESA.SYS". "VGA12H.SYS" if it didn't say. Never NULL or empty.
  */
-const char* KeGetBootGraphicsDriver(void);
+const char* KeGetBootGraphicsDriverName(void);
 
 /* Fills in 'out' and returns true, or returns false if the system wasn't started in a linear framebuffer mode. */
 bool KeGetBootVideoMode(struct video_mode_info* out);

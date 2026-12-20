@@ -1,9 +1,12 @@
 #include <common.h>
 #include <cpu.h>
 #include <machine/x86.h>
+#include <log.h>
 
 #define X86_EFLAGS_ID       0x00200000      /* can be changed iff CPUID exists */
 #define X86_CPUID_TSC       (1u << 4)       /* CPUID.1:EDX */
+#define X86_CPUID_RDRAND    (1u << 30)
+
 /* CPUID.1:EDX features that only exist with CR4, so CR4 exists if any is set (it is missing on early 486s). */
 #define X86_CPUID_CR4_FEATS ((1u << 1) | (1u << 2) | (1u << 3) | (1u << 4) | (1u << 6) | (1u << 7))
 
@@ -141,6 +144,7 @@ pageable void x86EnableFeatures(platform_cpu_data_t* pd) {
 
     x86Cpuid(1, &a, &b, &c, &d);
     pd->has_TSC = (d & X86_CPUID_TSC) != 0;
+    pd->has_RDRAND = (c & X86_CPUID_RDRAND) != 0;
 
     /* Some late 486s have CPUID but no CR4, and reading it there is an invalid opcode. */
     bool has_cr4 = (d & X86_CPUID_CR4_FEATS) != 0;
@@ -149,6 +153,10 @@ pageable void x86EnableFeatures(platform_cpu_data_t* pd) {
     uint32_t b7 = 0, c7 = 0, d7 = 0;
     if (max_leaf >= 7) {
         x86Cpuid(7, &a, &b7, &c7, &d7);
+    } else {
+        b7 = 0;
+        c7 = 0;
+        d7 = 0;
     }
 
     size_t cr4 = has_cr4 ? x86GetCr4() : 0;
@@ -156,6 +164,7 @@ pageable void x86EnableFeatures(platform_cpu_data_t* pd) {
     if (has_cr4 && pd->has_TSC) {
         /* Prevent user mode from running RDTSC */
         cr4 |= CPU_CR4_TSD_BIT;
+        KeLogPrintf("CPU FEATURE: disabling user RDTSC\n");
     }
 
     /* Prevents kernel from executing ring 0 code in ring-3 accessible pages. */
@@ -169,11 +178,13 @@ pageable void x86EnableFeatures(platform_cpu_data_t* pd) {
         /* TODO: ensure kernel works with this */
         pd->has_SMAP_on = true;
         cr4 |= CPU_CR4_SMAP_BIT;
+        KeLogPrintf("CPU FEATURE: enabling SMAP\n");
     }
 
     /* Prevent usermode from using SGDT/SIDT/SLDT/SMSW/STR */
     if (has_cr4 && (c7 & CPUID_UMIP)) {
         cr4 |= CPU_CR4_UMIP_BIT;
+        KeLogPrintf("CPU FEATURE: enabling UMIP\n");
     }
 
     if (d7 & CPUID_IBPB_INTEL) {
@@ -214,4 +225,22 @@ void ArchRevokeKernelAccessUsermode(void) {
     if (KeGetCpu()->platform_specific->has_SMAP_on) {
         __asm__ volatile ("clac" ::: "cc");
     }
+}
+
+int ArchTryGetHardwareRNG(uint64_t* out) {
+    if (!KeGetCpu()->platform_specific->has_RDRAND) {
+        return 0;
+    }
+
+    extern uint64_t x86GetRDRAND(void);
+    uint64_t v = x86GetRDRAND();
+    uint32_t success = v >> 32;
+    uint32_t rand = (uint32_t) v;
+
+    if (!success) {
+        return 0;
+    }
+    KeLogPrintf("CPU FEATURE: got a RAND\n");
+    *out = rand;
+    return 32;
 }

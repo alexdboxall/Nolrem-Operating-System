@@ -211,3 +211,10 @@ size_t ArchGetRelocationSize(uint8_t mode);
 void ArchFlushBranchPredictor(void);
 void ArchPermitKernelAccessUsermode(void);
 void ArchRevokeKernelAccessUsermode(void);
+
+/* I.e. true if there's a real perf counter, false if it's emulated */
+bool ArchIsPerformanceCounterFastToRead(void);
+
+/* Returns number of bits of randomness if success. Or 0 if fail. 
+ * The random bits ought be the lower bits. */
+int ArchTryGetHardwareRNG(uint64_t* out_if_success);

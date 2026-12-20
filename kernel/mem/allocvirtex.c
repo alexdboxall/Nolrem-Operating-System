@@ -6,6 +6,7 @@
 #include <vmm.h>
 #include <errno.h>
 #include <panic.h>
+#include <csprng.h>
 
 /* 
  * FreeVirtEx USES THE HEAP! (TO ALLOCATE!)
@@ -43,51 +44,126 @@ export pageable int KeInitVirtArena(struct virt_arena* va, size_t start, size_t 
  * empty one (zero pages, starting just past what was handed out). That is a
  * valid list entry: nothing can be allocated from it, and when the range that
  * was handed out is freed again, FreeVirtEx merges it straight back into it.
+ *
+ * `rand` (ASLR) puts the allocation at a random page in the largest free range, rather than at the start of the
+ * first one that fits. That can leave a free piece on both sides of it, so it can need a new node as well as free
+ * one, and so it is for callers that are allowed to use the VMM heap: it is ignored (the first fit is used) if
+ * `may_free_node` is false. It is also ignored if no node can be had for the split, which only costs the
+ * randomness of that one allocation, not the allocation.
  */
-static size_t KeAllocVirtExImpl(struct virt_arena* va, size_t bytes, bool may_free_node) {
+static size_t KeAllocVirtExImpl(struct virt_arena* va, size_t bytes, bool may_free_node, bool rand) {
     size_t pages = (bytes + PAGE_SIZE - 1) / PAGE_SIZE;
+    bool randomise = rand && may_free_node && pages != 0;
+
+    /*
+     * The node for the piece left over after the allocation, if it is in the middle of a range. Like
+     * KeFreeVirtEx, it has to be got before the arena lock is taken: if the VMM heap is full, growing it allocates
+     * from this arena, and we would be waiting on ourselves.
+     *
+     * The random number is got out here too, so that the arena lock never waits on the RNG's. It is turned into a
+     * position below, once the size of the range is known.
+     */
+    struct virt_range* spare = NULL;
+    uint32_t random = 0;
+    if (randomise) {
+        spare = KeAllocVmmHeap(sizeof(struct virt_range));
+        random = (uint32_t) KeNextCsprng();
+    }
 
     AcquireSpinlock(&va->lock);
 
     struct virt_range* prev = NULL;
     struct virt_range* curr = va->free_list_head;
 
-    while (curr) {
-        if (curr->pages >= pages) {
-            size_t retv = curr->start_addr;
-
-            if (curr->pages == pages && may_free_node) {
-                if (prev) {
-                    prev->next = curr->next;
-                } else {
-                    va->free_list_head = curr->next;
-                }
-                ReleaseSpinlock(&va->lock);
-                KeFreeVmmHeap(curr);
-                return retv;
-
-            } else {
-                curr->start_addr += pages * PAGE_SIZE;
-                curr->pages -= pages;
-                ReleaseSpinlock(&va->lock);
-                return retv;
+    if (randomise) {
+        /* The largest range (the first of them, if there are several) that has room. */
+        struct virt_range* best = NULL;
+        struct virt_range* best_prev = NULL;
+        while (curr) {
+            if (curr->pages >= pages && (best == NULL || curr->pages > best->pages)) {
+                best = curr;
+                best_prev = prev;
             }
+            prev = curr;
+            curr = curr->next;
         }
-        prev = curr;
-        curr = curr->next;
+        prev = best_prev;
+        curr = best;
+    } else {
+        while (curr && curr->pages < pages) {
+            prev = curr;
+            curr = curr->next;
+        }
+    }
+
+    if (curr == NULL) {
+        ReleaseSpinlock(&va->lock);
+        if (spare != NULL) KeFreeVmmHeap(spare);
+        return 0; // no range large enough
+    }
+
+    /*
+     * The page, counting from the start of the range, to put the allocation at. There are this many places in it
+     * where it fits (at most 2^20 in a 32 bit address space: a 32 bit random number is plenty, and the multiply
+     * and shift needs no 64 bit division). Without a node to split with, the start is the only choice that
+     * doesn't need one.
+     */
+    size_t offset = 0;
+    if (randomise && spare != NULL) {
+        size_t places = curr->pages - pages + 1;
+        offset = (size_t) (((uint64_t) random * places) >> 32);
+    }
+
+    size_t retv = curr->start_addr + offset * PAGE_SIZE;
+    size_t after = curr->pages - offset - pages;        /* pages free after the allocation */
+    struct virt_range* to_free = NULL;
+
+    if (offset == 0 && after == 0 && may_free_node) {
+        /* All of it. */
+        if (prev) {
+            prev->next = curr->next;
+        } else {
+            va->free_list_head = curr->next;
+        }
+        to_free = curr;
+
+    } else if (offset == 0) {
+        /* The start of it. */
+        curr->start_addr += pages * PAGE_SIZE;
+        curr->pages -= pages;
+
+    } else if (after == 0) {
+        /* The end of it. */
+        curr->pages = offset;
+
+    } else {
+        /* The middle: the free range is split in two. (Only when offset != 0, so `spare` was needed and got.) */
+        spare->start_addr = retv + pages * PAGE_SIZE;
+        spare->pages = after;
+        spare->next = curr->next;
+        curr->pages = offset;
+        curr->next = spare;
+        spare = NULL;
     }
 
     ReleaseSpinlock(&va->lock);
-    return 0; // no range large enough
+    if (to_free != NULL) KeFreeVmmHeap(to_free);
+    if (spare != NULL) KeFreeVmmHeap(spare);
+    return retv;
 }
 
 export size_t KeAllocVirtEx(struct virt_arena* va, size_t bytes) {
-    return KeAllocVirtExImpl(va, bytes, true);
+    return KeAllocVirtExImpl(va, bytes, true, false);
+}
+
+/* At a random page in the largest free range (ASLR). Uses the VMM heap like KeAllocVirtEx and KeFreeVirtEx. */
+export size_t KeAllocVirtExRandom(struct virt_arena* va, size_t bytes) {
+    return KeAllocVirtExImpl(va, bytes, true, true);
 }
 
 /* For the VMM heap's grow callback only: never touches the VMM heap, see above. */
 export size_t KeAllocVirtExNoHeap(struct virt_arena* va, size_t bytes) {
-    return KeAllocVirtExImpl(va, bytes, false);
+    return KeAllocVirtExImpl(va, bytes, false, false);
 }
 
 /*

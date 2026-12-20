@@ -6,6 +6,7 @@
 #include <thread.h>
 #include <vfs.h>
 #include <string.h>
+#include <csprng.h>
 #include <phys.h>
 #include <transfer.h>
 #include <assert.h>
@@ -24,27 +25,6 @@
 #include <diskutil.h>
 #include <aio.h>
 #include <machine/x86.h>
-
-
-/* DUMMY!!! */
-void x86PlaySound(uint32_t frequency) {
-    (void) frequency;
-    /*if (frequency == 0) return;
-    uint32_t divisor = 1193180 / frequency;
-    outb(0x43, 0xB6);
-    outb(0x42, (uint8_t)(divisor & 0xFF));        // Low byte
-    outb(0x42, (uint8_t)((divisor >> 8) & 0xFF)); // High byte
-    uint8_t speaker_state = inb(0x61);
-    if ((speaker_state & 3) != 3) {
-        outb(0x61, speaker_state | 3);
-    }*/
-}
-
-void x86NoSound(void) {
-    //uint8_t speaker_state = inb(0x61) & 0xFC;
-    //outb(0x61, speaker_state);
-}
-
 
 /*
  * Geometry of a 1.44MB floppy.
@@ -177,6 +157,7 @@ struct floppy_data* floppy_drives_installed[MAX_FLOPPY_DRIVES] = {0};
  * held.
  */
 static void FloppyIrqHandler(struct x86_regs*) {
+    KeAddIrqTimeAsCsprngEntropy();
     if (__atomic_exchange_n(&floppy_irq_armed, false, __ATOMIC_ACQ_REL)) {
         KeReleaseMutex(floppy_irq_mutex);
     }
@@ -252,13 +233,11 @@ static void FloppyMotor(struct floppy_data* flp, bool on) {
     if (on) {
         outb(flp->base + FLOPPY_DOR, DOR_MOTOR_ON);
         if (!flp->motor_on) {
-            x86PlaySound(55);
             PROF(flpspin_b, 0, 0);
             KeSleepMilli(MOTOR_SPINUP_MS);
             PROF(flpspin_e, 0, 0);
         }
     } else {
-        x86NoSound();
         outb(flp->base + FLOPPY_DOR, DOR_MOTOR_OFF);
     }
     flp->motor_on = on;
@@ -342,7 +321,6 @@ static int FloppyStep(struct floppy_data* flp, const uint8_t* cmd, int length, i
 }
 
 static int FloppyStepInner(struct floppy_data* flp, const uint8_t* cmd, int length, int target_cylinder) {
-    x86PlaySound(99);
     for (int attempt = 0; attempt < 5; ++attempt) {
         int st0 = -1;
         int cyl = -1;
@@ -361,7 +339,6 @@ static int FloppyStepInner(struct floppy_data* flp, const uint8_t* cmd, int leng
          */
         if ((st0 & (ST0_IC | ST0_EC)) == 0 && (st0 & ST0_SE) && cyl == target_cylinder) {
             KeSleepMilli(HEAD_SETTLE_MS);
-            x86PlaySound(55);
             return 0;
         }
     }
@@ -521,7 +498,6 @@ static void FloppyDmaInit(struct floppy_data* flp, size_t length, bool write) {
  * Returns EROFS if the disk is write protected, EIO for any other failure.
  */
 static int FloppyTransferRun(struct floppy_data* flp, bool write, int cylinder, int head, int sector, int count) {
-    x86PlaySound(99);
     const uint8_t cmd[] = {
         (write ? CMD_WRITE : CMD_READ) | CMD_FLAG_MFM,  /* No multi-track: we never cross a track. */
         head << 2,                  /* Head and drive 0. */
@@ -556,8 +532,6 @@ static int FloppyTransferRun(struct floppy_data* flp, bool write, int cylinder, 
     if (res[1] & ST1_ERRORS) return EIO;
     if (res[2] & ST2_ERRORS) return EIO;
     if (res[6] != 2) return EIO;
-
-    x86PlaySound(55);
 
     return 0;
 }

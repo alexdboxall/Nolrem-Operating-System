@@ -6,6 +6,7 @@
 #include <machine/x86.h>
 #include "ps2controller.h"
 #include <keycodes.h>
+#include <csprng.h>
 
 static const char set1_map_lower_norm[] = 
     "  1234567890-=  QWERTYUIOP[]  ASDFGHJKL;'` \\ZXCVBNM,./ *       "
@@ -164,6 +165,8 @@ static void Ps2KeyboardIrqHandler(struct x86_regs*) {
     } else {
         Ps2KeyboardTranslateSet1(scancode);
     }
+
+    KeAddIrqTimeAsCsprngEntropy();
 }
 
 static pageable int Ps2KeyboardGetScancodeSet(void) {

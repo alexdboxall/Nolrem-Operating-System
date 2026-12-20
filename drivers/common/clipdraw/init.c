@@ -52,7 +52,7 @@ static pageable bool CdTryGraphicsDriver(const char* name) {
 }
 
 static pageable void CdLoadGraphicsDriver(void) {
-    const char* wanted = KeGetBootGraphicsDriver();
+    const char* wanted = KeGetBootGraphicsDriverName();
     KeLogPrintf("The graphics driver is %s\n", wanted);
     if (CdTryGraphicsDriver(wanted)) {
         return;

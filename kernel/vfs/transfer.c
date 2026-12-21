@@ -4,29 +4,35 @@
 #include <errno.h>
 #include <arch.h>
 #include <log.h>
+#include <vmm.h>
 
+/*
+ * Checks that [user_addr, user_addr + size) is something a user is allowed to touch: inside the user area, not wrapping,
+ * and made of pages that are mapped as USER (and WRITE, if we are going to write to them). Without this, a
+ * supervisor-only page that happens to be inside the user area could be read or written through any syscall that
+ * takes a pointer, as SMAP only stops the kernel touching *user* pages by accident.
+ *
+ * What this can't do is stop the mapping going away between here and the copy (another thread unmapping it), so the
+ * copy has to be able to survive a fault; that needs a fixup table for the copy routine, and is still to do.
+ */
 static int KeValidateCopy(const void* user_addr, size_t size, bool write) {
     size_t initial_address = (size_t) user_addr;
-    size_t final_address = initial_address + size;
+    size_t final_address = initial_address + size;      /* exclusive */
 
+    if (size == 0) {
+        return 0;
+    }
     if (initial_address < ARCH_USER_AREA_BASE || initial_address >= ARCH_USER_AREA_LIMIT) {
         return EINVAL;
     }
-    if (final_address < initial_address) {      /* Checks for overflow */
+    if (final_address <= initial_address) {             /* Checks for overflow */
         return EINVAL;
     }
-    if (final_address < ARCH_USER_AREA_BASE || final_address >= ARCH_USER_AREA_LIMIT) {
+    if (final_address > ARCH_USER_AREA_LIMIT) {
         return EINVAL;
     }
 
-    /*
-     * We must now check if the USER (and possibly WRITE) bits are set on the memory pages
-     * being accessed.
-     */
-    // TODO: !
-    (void) write;
-    
-    return 0;
+    return KeCheckUserRange(initial_address, size, write);
 }
 
 static int KeCopyIntoKernel(void* kernel_addr, const void* user_addr, size_t size) {
@@ -71,10 +77,10 @@ pageable int KeRevertTransfer(struct transfer* untrusted, uint64_t amount) {
  * KeRevertTransfer to work.
  */
 export int KePerformTransfer(void* trusted, struct transfer* untrusted, uint64_t len) { 
-    int direction = untrusted->direction;
     if (untrusted == NULL || untrusted->address == NULL) {
         return EINVAL;
     }
+    int direction = untrusted->direction;
 
     size_t amount = MIN(len, untrusted->length_remaining);
     if (amount == 0) {

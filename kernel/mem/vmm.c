@@ -1450,6 +1450,42 @@ static int KeWireVirtPage(struct vas* vas, size_t virt) {
     }
 }
 
+/*
+ * Checks that every page overlapping [virt, virt + bytes) is mapped in the current VAS, is a user page, and (if
+ * 'write') is writable. Pages that are mapped but not resident are fine: the copy will fault them in, which is
+ * what the page fault handler is for.
+ *
+ * This is the page-permission half of validating a user pointer. The other half (the range being inside the user
+ * area, and not wrapping) is done by the caller. Returns 0, or EFAULT.
+ *
+ * It does not stop the mapping being removed again before the caller uses it (a second thread of the same
+ * process can do that), so the copy itself still has to survive a fault. See KeValidateCopy().
+ */
+export int KeCheckUserRange(size_t virt, size_t bytes, bool write) {
+    if (bytes == 0) {
+        return 0;
+    }
+    if (virt + bytes < virt) {
+        return EFAULT;
+    }
+
+    struct vas* vas = KeGetCurrentVas();
+    size_t first = virt / PAGE_SIZE;
+    size_t last  = (virt + bytes - 1) / PAGE_SIZE;
+    int result = 0;
+
+    KeLockVas(vas);
+    for (size_t pg = first; pg <= last; ++pg) {
+        struct virt_page* vp = KeGetVirtualPageFromVirt(vas, pg * PAGE_SIZE);
+        if (vp == NULL || !vp->user || (write && !vp->write)) {
+            result = EFAULT;
+            break;
+        }
+    }
+    KeUnlockVas(vas);
+    return result;
+}
+
 /* The page must currently be wired by the caller, so it can't have moved. */
 static void KeUnwireVirtPage(struct vas* vas, size_t virt) {
     KeLockVas(vas);

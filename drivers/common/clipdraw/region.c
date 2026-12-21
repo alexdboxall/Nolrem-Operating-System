@@ -128,6 +128,13 @@ int CdAddScanline(
                        // always set to false, but slightly slower.
                        // (skips a memcmp if set)
 ) {
+    /*
+     * A band stores its span count in 14 bits. Anything bigger (a huge polygon, or the union of two big regions)
+     * would be written with a truncated count and then read back as garbage, so refuse to build it.
+     */
+    if (num_spans > 0x3FFF) {
+        return EINVAL;
+    }
     int new_span_bytes = sizeof(int16_t) * 2 * num_spans;
 
     /* 
@@ -1285,9 +1292,21 @@ export int CdTranslateRegion(struct region* rgn, int offx, int offy) {
         return 0;
     }
 
+    /*
+     * The translation is stored in 16 bits, so a sum that doesn't fit would silently wrap round and move the region
+     * somewhere unrelated. The offsets are range checked first so the additions below can't overflow either.
+     */
+    if (offx < -65535 || offx > 65535 || offy < -65535 || offy > 65535) {
+        return EINVAL;
+    }
     struct region_data* data = rgn->data;
-    data->trans_x += offx;
-    data->trans_y += offy;
+    int new_x = data->trans_x + offx;
+    int new_y = data->trans_y + offy;
+    if (new_x < INT16_MIN || new_x > INT16_MAX || new_y < INT16_MIN || new_y > INT16_MAX) {
+        return EINVAL;
+    }
+    data->trans_x = (int16_t) new_x;
+    data->trans_y = (int16_t) new_y;
     return 0;
 }
 

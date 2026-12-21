@@ -30,6 +30,7 @@ Features to minimise RAM and disk usage:
 - the window manager is a clipping window manager, no framebuffers used
 - highly compressed region format used for storing screen regions of potentially complex shapes
 
+![Example showing the GUI RAM viewer](docs/ramviewer.png)
 
 Supported hardware and filesystems:
 - floppy disk

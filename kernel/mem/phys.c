@@ -268,7 +268,6 @@ pageable void KeInitPhys(struct boot_memory_entry* table, size_t count) {
                 }
                 if (j < sys_pp_count) {
                     ++sys_free_pp;
-                    KeLogPrintf("Phys page at 0x%X usable!\n", j * PAGE_SIZE);
                     sys_pp_table[j].exists = true;
                 }
             }
@@ -280,8 +279,6 @@ pageable void KeInitPhys(struct boot_memory_entry* table, size_t count) {
      * reclaimed as well.
      */
     sys_free_pp += 2;
-    KeLogPrintf("Phys page at 0x%X usable!\n", 0xA000);
-    KeLogPrintf("Phys page at 0x%X usable!\n", 0xC000);
     sys_pp_table[0xA000 / PAGE_SIZE].exists = true;
     sys_pp_table[0xC000 / PAGE_SIZE].exists = true;
 

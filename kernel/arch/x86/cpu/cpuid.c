@@ -153,11 +153,19 @@ pageable void x86EnableFeatures(platform_cpu_data_t* pd) {
         KeLogPrintf("CPU FEATURE: disabling user RDTSC\n");
     }
 
-    /* Prevents kernel from executing ring 0 code in ring-3 accessible pages. */
-    // "userexec" code that the kernel uses will break here.
-    /*if (b7 & CPUID_SMEP) {
+    /*
+     * Prevents the kernel from executing code in ring-3 accessible pages, so a corrupted pointer or return address
+     * can't be turned into running something the user wrote.
+     *
+     * This needs the kernel to run the "userexec" code (the .kuser sections) through its own, supervisor-only,
+     * mapping, and never through a user-accessible one. A page is only a user page to the CPU if the user bit is
+     * set at every level of the page tables, so that means the user address spaces get their own user-accessible
+     * mappings of those frames, and the kernel's stay supervisor-only.
+     */
+    if (has_cr4 && (b7 & CPUID_SMEP)) {
         cr4 |= CPU_CR4_SMEP_BIT;
-    }*/
+        KeLogPrintf("CPU FEATURE: enabling SMEP\n");
+    }
 
     /* Prevents kernel from accessing ring-3 accessible pages, unless the AC flag is set. */
     if (has_cr4 && (b7 & CPUID_SMAP)) {

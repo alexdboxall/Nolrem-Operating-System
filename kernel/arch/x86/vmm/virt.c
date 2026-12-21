@@ -315,18 +315,6 @@ void ArchMapKernelPageDirectly(size_t phys, size_t virt) {
     x86SetPte(KeGetCurrentVas(), virt, x86KernelDataEntry(phys));
 }
 
-/*
- * Makes the (already mapped) pages of the kernel image accessible to the user, as read-only.
- */
-static void x86MakeKernelPagesUserReadOnly(size_t start, size_t end) {
-    for (size_t virt = start & ~(size_t) (PAGE_SIZE - 1); virt < end; virt += PAGE_SIZE) {
-        volatile uint32_t* entry = x86EntryAddress(x86PageTableOf(virt), x86PteIndex(virt));
-
-        /* These bits are all in the low half, so it's the same for PAE. */
-        *entry = (*entry | (uint32_t) PAGE_USER) & ~(uint32_t) PAGE_WRITE;
-    }
-}
-
 pageable void ArchInitVas(struct vas* vas, bool first) {
     if (first) {
         kernel_vas = vas;
@@ -354,19 +342,12 @@ pageable void ArchInitVas(struct vas* vas, bool first) {
             boot_page_directory[1023] = ((size_t) vas->arch_data) | PAGE_PRESENT | PAGE_WRITE;
         }
 
-        extern char __start_kuser[];
-        extern char __end_kuser[];
-        extern char __start_pageablekuser[];
-        extern char __end_pageablekuser[];
-
         /*
-         * For the user-accessible pages of the kernel, mark them as PAGE_USER,
-         * but we also must make them read-only for the user (the kernel code
-         * pages we don't *need* to mark as read-only, as the user can't get to
-         * those anyway).
+         * For the user-accessible pages of the kernel, we just map them into
+         * the user VAS independently (pointing to the same physical memory, but
+         * in the user VAS). That means these mappings can stay ring-0, and
+         * allows SMEP to work.
          */
-        x86MakeKernelPagesUserReadOnly((size_t) __start_kuser, (size_t) __end_kuser);
-        x86MakeKernelPagesUserReadOnly((size_t) __start_pageablekuser, (size_t) __end_pageablekuser);
 
         scratch_virt_region = KeAllocVirt(PAGE_SIZE * ARCH_MAX_CPUS);
         for (size_t i = 0; i < (size_t) ARCH_MAX_CPUS; ++i) {

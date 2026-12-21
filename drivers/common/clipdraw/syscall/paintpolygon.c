@@ -7,7 +7,7 @@
 #include <CLIPDRAW/clipdraw_internal.h>
 
 /* Same limit as CreatePolyPolygonRegion. */
-#define MAX_POINTS  50000
+#define MAX_POINTS  CD_MAX_POLYGON_POINTS
 
 struct paint_polygon_args {
     int* x;
@@ -68,11 +68,19 @@ indirect pageable size_t SysPaintPolygon(size_t a, size_t args_ptr, size_t point
     }
 
     /* Regions only hold 16-bit coordinates. */
+    int y_min = INT16_MAX;
+    int y_max = INT16_MIN;
     for (size_t i = 0; i < points; ++i) {
         if (xx[i] < INT16_MIN || xx[i] > INT16_MAX || yy[i] < INT16_MIN || yy[i] > INT16_MAX) {
             res = EINVAL;
             goto free_points;
         }
+        if (yy[i] < y_min) y_min = yy[i];
+        if (yy[i] > y_max) y_max = yy[i];
+    }
+    if (!CdIsPolygonWorkInRange(y_min, y_max, (int) points)) {
+        res = EINVAL;
+        goto free_points;
     }
 
     struct dc* dc;

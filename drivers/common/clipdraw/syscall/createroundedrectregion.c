@@ -22,7 +22,12 @@ indirect pageable size_t SysCreateRoundedRectRegion(size_t rect_ptr, size_t radi
     int y = rect.y;
     int w = rect.w;
     int h = rect.h;
-    struct region rgn = CdCreateRoundedRectRegion(x, y, w, h, radius);
+    /* 'radius' is a size_t here, so a negative one arrives as a huge value, and is rejected by this too. */
+    if (!CdIsShapeInRange(x, y, w, h) || radius > INT16_MAX) {
+        KeSetLastUserError(EINVAL);
+        return 0;
+    }
+    struct region rgn = CdCreateRoundedRectRegion(x, y, w, h, (int) radius);
     return (size_t) CdRegionToUserHandle(rgn);
 }
 

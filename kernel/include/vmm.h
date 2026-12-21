@@ -193,6 +193,13 @@ void KeUnmapMemoryAt(struct vas* vas, size_t virt, size_t bytes);
 int  KeWireVirt(void* ptr, size_t bytes);
 void KeUnwireVirt(void* ptr, size_t bytes);
 
+/*
+ * Whether every page of [virt, virt + bytes) in the current VAS is mapped as a user page (and writable, if 'write').
+ * Returns 0 or EFAULT. Doesn't fault anything in, and the mapping can still change afterwards. Takes the VAS lock,
+ * so it may block.
+ */
+int  KeCheckUserRange(size_t virt, size_t bytes, bool write);
+
 /* Helpers for use inside custom loaders. */
 int   VmmDefaultReload(size_t frame, struct virt_loader* vr, struct page_origin* po);
 void* VmmMapFrame(size_t frame);        /* temporary kernel mapping, NULL on failure */

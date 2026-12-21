@@ -1,6 +1,7 @@
 #include <common.h>
 #include "format.h"
 #include <errno.h>
+#include <_USERENV/format.h>
 
 export pageableuserexec uint64_t UInt64Div10(uint64_t n, int* rem) {
     uint64_t q, r;

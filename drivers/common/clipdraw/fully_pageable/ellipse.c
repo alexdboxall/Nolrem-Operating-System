@@ -47,8 +47,16 @@ export pageable struct region CdCreateEllipseRegion(int x, int y, int width, int
         //
         // we know basically that remaining <= b2, so the most it can return
         // is the scale value
-        int dx2_scaled = (int)((1073741824LL * remaining) / b2);
-        int dx = a * CdIntegerSqrt(dx2_scaled) >> 15;
+        //
+        // b2 is zero when the height is 1 (so b is 0): there is only the centre row, which is as wide as it gets.
+        // (This used to divide by zero, in the kernel.)
+        int dx;
+        if (b2 == 0) {
+            dx = a;
+        } else {
+            int dx2_scaled = (int)((1073741824LL * remaining) / b2);
+            dx = a * CdIntegerSqrt(dx2_scaled) >> 15;
+        }
 
         if (dx == 0) {
             /* 

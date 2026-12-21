@@ -105,10 +105,33 @@ struct user_shape_args {
 /* Regions only hold 16-bit coordinates, so shapes must fit in that range. This
  * is also the extent of CdEverythingRegion(). */
 static inline bool CdIsShapeInRange(int x, int y, int w, int h) {
+    /*
+     * Compared as 'w <= INT16_MAX - x' rather than 'x + w <= INT16_MAX': w comes straight from the user, and x + w
+     * overflows (so is free to come out negative) when w is near INT_MAX. x is in range first, so the subtraction
+     * can't overflow.
+     */
     return x >= INT16_MIN && x <= INT16_MAX
         && y >= INT16_MIN && y <= INT16_MAX
         && w >= 0 && h >= 0
-        && x + w <= INT16_MAX && y + h <= INT16_MAX;
+        && w <= INT16_MAX - x && h <= INT16_MAX - y;
+}
+
+/*
+ * Limits on the polygon syscalls, which are the only ones whose cost depends on more than a size in 16-bit space.
+ *
+ * Points: a scanline of a region holds at most 0x3FFF spans (the width of the field in the encoding), and every
+ * span needs two edge crossings, so up to 0x7FFE points is the most that can never exceed that.
+ *
+ * Work: the rasteriser tests every edge against every scanline, so the cost is (points * height of the polygon).
+ * 
+ * We then divide the upper limit of ~32,000 (and 1<<25) by 4, just because otherwise it's very high!
+ */
+#define CD_MAX_POLYGON_POINTS   4000
+#define CD_MAX_POLYGON_WORK     (1u << 23)
+
+static inline bool CdIsPolygonWorkInRange(int y_min, int y_max, int points) {
+    /* y_min and y_max have been checked to be within 16 bits, so the subtraction can't overflow. */
+    return y_max <= y_min || (uint64_t) (y_max - y_min) * (uint64_t) points <= CD_MAX_POLYGON_WORK;
 }
 
 /* Helpers for the paint syscalls (syscall/paintcommon.c). All return 0 or an errno. */

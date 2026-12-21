@@ -14,7 +14,7 @@ struct polypoly {
 };
 
 #define MAX_POLYGONS    50
-#define MAX_POINTS      50000
+#define MAX_POINTS      CD_MAX_POLYGON_POINTS
 
 indirect pageable size_t SysCreatePolyPolygonRegion(size_t ppp, size_t, size_t polygons, size_t mode) {
     if (KeIsOutOfMemory()) {
@@ -22,6 +22,10 @@ indirect pageable size_t SysCreatePolyPolygonRegion(size_t ppp, size_t, size_t p
         return 0;
     }
     if (polygons < 1 || polygons > MAX_POLYGONS) {
+        KeSetLastUserError(EINVAL);
+        return 0;
+    }
+    if (mode != POLYGON_ALTERNATE && mode != POLYGON_WINDING) {
         KeSetLastUserError(EINVAL);
         return 0;
     }
@@ -91,10 +95,17 @@ indirect pageable size_t SysCreatePolyPolygonRegion(size_t ppp, size_t, size_t p
     }
 
     /* Regions only hold 16-bit coordinates (the same check SysPaintPolygon makes). */
+    int y_min = INT16_MAX;
+    int y_max = INT16_MIN;
     for (int i = 0; i < calculated_sum; ++i) {
         if (xx[i] < INT16_MIN || xx[i] > INT16_MAX || yy[i] < INT16_MIN || yy[i] > INT16_MAX) {
             goto cleanup;
         }
+        if (yy[i] < y_min) y_min = yy[i];
+        if (yy[i] > y_max) y_max = yy[i];
+    }
+    if (!CdIsPolygonWorkInRange(y_min, y_max, calculated_sum)) {
+        goto cleanup;
     }
 
     struct region rgn = CdCreatePolyPolygonRegion(xx, yy, cc, polygons, mode);

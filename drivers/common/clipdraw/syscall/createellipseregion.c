@@ -14,6 +14,10 @@ indirect pageable size_t SysCreateEllipseRegion(size_t a, size_t b, size_t c, si
     int y = b;
     int w = c;
     int h = d;
+    if (!CdIsShapeInRange(x, y, w, h)) {
+        KeSetLastUserError(EINVAL);
+        return 0;
+    }
     struct region rgn = CdCreateEllipseRegion(x, y, w, h);
     return (size_t) CdRegionToUserHandle(rgn);
 }

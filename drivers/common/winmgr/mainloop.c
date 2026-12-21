@@ -20,6 +20,8 @@
 #include <stdatomic.h>
 #include <reclaim.h>
 #include <_WINMGR/winmgr_internal.h>
+#include <_USERENV/format.h>
+#include <CLIPDRAW/font/font_structures.h>
 
 bool wm_mainloop_started = false;
 
@@ -321,6 +323,103 @@ indirect static void WmTestAppThread(void* context) {
     }
 }
 
+/* Appends an unsigned number, in decimal, to the end of 'str' (which has room for 'max' bytes in all). */
+static void AppendNumber(char* str, size_t max, size_t value) {
+    size_t len = strlen(str);
+    if (len < max) {
+        FormatInt(str + len, max - len, value, 10);
+    }
+}
+
+#define GAUGE_X     175
+#define GAUGE_Y     10
+#define GAUGE_W     100
+#define GAUGE_H     25
+
+indirect static int RamMonitorWindowProc(struct window* win, struct msg msg) {
+    switch (msg.type) {
+    case WM_PAINT: {
+        struct dc* dc = WmBeginPaint(win);
+        CdPaintRectWithBrush(
+            dc,
+            0, 0, win->local_client_bound.w, win->local_client_bound.h,
+            CdGetStockBrush(STOCK_BRUSH_WHITE)
+        );
+        CdDrawTextLine(
+            dc, 
+            WmGetSystemFontBold(), 
+            "Free Memory:", 
+            (struct point) {.x = 10, .y = 10}, 
+            200,
+            CdEverythingRegion(), 
+            BlackColour(),
+            TEXTLINEOUT_STOP_BEFORE_CLIP_CHAR | TEXTLINEOUT_TOP | TEXTLINEOUT_LEFT
+                | TEXTLINEOUT_USEKERN | TEXTLINEOUT_UTF8 
+                | TEXTLINEOUT_STOP_ON_NEWLINE | TEXTLINEOUT_STOP_ON_TAB,
+            NULL,
+            0
+        );
+        char str[128];
+        size_t free_kb = KeGetFreeMemory() / 1024;
+        size_t total_kb = KeGetTotalMemory() / 1024;
+        int percent = total_kb != 0 ? (int) (free_kb * 100 / total_kb) : 0;
+
+        str[0] = 0;
+        AppendNumber(str, sizeof(str), free_kb);
+        strcat(str, " / ");
+        AppendNumber(str, sizeof(str), total_kb);
+        strcat(str, " KB (");
+        AppendNumber(str, sizeof(str), percent);
+        strcat(str, "% free)");
+
+        CdDrawTextLine(
+            dc, 
+            WmGetSystemFont(), 
+            str, 
+            (struct point) {.x = 10, .y = 10 + 15}, 
+            500,
+            CdEverythingRegion(), 
+            BlackColour(),
+            TEXTLINEOUT_STOP_BEFORE_CLIP_CHAR | TEXTLINEOUT_TOP | TEXTLINEOUT_LEFT
+                | TEXTLINEOUT_USEKERN | TEXTLINEOUT_UTF8 
+                | TEXTLINEOUT_STOP_ON_NEWLINE | TEXTLINEOUT_STOP_ON_TAB,
+            NULL,
+            0
+        );
+
+        /* The black rectangle is the border; the inside is the bar, then white for the unfilled part. */
+        CdPaintRectWithBrush(dc, GAUGE_X, GAUGE_Y, GAUGE_W, GAUGE_H, CdGetStockBrush(STOCK_BRUSH_BLACK));
+
+        int inner_x = GAUGE_X + 1;
+        int inner_y = GAUGE_Y + 1;
+        int inner_w = GAUGE_W - 2;
+        int inner_h = GAUGE_H - 2;
+        int fill_w = total_kb != 0 ? (int) (free_kb * inner_w / total_kb) : 0;
+        if (fill_w > inner_w) fill_w = inner_w;
+
+        colour_t col = percent > 25 ? CreateColour(0, 160, 0)
+                     : percent > 10 ? CreateColour(230, 160, 0)
+                     :                CreateColour(200, 0, 0);
+        struct brush* fill = CdCreateSolidBrush(col);
+        if (fill != NULL && fill_w > 0) {
+            CdPaintRectWithBrush(dc, inner_x, inner_y, fill_w, inner_h, fill);
+        }
+        if (fill != NULL) {
+            KeDerefObject(fill);        /* same as the titlebar brush in defwinproc.c */
+        }
+        if (fill_w < inner_w) {
+            CdPaintRectWithBrush(dc, inner_x + fill_w, inner_y, inner_w - fill_w, inner_h,
+                                 CdGetStockBrush(STOCK_BRUSH_WHITE));
+        }
+
+        WmEndPaint(win, dc);
+        return 0;
+    }
+    default:
+        return WmDefaultWindowProcedure(win, msg);
+    }
+}
+
 indirect export _Noreturn void WmMainloop(void) {
     KeSetThreadPriority(KeGetCurrentThread(), PRIORITY_MAX);
 
@@ -328,7 +427,7 @@ indirect export _Noreturn void WmMainloop(void) {
     wm_mainloop_started = true;
 
     struct rect w1pos = (struct rect) {
-        .x = 75, .y = 75, .w = 300, .h = 350
+        .x = 75, .y = 75, .w = 300, .h = 75
     };
     struct rect w2pos = (struct rect) {
         .x = 175, .y = 175, .w = 450, .h = 150
@@ -337,11 +436,14 @@ indirect export _Noreturn void WmMainloop(void) {
         .x = 50, .y = 50, .w = 50, .h = 50
     };
 
+    WmCreateWindowClass("ram", RamMonitorWindowProc, 0);
+
     struct app* test_app = WmCreateApp();
     if (test_app != NULL) {
-        struct window* win = WmCreateWindow(test_app, WmGetDesktop(), NULL, w1pos, true);
+        struct window* win = WmCreateWindow(test_app, WmGetDesktop(), "ram", w1pos, true);
+
         struct window* win2 = WmCreateWindow(test_app, WmGetDesktop(), NULL, w2pos, true);
-        WmSetManagedWindowText(win, "Window 1", true);
+        WmSetManagedWindowText(win, "RAM Monitor", true);
         WmSetManagedWindowText(win2, "Window 2", true);
         if (win2 != NULL) {
             WmCreateWindow(test_app, win2, NULL, w3pos, true);
@@ -392,7 +494,6 @@ indirect export _Noreturn void WmMainloop(void) {
                 CdFreeRegion(rgn);
                 WmRepaintIfNeeded(WmGetDesktop());    
             }
-            KeLogPrintf("%s\n", str);
             struct graphics_driver* drv = KeGetKernelGraphicsDriver();
             if (drv->draw_string != NULL) {
                 drv->draw_string(drv, 0, 0, 12, BlackColour(), str, false, false);

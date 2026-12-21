@@ -15,8 +15,10 @@ Supported security features (where supported by hardware):
 - supervisor mode access prevention (SMAP)
 - flushes branch predictor entering and exiting usermode (IBPB)
 - no-execute (NX) pages where supported (PAE used)
+- stack smashing protector (SSP)
 - full kernel address space layout randomisation for kernel-mode modules/drivers (KASLR)
   - CSPRNG used for this, taking in available timer, RDTSC, RTC, interrupt timestamp and RDRAND (if supported) entropy sources
+- indirect branch tracking (IBT) protection
 
 Features to minimise RAM and disk usage:
 - supports transparent demand-decompression of memory mapped files, and for these to be discarded and reloaded (and decompressed again) at a per-page as needed

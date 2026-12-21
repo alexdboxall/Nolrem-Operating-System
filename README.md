@@ -1,0 +1,31 @@
+Nolrem is an operating system (OS) designed to be portable, efficient, secure and lightweight - able to run on an i486 with 1MiB of memory, but also designed to take advantage of newer features where available (e.g. designed for SMP, modern security features, etc.). It is a protected mode OS, with virtual memory and multitasking.
+
+It has a graphical user interface (GUI) inspired by Win32.
+
+Minimum hardware requirements:
+- i486 or newer CPU
+- 640KiB or more general purpose RAM
+- VGA compatible or later video (VESA)
+- 500KiB disk space
+
+Supported security features (where supported by hardware):
+- user mode instruction prevention (UMIP)
+- supervisor mode access prevention (SMAP)
+- flushes branch predictor entering and exiting usermode (IBPB)
+- no-execute (NX) pages where supported (PAE used)
+- full kernel address space layout randomisation for kernel-mode modules/drivers (KASLR)
+
+Features to minimise RAM and disk usage:
+- supports transparent demand-decompression of memory mapped files, and for these to be discarded and reloaded (and decompressed again) at a per-page as needed
+- relocations to kernel module are done on-the-fly as accessed, so that kernel module pages can also be discarded
+- bitmaps are converted to the drivers native format for faster blitting - these are also discardable per-page and will transparently reload and convert on-the-fly as needed
+- kernel stacks are dynamically reduced as stack depth reduces
+- the window manager is a clipping window manager, no framebuffers used
+
+Supported hardware and filesystems:
+- floppy disk
+- FAT12, FAT16, FAT32
+- ISO9660 (and extensions), UDF
+- VGA, VESA
+- PIT, PIC
+- PS/2 keyboard and mice (with scroll wheel support)

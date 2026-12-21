@@ -81,6 +81,11 @@ ArchLowSideEntry:
 	int 0x61		; return to high side (should never return)
 	int3			; die
 
+global TryLowSide
+TryLowSide:
+	mov eax, 0xAABBCCDD
+	jmp $
+
 section .text
 
 ; void ArchResumeHighSide(struct thread* current_thr)

@@ -9,9 +9,40 @@
 #include <arch.h>
 #include <panic.h>
 
-#define KRNL_TABLES_START   (ARCH_KRNL_MAPPING_BASE / (PAGE_SIZE * PAGE_SIZE / sizeof(size_t)))
+/*
+ * There are two kinds of paging, chosen once at boot (asm/entry.s) and then fixed:
+ *
+ *      Classic:    Two levels (a directory of 1024 entries, then tables of 1024 entries), 32 bit entries.
+ *                  This is what the i486 has, and is used on anything that does not have both PAE and NX.
+ *
+ *      PAE:        Three levels (a pointer table of 4 entries, then directories of 512 entries, then tables of 512
+ *                  entries), with 64 bit entries. All we want from it is the no-execute bit (bit 63), but there's
+ *                  no choice but to change the whole format to get it. Addresses (virtual and physical) are still
+ *                  only 32 bits, so the top half of each entry is nothing but the NX bit.
+ *
+ * Both use a recursive mapping, so all the tables of the current address space can be reached at fixed addresses.
+ * Classic does this with the last directory entry pointing back at the directory. PAE does it with the last 4 entries
+ * of the last directory (the one for 0xC0000000 and up) pointing at the four directories, as that makes the tables
+ * and directories each appear as one flat array:
+ *
+ *                      Classic                         PAE
+ *      page tables     0xFFC00000 (4MB, 4 byte)        0xFF800000 (8MB, 8 byte), index is virt >> 12
+ *      directory       0xFFFFF000 (4KB, 4 byte)        0xFFFFC000 (16KB, 8 byte), index is virt >> 21
+ *
+ * (And in PAE, that last directory can't be shared between address spaces like the kernel's tables would be
+ * otherwise, as those four entries have to point at that address space's own directories. So each address space has
+ * its own copy, and the kernel's page tables are copied into them lazily on a page fault, as is also done for the
+ * classic kind.)
+ */
+
+#define KRNL_TABLE_SLOTS                512     /* max kernel page tables: 256 for classic, 508 for PAE */
 
 #define RECURSIVE_BASE_TABLES           0xFFC00000
+#define RECURSIVE_DIRECTORY             0xFFFFF000
+
+#define PAE_RECURSIVE_BASE_TABLES       0xFF800000
+#define PAE_RECURSIVE_DIRECTORIES       0xFFFFC000
+#define PAE_RECURSIVE_FIRST_SLOT        508     /* the four entries of the last directory */
 
 #define PAGE_PRESENT        (1ULL << 0) // Bit 0: Page is present in memory
 #define PAGE_WRITE          (1ULL << 1) // Bit 1: Read/Write (1 = writable, 0 = read-only)
@@ -22,46 +53,151 @@
 #define PAGE_DIRTY          (1ULL << 6) // Bit 6: Set by CPU when written to
 #define PAGE_SIZE_HUGE      (1ULL << 7) // Bit 7: 2MB/1GB page (or PAT at 4KB PTE level)
 #define PAGE_GLOBAL         (1ULL << 8) // Bit 8: Global translation (don't flush on CR3 switch)
+#define PAGE_NX             (1ULL << 63)// Bit 63: Not executable (PAE only)
 
 
 // The address of these symbols is the important thing, not the symbol
 // value itself.
-extern size_t boot_page_directory;
-extern size_t boot_page_table1;
+extern uint32_t boot_page_directory[];     /* one page */
+extern char boot_page_table1[];            /* one page */
+extern char boot_pae_pdpt[];    /* one page */
+extern char boot_pae_pd[];      /* four pages: the directories for 0GB, 1GB, 2GB and 3GB+ */
+extern char boot_pae_pt[];      /* two pages: they map the first 4MB of memory */
 
-static size_t kernel_page_tables_phys[256] = {0};
+/* Set by asm/entry.s. If it's set, NX is on too. */
+extern uint32_t x86_pae_enabled;
+
+static size_t kernel_page_tables_phys[KRNL_TABLE_SLOTS] = {0};
 
 static size_t scratch_virt_region;
 
 static struct vas* kernel_vas;
 
+bool x86PaeEnabled(void) {
+    return x86_pae_enabled != 0;
+}
+
 static void x86Invalidate(size_t virt) {
     asm volatile("invlpg (%0)" : : "r"(virt) : "memory");
 }
 
-static size_t* x86GetRecursiveTable(size_t table_num) {
-    return ((size_t*) RECURSIVE_BASE_TABLES) + (table_num * PAGE_SIZE / sizeof(size_t));
+/*
+ * Everything below treats a table as an address and an index, with entries being 4 or 8 bytes, to avoid
+ * the rest having to care which kind of paging it is.
+ */
+
+/* A table covers 4MB (classic) or 2MB (PAE) of address space. */
+static size_t x86TableShift(void) {
+    return x86_pae_enabled ? 21 : 22;
 }
 
-/* 
+static size_t x86EntriesPerTable(void) {
+    return x86_pae_enabled ? 512 : 1024;
+}
+
+static volatile uint32_t* x86EntryAddress(size_t table, size_t index) {
+    return (volatile uint32_t*) (table + index * (x86_pae_enabled ? 8 : 4));
+}
+
+static uint64_t x86ReadEntry(size_t table, size_t index) {
+    volatile uint32_t* entry = x86EntryAddress(table, index);
+    uint64_t value = entry[0];
+    if (x86_pae_enabled) {
+        value |= ((uint64_t) entry[1]) << 32;
+    }
+    return value;
+}
+
+/*
+ * A 64 bit entry is written as two 32 bit stores (this has to run on a CPU without cmpxchg8b, and without
+ * knowing if it can use the other ways to do it), which means that another CPU, or the walk the CPU does itself
+ * on an interrupt, could see half of it. Doing it in this order means the worst it can see is a present entry
+ * with the wrong NX bit, which either faults when it shouldn't (which the page fault handler treats as the
+ * harmless stale-entry case, as it re-checks the page) or lets an execute through for a moment. The physical
+ * address is in the low half, so it's never wrong.
+ */
+static void x86WriteEntry(size_t table, size_t index, uint64_t value) {
+    volatile uint32_t* entry = x86EntryAddress(table, index);
+    if (!x86_pae_enabled) {
+        entry[0] = (uint32_t) value;
+    } else if (value & PAGE_PRESENT) {
+        entry[1] = (uint32_t) (value >> 32);
+        entry[0] = (uint32_t) value;
+    } else {
+        entry[0] = (uint32_t) value;
+        entry[1] = (uint32_t) (value >> 32);
+    }
+}
+
+/* For the bits in the low 32 bits only. The CPU can set accessed and dirty at any time, so this has to be atomic. */
+static void x86ClearEntryBits(size_t table, size_t index, uint32_t bits) {
+    volatile uint32_t* entry = x86EntryAddress(table, index);
+    asm volatile("lock andl %1, %0" : "+m"(*entry) : "r"(~bits) : "memory", "cc");
+}
+
+static size_t x86DirectoryArray(void) {
+    return x86_pae_enabled ? PAE_RECURSIVE_DIRECTORIES : RECURSIVE_DIRECTORY;
+}
+
+static uint64_t x86ReadPde(size_t virt) {
+    return x86ReadEntry(x86DirectoryArray(), virt >> x86TableShift());
+}
+
+static void x86WritePde(size_t virt, uint64_t value) {
+    x86WriteEntry(x86DirectoryArray(), virt >> x86TableShift(), value);
+}
+
+/* The address at which the page table that covers 'virt' can be accessed. It may not exist. */
+static size_t x86PageTableOf(size_t virt) {
+    return (x86_pae_enabled ? PAE_RECURSIVE_BASE_TABLES : RECURSIVE_BASE_TABLES)
+            + (virt >> x86TableShift()) * PAGE_SIZE;
+}
+
+static size_t x86PteIndex(size_t virt) {
+    return (virt / PAGE_SIZE) & (x86EntriesPerTable() - 1);
+}
+
+static uint64_t x86ReadPte(size_t virt) {
+    if (!(x86ReadPde(virt) & PAGE_PRESENT)) {
+        return 0;
+    }
+    return x86ReadEntry(x86PageTableOf(virt), x86PteIndex(virt));
+}
+
+static bool x86InKernelRange(size_t virt) {
+    return virt >= ARCH_KRNL_MAPPING_BASE;
+}
+
+/*
+ * Which of the kernel's page tables a virtual address is in, or -1 if it isn't in one (the top of the address space
+ * is the recursive mapping, and that's different for every address space).
+ */
+static int x86KernelTableSlot(size_t virt) {
+    if (!x86InKernelRange(virt)) {
+        return -1;
+    }
+    size_t slot = (virt >> x86TableShift()) - (ARCH_KRNL_MAPPING_BASE >> x86TableShift());
+    size_t slots = (((size_t) 0 - ARCH_KRNL_MAPPING_BASE) >> x86TableShift()) - (x86_pae_enabled ? 4 : 1);
+
+    return slot < slots ? (int) slot : -1;
+}
+
+/*
  * If it handled the page fault, returns true. If it has not handled it, and
- * needs the normal handler to run, returns false. 
+ * needs the normal handler to run, returns false.
  */
 bool ArchTryHandleSpecialPageFault(size_t virt) {
-    /* 
+    /*
      * Check if this page fault was due to a new kernel page table being added,
      * but has not yet been lazy loaded into this VAS.
      */
-    size_t table_idx = virt / (PAGE_SIZE * PAGE_SIZE / sizeof(size_t));
-    if (table_idx < KRNL_TABLES_START) {
+    int slot = x86KernelTableSlot(virt);
+    if (slot < 0) {
         return false;
     }
-    size_t* cr3 = x86GetRecursiveTable(1023);
-    if (!(cr3[table_idx] & PAGE_PRESENT) 
-        && kernel_page_tables_phys[table_idx - KRNL_TABLES_START] != 0
-    ) {
-        cr3[table_idx] = kernel_page_tables_phys[table_idx - KRNL_TABLES_START] | PAGE_PRESENT | PAGE_WRITE;
-        x86Invalidate((size_t) x86GetRecursiveTable(table_idx));
+    if (!(x86ReadPde(virt) & PAGE_PRESENT) && kernel_page_tables_phys[slot] != 0) {
+        x86WritePde(virt, kernel_page_tables_phys[slot] | PAGE_PRESENT | PAGE_WRITE);
+        x86Invalidate(x86PageTableOf(virt));
         return true;
     }
     return false;
@@ -72,80 +208,82 @@ pageable void ArchSwitchToVas(struct vas* vas) {
     asm volatile ("mov %0, %%cr3" : : "r" (vas->arch_data));
 }
 
-static bool x86InKernelRange(size_t virt) {
-    return virt >= ARCH_KRNL_MAPPING_BASE;
-}
+static uint64_t x86TranslateToEntry(struct virt_page* vp) {
+    uint64_t phys = vp->phys & ~0xFFF;
+    uint64_t flags = 0;
 
-static size_t x86TranslateToEntry(struct virt_page* vp) {
-    size_t phys = vp->phys & ~0xFFF;
-    size_t flags = 0;
-    
     flags |= (vp->present && !vp->busy) ? PAGE_PRESENT : 0;
     flags |= vp->write ? PAGE_WRITE : 0;
     flags |= vp->user ? PAGE_USER : 0;
+    flags |= (x86_pae_enabled && !vp->executable) ? PAGE_NX : 0;
 
-    /* 
+    /*
      * The global flag only exists on Pentium and later. But the i486 ignores
      * this bit, even though it's meant to be reserved as zero. So it's fine to
      * set.
      */
     flags |= x86InKernelRange(vp->virt) ? PAGE_GLOBAL : 0;
-    
+
     return phys | flags;
 }
 
+/* An entry for a page the kernel uses for itself, and so is never to be executed. */
+static uint64_t x86KernelDataEntry(size_t phys) {
+    return (phys & ~0xFFF) | PAGE_PRESENT | PAGE_WRITE | (x86_pae_enabled ? PAGE_NX : 0);
+}
+
 void ArchReadVirtDirtyAndAccessed(struct virt_page* vp) {
-    size_t virt_index = vp->virt / PAGE_SIZE;
-    size_t level1_index = virt_index / (PAGE_SIZE / sizeof(size_t));
-    size_t level2_index = virt_index % (PAGE_SIZE / sizeof(size_t));
-    
-    size_t* directory = x86GetRecursiveTable(1023);
-    if (!(directory[level1_index] & PAGE_PRESENT)) {
+    if (!(x86ReadPde(vp->virt) & PAGE_PRESENT)) {
         /* Can't be dirty or accessed if it doesn't exist. */
         return;
     }
 
-    size_t* table = x86GetRecursiveTable(level1_index);
-    size_t entry = table[level2_index];
+    size_t table = x86PageTableOf(vp->virt);
+    size_t index = x86PteIndex(vp->virt);
+    uint64_t entry = x86ReadEntry(table, index);
     vp->dirty = !!(entry & PAGE_DIRTY);
     vp->accessed = !!(entry & PAGE_ACCESSED);
-    *table &= ~(PAGE_DIRTY | PAGE_ACCESSED);
+
+    /*
+     * Clear them, so the next time they mean 'since now'. (It used to clear the bits of the first entry of the table,
+     * not of this entry.) The CPU will not set them again while it has a TLB entry that already says they are set.
+     */
+    x86ClearEntryBits(table, index, PAGE_DIRTY | PAGE_ACCESSED);
+    x86Invalidate(vp->virt);
 }
 
-static void x86SetPte(struct vas* vas, size_t virt, size_t entry) {
+static void x86SetPte(struct vas* vas, size_t virt, uint64_t entry) {
     /*
      * This only ever operates through the recursive mapping, so it can only
      * touch the VAS that is currently loaded.
      */
-    if (vas != KeGetCurrentVas()) { 
+    if (vas != KeGetCurrentVas()) {
         KeLogPrintf("x86SetPte called in non-current VAS!");
         KePanic(PANIC_INVALID_ARCH_OPERATION);
     }
 
-    size_t virt_index = virt / PAGE_SIZE;
-    size_t level1_index = virt_index / (PAGE_SIZE / sizeof(size_t));
-    size_t level2_index = virt_index % (PAGE_SIZE / sizeof(size_t));
-    
-    size_t* directory = x86GetRecursiveTable(1023);
-    if (!(directory[level1_index] & PAGE_PRESENT)) {
+    if (!(x86ReadPde(virt) & PAGE_PRESENT)) {
         /* Time to map a new table. */
         size_t phys = KeAllocPhys();
         if (phys == 0) {
             /* Mapping frame 0 as the page table would corrupt whatever lives there. */
             KePanic(PANIC_OUT_OF_MEMORY);
         }
-        directory[level1_index] = phys | PAGE_PRESENT | PAGE_WRITE;
-        size_t* table = x86GetRecursiveTable(level1_index);
-        x86Invalidate((size_t) table);
-        memset(table, 0, PAGE_SIZE);
+        x86WritePde(virt, phys | PAGE_PRESENT | PAGE_WRITE);
+        size_t table = x86PageTableOf(virt);
+        x86Invalidate(table);
+        memset((void*) table, 0, PAGE_SIZE);
 
         if (x86InKernelRange(virt)) {
-            kernel_page_tables_phys[level1_index - ARCH_KRNL_MAPPING_BASE / (PAGE_SIZE * PAGE_SIZE / sizeof(size_t))] = phys;
+            int slot = x86KernelTableSlot(virt);
+            if (slot < 0) {
+                KePanic(PANIC_INVALID_ARCH_OPERATION);
+            }
+            kernel_page_tables_phys[slot] = phys;
         }
     }
 
-    size_t* table = x86GetRecursiveTable(level1_index);
-    table[level2_index] = entry;
+    x86WriteEntry(x86PageTableOf(virt), x86PteIndex(virt), entry);
     x86Invalidate(virt);   /* always the current VAS, see above */
 }
 
@@ -155,26 +293,18 @@ void ArchSyncVirt(struct vas* vas, struct virt_page* vp) {
 
 size_t ArchGetTemporaryPage(size_t phys) {
     size_t cpu_num = ArchGetCpuNum();
-    x86SetPte(KeGetCurrentVas(), scratch_virt_region + cpu_num * PAGE_SIZE, phys | PAGE_PRESENT | PAGE_WRITE);
+    x86SetPte(KeGetCurrentVas(), scratch_virt_region + cpu_num * PAGE_SIZE, x86KernelDataEntry(phys));
     return scratch_virt_region + cpu_num * PAGE_SIZE;
 }
 
 size_t ArchUnmapKernelPageDirectly(size_t virt) {
-    size_t virt_index = virt / PAGE_SIZE;
-    size_t level1_index = virt_index / (PAGE_SIZE / sizeof(size_t));
-    size_t level2_index = virt_index % (PAGE_SIZE / sizeof(size_t));
-
     /* Look first: x86SetPte() would build a whole page table to write a zero into, if there wasn't one. */
-    size_t* directory = x86GetRecursiveTable(1023);
-    if (!(directory[level1_index] & PAGE_PRESENT)) {
-        return 0;
-    }
-    size_t entry = x86GetRecursiveTable(level1_index)[level2_index];
+    uint64_t entry = x86ReadPte(virt);
     if (!(entry & PAGE_PRESENT)) {
         return 0;
     }
     x86SetPte(KeGetCurrentVas(), virt, 0);
-    return entry & ~(size_t) 0xFFF;
+    return ((size_t) entry) & ~(size_t) 0xFFF;
 }
 
 void ArchReleaseTemporaryPage(size_t virt) {
@@ -182,52 +312,75 @@ void ArchReleaseTemporaryPage(size_t virt) {
 }
 
 void ArchMapKernelPageDirectly(size_t phys, size_t virt) {
-    x86SetPte(KeGetCurrentVas(), virt, (phys & ~0xFFF) | PAGE_PRESENT | PAGE_WRITE);
+    x86SetPte(KeGetCurrentVas(), virt, x86KernelDataEntry(phys));
+}
+
+/*
+ * Makes the (already mapped) pages of the kernel image accessible to the user, as read-only.
+ */
+static void x86MakeKernelPagesUserReadOnly(size_t start, size_t end) {
+    for (size_t virt = start & ~(size_t) (PAGE_SIZE - 1); virt < end; virt += PAGE_SIZE) {
+        volatile uint32_t* entry = x86EntryAddress(x86PageTableOf(virt), x86PteIndex(virt));
+
+        /* These bits are all in the low half, so it's the same for PAE. */
+        *entry = (*entry | (uint32_t) PAGE_USER) & ~(uint32_t) PAGE_WRITE;
+    }
 }
 
 pageable void ArchInitVas(struct vas* vas, bool first) {
     if (first) {
-        kernel_page_tables_phys[0] = ((size_t) &boot_page_table1) - ARCH_KRNL_MAPPING_BASE;
-        vas->arch_data = SubVoidPtr((void*) &boot_page_directory, ARCH_KRNL_MAPPING_BASE);
         kernel_vas = vas;
 
-        /* Set up recursive mapping. */
-        (&boot_page_directory)[1023] = ((size_t) vas->arch_data) | PAGE_PRESENT | PAGE_WRITE;
-        
+        if (x86_pae_enabled) {
+            size_t pt_phys = ((size_t) boot_pae_pt) - ARCH_KRNL_MAPPING_BASE;
+            kernel_page_tables_phys[0] = pt_phys;
+            kernel_page_tables_phys[1] = pt_phys + PAGE_SIZE;
+            vas->arch_data = SubVoidPtr((void*) boot_pae_pdpt, ARCH_KRNL_MAPPING_BASE);
+
+            /*
+             * Set up recursive mapping: the last four entries of the last directory are the four directories.
+             * (The first of the four are the ones for the lower 3GB, which a new address space will have its own of.)
+             */
+            for (size_t i = 0; i < 4; ++i) {
+                size_t directory_phys = (((size_t) boot_pae_pd) - ARCH_KRNL_MAPPING_BASE) + i * PAGE_SIZE;
+                x86WriteEntry(((size_t) boot_pae_pd) + 3 * PAGE_SIZE, PAE_RECURSIVE_FIRST_SLOT + i,
+                              directory_phys | PAGE_PRESENT | PAGE_WRITE);
+            }
+        } else {
+            kernel_page_tables_phys[0] = ((size_t) boot_page_table1) - ARCH_KRNL_MAPPING_BASE;
+            vas->arch_data = SubVoidPtr((void*) boot_page_directory, ARCH_KRNL_MAPPING_BASE);
+
+            /* Set up recursive mapping. */
+            boot_page_directory[1023] = ((size_t) vas->arch_data) | PAGE_PRESENT | PAGE_WRITE;
+        }
+
         extern char __start_kuser[];
         extern char __end_kuser[];
         extern char __start_pageablekuser[];
         extern char __end_pageablekuser[];
 
-        size_t user_start_page = ((size_t) __start_kuser) / PAGE_SIZE;
-        size_t user_end_page = (((size_t) __end_kuser) + PAGE_SIZE - 1) / PAGE_SIZE;
-        size_t userpageable_start_page = ((size_t) __start_pageablekuser) / PAGE_SIZE;
-        size_t userpageable_end_page = (((size_t) __end_pageablekuser) + PAGE_SIZE - 1) / PAGE_SIZE;
-        
-        /* 
+        /*
          * For the user-accessible pages of the kernel, mark them as PAGE_USER,
          * but we also must make them read-only for the user (the kernel code
          * pages we don't *need* to mark as read-only, as the user can't get to
          * those anyway).
          */
-        for (size_t i = user_start_page; i < user_end_page; ++i) {
-            size_t* table = x86GetRecursiveTable(i / (PAGE_SIZE / sizeof(size_t)));
-            table[i % (PAGE_SIZE / sizeof(size_t))] |= PAGE_USER;
-            table[i % (PAGE_SIZE / sizeof(size_t))] &= ~PAGE_WRITE;
-        }
-        for (size_t i = userpageable_start_page; i < userpageable_end_page; ++i) {
-            size_t* table = x86GetRecursiveTable(i / (PAGE_SIZE / sizeof(size_t)));
-            table[i % (PAGE_SIZE / sizeof(size_t))] |= PAGE_USER;
-            table[i % (PAGE_SIZE / sizeof(size_t))] &= ~PAGE_WRITE;
-        }
+        x86MakeKernelPagesUserReadOnly((size_t) __start_kuser, (size_t) __end_kuser);
+        x86MakeKernelPagesUserReadOnly((size_t) __start_pageablekuser, (size_t) __end_pageablekuser);
 
         scratch_virt_region = KeAllocVirt(PAGE_SIZE * ARCH_MAX_CPUS);
         for (size_t i = 0; i < (size_t) ARCH_MAX_CPUS; ++i) {
             x86SetPte(vas, scratch_virt_region + i * PAGE_SIZE, 0);
         }
-    
+
     } else {
-        
+        /*
+         * Nothing makes any other address spaces yet. When something does, with classic paging it's a copy of the
+         * kernel's half of the directory. With PAE it's a new pointer table (32 byte aligned, and under 4GB,
+         * as arch_data is its physical address) and three new directories for the lower 3GB, and a copy of the
+         * kernel's last directory with its last four entries changed to point to the new ones. The kernel's page
+         * tables get filled in on demand (see ArchTryHandleSpecialPageFault), as usual.
+         */
     }
 
     /* Make the recursive mapping go live. */

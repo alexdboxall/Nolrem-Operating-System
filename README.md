@@ -8,6 +8,8 @@ Minimum hardware requirements:
 - VGA compatible or later video (VESA)
 - 500KiB disk space
 
+![Screenshot of Nolrem's GUI running with two windows onscreen](docs/image.png)
+
 Supported security features (where supported by hardware):
 - user mode instruction prevention (UMIP)
 - supervisor mode access prevention (SMAP)

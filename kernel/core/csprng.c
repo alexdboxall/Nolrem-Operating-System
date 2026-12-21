@@ -131,7 +131,7 @@ static void generate_block(struct chacha20_context *ctx)
 	ctx->_chacha20_position = 0u;
 }
 
-enum chacha20_status ChaCha20Rfc8439InitContext(
+static enum chacha20_status ChaCha20Rfc8439InitContext(
 	struct chacha20_context *ctx,
 	const uint8_t key[CHACHA20_KEY_SIZE],
 	const uint8_t nonce[CHACHA20_NONCE_SIZE],
@@ -174,7 +174,7 @@ enum chacha20_status ChaCha20Rfc8439InitContext(
 	return CHACHA20_OK;
 }
 
-enum chacha20_status ChaCha20Rfc8439Xor(
+static enum chacha20_status ChaCha20Rfc8439Xor(
 	struct chacha20_context *ctx,
 	uint8_t *bytes,
 	size_t n_bytes)
@@ -258,11 +258,11 @@ enum chacha20_status ChaCha20Rfc8439Xor(
 
 #define POOL_WORDS 16
 
-static struct spinlock csprng_lock;
-static uint8_t csprng_key[CHACHA20_KEY_SIZE];
-static uint32_t pool[POOL_WORDS];
-static size_t pool_left;              /* words still to hand out */
-static size_t mix_pos;
+static secure struct spinlock csprng_lock;
+static secure uint8_t csprng_key[CHACHA20_KEY_SIZE];
+static secure uint32_t pool[POOL_WORDS];
+static secure size_t pool_left;              /* words still to hand out */
+static secure size_t mix_pos;
 
 static void WipeBytes(void* p, size_t n) {
     volatile uint8_t* v = p;
@@ -296,6 +296,7 @@ void KeCsprngAddEntropy(const void* data, size_t len) {
     KeReleaseSpinlock(&csprng_lock);
 }
 
+/* Don't put in the `secure` page - too slow to page in and out on IRQs*/
 static uint8_t pending[CHACHA20_KEY_SIZE];
 static uint32_t pending_events, pending_pos;
 

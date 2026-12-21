@@ -400,7 +400,7 @@ void KeProcessResumeHighSide(size_t old_kernel_resume_esp) {
 	thr->low_side_recursion_count--;
 }
 
-int KeCallOnLowSide(int(*entry)(void*), void* ctxt, int* result) {
+export int KeCallOnLowSide(int(*entry)(void*), void* ctxt, int* result) {
 	struct thread* thr = KeGetCurrentThread();
     if (KeGetCurrentVas() == KeGetKernelVas()) {
         /* Require that we have a user VAS - otherwise `recent_user_stack` not 
@@ -411,7 +411,7 @@ int KeCallOnLowSide(int(*entry)(void*), void* ctxt, int* result) {
 	 * The CPU's entry back from user mode (a system call, or an interrupt) pushes onto the stack below here, as
 	 * does everything up to the first Ensure of the system call, so it needs to be there first.
 	 */
-	KeEnsureKernelStack(2048);
+	KeEnsureKernelStack(4096);
 	int err = ArchCallOnLowSide(entry, thr->recent_user_stack, ctxt, thr);
 	if (err == 0 && result != NULL) {
 		*result = thr->low_side_result;

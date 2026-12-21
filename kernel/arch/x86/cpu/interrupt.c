@@ -73,7 +73,8 @@ static void x86HandleInterruptProper(struct x86_regs* r) {
         if (r->err_code & 1) reason |= PF_PRESENT;
         if (r->err_code & 2) reason |= PF_WRITE;
         if (r->err_code & 4) reason |= PF_USER;
-        if (r->err_code & 8) reason |= PF_FETCH;
+        /* Bit 3 is a reserved bit set in a table entry. The one for an instruction fetch (with NX) is bit 4. */
+        if (r->err_code & 16) reason |= PF_FETCH;
 
         KeLogPrintf("Page fault: EIP 0x%X\n", r->eip);
         KeLogPrintf("            CR2 0x%X\n", cr2);

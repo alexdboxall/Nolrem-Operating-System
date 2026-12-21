@@ -321,6 +321,8 @@ static void WmTestAppThread(void* context) {
     }
 }
 
+extern int TryLowSide(void*);
+
 export _Noreturn void WmMainloop(void) {
     KeSetThreadPriority(KeGetCurrentThread(), PRIORITY_MAX);
 
@@ -392,6 +394,7 @@ export _Noreturn void WmMainloop(void) {
                 CdFreeRegion(rgn);
                 WmRepaintIfNeeded(WmGetDesktop());    
             }
+            KeLogPrintf("%s\n", str);
             struct graphics_driver* drv = KeGetKernelGraphicsDriver();
             if (drv->draw_string != NULL) {
                 drv->draw_string(drv, 0, 0, 12, BlackColour(), str, false, false);

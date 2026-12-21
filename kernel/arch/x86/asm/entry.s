@@ -18,6 +18,19 @@ global boot_page_directory
 global boot_page_table1
 boot_page_directory: resb 4096
 boot_page_table1: resb 4096
+
+; The same for PAE (see x86/vmm/virt.c), if the CPU can do that and has NX. PAE's page tables only cover 2MB, so
+; mapping the 4MB needs two of them, and it has four directories (the one for the kernel is the last).
+global boot_pae_pdpt
+global boot_pae_pd
+global boot_pae_pt
+boot_pae_pdpt: resb 4096
+boot_pae_pd: resb 4096 * 4
+boot_pae_pt: resb 4096 * 2
+
+; 1 if the above are what is in use.
+global x86_pae_enabled
+x86_pae_enabled: resd 1
 global stack_bottom
 global stack_top
 stack_bottom:
@@ -35,10 +48,86 @@ _start:
 	cli
 	cld	
 
-	; Bootloader info table
-	mov ebx, [esp + 4]
-	add ebx, 0xC0000000
-	
+	; Bootloader info table. (CPUID clobbers EBX, so it is kept in EBP until the end.)
+	mov ebp, [esp + 4]
+	add ebp, 0xC0000000
+
+	; Does the CPU have CPUID (can the ID flag in EFLAGS be changed), and PAE, and NX? Then (and only then) paging 
+	; is PAE: NX is all that it is for here. This is the same as x86HasCpuid() and so on, which can't be called yet.
+	pushfd
+	pushfd
+	pop eax
+	mov ecx, eax
+	xor eax, 0x00200000
+	push eax
+	popfd
+	pushfd
+	pop eax
+	popfd
+	xor eax, ecx
+	test eax, 0x00200000
+	jz .classic
+
+	xor eax, eax
+	cpuid
+	cmp eax, 1
+	jb .classic
+	mov eax, 1
+	cpuid
+	test edx, (1 << 6)			; PAE
+	jz .classic
+	mov eax, 0x80000000
+	cpuid
+	cmp eax, 0x80000001
+	jb .classic
+	mov eax, 0x80000001
+	cpuid
+	test edx, (1 << 20)			; NX
+	jz .classic
+
+	; ---- PAE ----
+	; Map the low 4MB of phys, as below: 2 tables of 512 entries, which are 8 bytes each (the upper half staying 0
+	; as only addresses under 4GB are used).
+	mov edi, boot_pae_pt - 0xC0000000
+	xor esi, esi
+	mov ecx, 1024
+
+.paeMapNextPage:
+	mov edx, esi
+	or edx, 0x103			; present, writable, global
+	mov [edi], edx
+	add esi, 4096
+	add edi, 8
+	loop .paeMapNextPage
+
+	; Identity map (in PD0), and put the mappings at 0xC0000000 (in PD3), for the same reason as below.
+	mov [boot_pae_pd - 0xC0000000 + 0 * 4096 + 0 * 8], dword boot_pae_pt - 0xC0000000 + 3
+	mov [boot_pae_pd - 0xC0000000 + 0 * 4096 + 1 * 8], dword boot_pae_pt - 0xC0000000 + 4096 + 3
+	mov [boot_pae_pd - 0xC0000000 + 3 * 4096 + 0 * 8], dword boot_pae_pt - 0xC0000000 + 3
+	mov [boot_pae_pd - 0xC0000000 + 3 * 4096 + 1 * 8], dword boot_pae_pt - 0xC0000000 + 4096 + 3
+
+	; The entries of the pointer table can only have the present bit and an address.
+	mov [boot_pae_pdpt - 0xC0000000 + 0 * 8], dword boot_pae_pd - 0xC0000000 + 0 * 4096 + 1
+	mov [boot_pae_pdpt - 0xC0000000 + 1 * 8], dword boot_pae_pd - 0xC0000000 + 1 * 4096 + 1
+	mov [boot_pae_pdpt - 0xC0000000 + 2 * 8], dword boot_pae_pd - 0xC0000000 + 2 * 4096 + 1
+	mov [boot_pae_pdpt - 0xC0000000 + 3 * 8], dword boot_pae_pd - 0xC0000000 + 3 * 4096 + 1
+
+	; PAE can only be turned on while paging is off, and NX has to be on in EFER before any entry has the bit.
+	mov eax, cr4
+	or eax, (1 << 5)
+	mov cr4, eax
+
+	mov ecx, 0xC0000080			; EFER
+	rdmsr
+	or eax, (1 << 11)			; NXE
+	wrmsr
+
+	mov [x86_pae_enabled - 0xC0000000], dword 1
+
+	mov ecx, boot_pae_pdpt - 0xC0000000
+	jmp .setDirectory
+
+.classic:
 	; Map the low 4MB of phys to 0xC0000000.
 	
 	; Set up a loop to fill in the page table.
@@ -67,8 +156,10 @@ _start:
 	mov [boot_page_directory - 0xC0000000 + 0], dword boot_page_table1 - 0xC0000000 + 3 + 256
 	mov [boot_page_directory - 0xC0000000 + 768 * 4], dword boot_page_table1 - 0xC0000000 + 3 + 256
 
-	; Set the page directory
 	mov ecx, boot_page_directory - 0xC0000000
+
+.setDirectory:
+	; Set the page directory (or the pointer table, with PAE)
 	mov cr3, ecx
 
 	; Enable paging
@@ -77,6 +168,7 @@ _start:
 	or ecx, (1 << 16)		; enforce read-only pages in ring 0
 	mov cr0, ecx
 
+	mov ebx, ebp			; the info from the bootloader
 	lea ecx, KernelEntryPoint
 	jmp ecx
 .end:
@@ -100,8 +192,16 @@ section .pageable
 ; The proper entry point of the kernel. Assumes the kernel is mapped into memory
 ; at 0xC0010000.
 KernelEntryPoint:
-	; Remove the identity paging and flush the TLB so the changes take effect
+	; Remove the identity paging and flush the TLB so the changes take effect. (With PAE, reloading CR3 also
+	; reloads the pointer table's entries. The identity mapping is the first two entries of the first directory.)
+	cmp [x86_pae_enabled], dword 0
+	jne .removeIdentityPae
 	mov [boot_page_directory], dword 0
+	jmp .identityRemoved
+.removeIdentityPae:
+	mov [boot_pae_pd + 0 * 8], dword 0
+	mov [boot_pae_pd + 1 * 8], dword 0
+.identityRemoved:
 	mov ecx, cr3
 	mov cr3, ecx
 	

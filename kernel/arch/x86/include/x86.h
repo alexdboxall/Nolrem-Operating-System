@@ -57,6 +57,13 @@ bool x86HasCpuid(void);
 bool x86HasTsc(void);
 int x86GetCpuFamily(void);      /* 4 = 486, 5 = Pentium, 6 = Pentium Pro and later... */
 
+/*
+ * Whether paging is PAE (64 bit entries, and so no-execute pages), which asm/entry.s decides at boot, on whether
+ * the CPU has both PAE and NX. Everything else in the kernel is the same either way. Another CPU that is started
+ * later has to be put in the same mode before it turns paging on: CR4.PAE and EFER.NXE, and then the same CR3.
+ */
+bool x86PaeEnabled(void);
+
 /* Works out the speed of the CPU and which counter ArchGetPerformanceCounter() uses. */
 void x86InitPerformanceCounter(void);
 

@@ -28,6 +28,11 @@ SECTIONS
 		*(.cold_text)
 
 		. = ALIGN(4096);
+		__start_ksecuredata = .;
+		*(.ksecuredata)
+		__end_ksecuredata = .;
+
+		. = ALIGN(4096);
 		__start_kuser = .;
 		*(.kuser)
 		*(.kuserrodata)

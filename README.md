@@ -37,6 +37,12 @@ Supported hardware and filesystems:
 - PIT, PIC, RTC
 - PS/2 keyboard and mice (with scroll wheel support)
 
+---
+
+Copyright Alex Boxall 2022-2026. 
+
+---
+
 Nolrem is named after the character from Super Paper Mario, Nolrem; who is the counterpart to Merlon, which was the name of my previous operating system ([Merlon](https://github.com/alexdboxall/Merlon)).
 
 ![Nolrem from Super Paper Mario](docs/nolrem.png)

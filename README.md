@@ -22,6 +22,8 @@ Features to minimise RAM and disk usage:
 - bitmaps are converted to the drivers native format for faster blitting - these are also discardable per-page and will transparently reload and convert on-the-fly as needed
 - kernel stacks are dynamically reduced as stack depth reduces
 - the window manager is a clipping window manager, no framebuffers used
+- highly compressed region format used for storing screen regions of potentially complex shapes
+
 
 Supported hardware and filesystems:
 - floppy disk

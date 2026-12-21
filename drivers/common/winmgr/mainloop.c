@@ -128,7 +128,6 @@ void WmStartResizingWindow(struct window* win, int hit_test_results) {
     drag_mouse_start_y = mouse_y;
     drag_win_og_bounds = win->local_client_bound;
     resizing_win = win;   
-
     resize_hit_test_results = hit_test_results; 
 }
 
@@ -143,7 +142,7 @@ static void WmStopResizingWindow(void) {
         r = WmApplyResizeDelta(r, mouse_x - drag_mouse_start_x, mouse_y - drag_mouse_start_y,
                                 resize_hit_test_results);
         if (!WmIsSameRect(r, resizing_win->local_win_bound)) {
-            WmChangePosition(resizing_win, r, true); 
+            WmChangePosition(resizing_win, r, true, true); 
         }
         KeDerefObject(resizing_win);
         resizing_win = NULL;
@@ -156,7 +155,7 @@ static void WmStopDraggingWindow(void) {
         r.x += mouse_x - drag_mouse_start_x;
         r.y += mouse_y - drag_mouse_start_y;
         if (!WmIsSameRect(r, dragging_win->local_win_bound)) {
-            WmChangePosition(dragging_win, r, true); 
+            WmChangePosition(dragging_win, r, true, true); 
         }
         KeDerefObject(dragging_win);
         dragging_win = NULL;
@@ -436,7 +435,7 @@ indirect export _Noreturn void WmMainloop(void) {
         .x = 50, .y = 50, .w = 50, .h = 50
     };
 
-    WmCreateWindowClass("ram", RamMonitorWindowProc, 0);
+    WmCreateWindowClass("ram", RamMonitorWindowProc, CS_NOVTRESIZE | CS_NOHZRESIZE);
 
     struct app* test_app = WmCreateApp();
     if (test_app != NULL) {

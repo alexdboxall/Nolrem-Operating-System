@@ -293,7 +293,10 @@ static void WmInvalidateExposedRegion(struct window* win, struct region* exposed
 }
 
 static bool WmDoesWindowShowBorderEx(int winstyle, int classflags) {
-    return !(winstyle & WS_MAXIMISED) && !(classflags & CS_ALLCLIENT);
+    bool maximised = !!(winstyle & WS_MAXIMISED);
+    bool unrestricted_resize = ((classflags & (CS_NOHZRESIZE | CS_NOVTRESIZE)) == 0);
+    bool has_nc = !(classflags & CS_ALLCLIENT);
+    return has_nc && (!maximised || !unrestricted_resize);
 }
 
 bool WmDoesWindowShowBorder(struct window* win) {
@@ -421,7 +424,7 @@ static void WmClipOurVisibility(struct window* win) {
     }
 }
 
-export void WmChangePosition(struct window* win, struct rect local_r, bool lock) {
+export void WmChangePosition(struct window* win, struct rect local_r, bool lock, bool clear_restore_pos) {
     if (lock) WmLock();
 
     anything_happened = true;
@@ -430,6 +433,15 @@ export void WmChangePosition(struct window* win, struct rect local_r, bool lock)
     struct region old_win_bounds = win->win_rgn;
     CdFreeRegion(win->client_rgn);
     WmSetInternalWindowBounds(win, local_r);
+
+    if (clear_restore_pos) {
+        /* 
+         * Unless it's a change position as part of a maximise/restore, we 
+         * should clear the stale restore pos (so a future restore doesn't
+         * use it).
+         */
+        win->restore_pos = win->local_win_bound;
+    }
     
     /* Add to visible regions of what we exposed. */
     struct region exposed_rgn = CdSubtractRegion(old_win_bounds, win->win_rgn);
@@ -457,7 +469,7 @@ export void WmChangePosition(struct window* win, struct rect local_r, bool lock)
      */
     struct window* kiddo = win->first_child;
     while (kiddo) {
-        WmChangePosition(kiddo, kiddo->local_win_bound, false);
+        WmChangePosition(kiddo, kiddo->local_win_bound, false, true);
         kiddo = kiddo->next_sibling;
     }
 
@@ -465,6 +477,7 @@ export void WmChangePosition(struct window* win, struct rect local_r, bool lock)
     CdFreeRegion(win->vis_rgn);
     win->vis_rgn = CdCopyRegion(win->win_rgn);
     WmClipOurVisibility(win);
+
 
     if (lock) WmUnlock();
 }

@@ -99,7 +99,7 @@ int WmAppGetMessage(struct app* app, struct msg* msg_out, bool peek);
 struct dc* WmBeginPaint(struct window* win);
 int WmPostMessage(struct msg msg);
 void WmEndPaint(struct window* win, struct dc* dc);
-void WmChangePosition(struct window* win, struct rect local_r, bool lock);
+void WmChangePosition(struct window* win, struct rect local_r, bool lock, bool clear_restore_pos);
 struct window* WmCreateWindow(struct app* app, struct window* parent, const char* classname, struct rect local_r, bool lock);
 struct window_class* WmOpenWindowClass(const char* name);
 struct window_class* WmCreateWindowClass(const char* name, winproc_t proc, int flags);

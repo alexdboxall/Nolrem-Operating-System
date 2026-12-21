@@ -273,7 +273,7 @@ static void TestGptRanges(void) {
     CHECK(p[0].first_lba == 300 && p[0].sectors == 100);
 }
 
-export void RunPartscanTests(void) {
+void RunPartscanTests(void) {
     RUN_TEST(TestCrc32);
     RUN_TEST(TestMbr);
     RUN_TEST(TestNotMbr);

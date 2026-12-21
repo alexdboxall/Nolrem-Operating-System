@@ -63,7 +63,7 @@ void KeInitStackSmashProtector();
 #define userrodata __attribute__((section(".kuserrodata")))
 #define peruserdata __attribute__((section(".kperuserdata")))
 
-#define secure __attribute__((section(".ksecuredata")))
+#define secure //__attribute__((section(".ksecuredata")))
 
 #define pageable __attribute__((section(".pageable")))
 #define pageablerodata __attribute__((section(".pageablerodata")))

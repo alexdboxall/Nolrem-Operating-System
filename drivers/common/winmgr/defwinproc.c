@@ -170,6 +170,10 @@ static int WmHandleHitTest(struct window* win, struct point p) {
     return retv;
 }
 
+export bool WmIsRectEqual(struct rect* a, struct rect* b) {
+    return a->x == b->x && a->y == b->y && a->w == b->w && a->h == b->h;
+}
+
 static int WmHandleToplevelMousedown(struct window* win, struct msg msg) {
     static uint64_t prev_time = 0;
     static struct point prev_pt;
@@ -193,26 +197,61 @@ static int WmHandleToplevelMousedown(struct window* win, struct msg msg) {
         .point_arg1 = p
     });
     WmLock();
+    bool allow_vt = !(win->winclass->flags & CS_NOVTRESIZE);
+    bool allow_hz = !(win->winclass->flags & CS_NOHZRESIZE);
+    if (!allow_hz) {
+        retv &= ~(HIT_LEFT_BORDER | HIT_RIGHT_BORDER);
+    }
+    if (!allow_vt) {
+        retv &= ~(HIT_TOP_BORDER | HIT_BOTTOM_BORDER);
+    }
     if (retv & (HIT_BOTTOM_BORDER | HIT_LEFT_BORDER | HIT_RIGHT_BORDER | HIT_TOP_BORDER)) {
-        WmStartResizingWindow(win, retv); 
+        WmStartResizingWindow(win, retv);
 
     } else if (retv & HIT_TITLEBAR) {
         bool maxed = win->style & WS_MAXIMISED;
         bool double_click = time_delta < DOUBLE_CLICK_MS * 1000 * 1000
                             && ABS(p.x - prev_pt.x) < 3
                             && ABS(p.y - prev_pt.y) < 3;
-
+        bool allow_hz = !(win->winclass->flags & CS_NOHZRESIZE);
+        bool allow_vt = !(win->winclass->flags & CS_NOVTRESIZE);
+        bool allow_maximise = allow_hz && allow_vt;
         if (maxed) {
             if (double_click) {
                 win->style &= ~WS_MAXIMISED;
-                WmChangePosition(win, win->restore_pos, false);
+                WmChangePosition(win, win->restore_pos, false, true);
             }
 
         } else {
             if (double_click) {
-                win->restore_pos = win->local_win_bound;
-                win->style |= WS_MAXIMISED;
-                WmChangePosition(win, WmGetDesktop()->local_win_bound, false);
+                /* Common to any form of maximisation. */
+                if (allow_hz || allow_vt) {
+                    win->restore_pos = win->local_win_bound;
+                    win->style |= WS_MAXIMISED;
+                }
+
+                if (allow_maximise) {
+                    WmChangePosition(win, WmGetDesktop()->local_win_bound, false, false);
+
+                } else if (allow_hz) {
+                    struct rect target = (struct rect) {
+                        .x = 0,
+                        .y = win->local_win_bound.y,
+                        .w = WmGetDesktop()->local_win_bound.w,
+                        .h = win->local_win_bound.h,
+                    };
+                    WmChangePosition(win, target, false, false);
+                    
+                } else if (allow_vt) {
+                    struct rect target = (struct rect) {
+                        .x = win->local_win_bound.x,
+                        .y = 0,
+                        .w = win->local_win_bound.w,
+                        .h = WmGetDesktop()->local_win_bound.h,
+                    };
+                    WmChangePosition(win, target, false, false);
+                }
+                
             } else {
                 WmStartDraggingWindow(win);
             }
@@ -223,6 +262,18 @@ static int WmHandleToplevelMousedown(struct window* win, struct msg msg) {
     return retv;
 }
 
+static void WmSetDiagCursor(int base, bool allow_hz, bool allow_vt) {
+    if (allow_hz && allow_vt) {
+        CdSetStandardCursor(base);
+    } else if (!allow_hz && !allow_vt) {
+        CdSetStandardCursor(CURSOR_NORMAL);
+    } else if (allow_hz) {
+        CdSetStandardCursor(CURSOR_HORZ);
+    } else {
+        CdSetStandardCursor(CURSOR_VERT);
+    }
+}
+
 static int WmHandleSetCursor(struct window* win, struct msg msg) {
     /* 
      * WM_SETCURSOR message goes to most nested child possible. Often they'll
@@ -230,26 +281,35 @@ static int WmHandleSetCursor(struct window* win, struct msg msg) {
      * the toplevel says 'normal' or such.
      */
     WmLock();
+    bool allow_hz = !(win->winclass->flags & CS_NOHZRESIZE);
+    bool allow_vt = !(win->winclass->flags & CS_NOVTRESIZE);
     if (win->parent == WmGetDesktop() || win->parent == NULL) {
         int hit = WmHandleHitTest(win, msg.point_arg1);
+
         if ((hit & HIT_RIGHT_BORDER) && (hit & HIT_BOTTOM_BORDER)) {
-            CdSetStandardCursor(CURSOR_TLDR);
+            WmSetDiagCursor(CURSOR_TLDR, allow_hz, allow_vt);
+
         } else if ((hit & HIT_LEFT_BORDER) && (hit & HIT_TOP_BORDER)) {
-            CdSetStandardCursor(CURSOR_TLDR);
+            WmSetDiagCursor(CURSOR_TLDR, allow_hz, allow_vt);
+
         } else if ((hit & HIT_RIGHT_BORDER) && (hit & HIT_TOP_BORDER)) {
-            CdSetStandardCursor(CURSOR_TRDL);
+            WmSetDiagCursor(CURSOR_TRDL, allow_hz, allow_vt);
+
         } else if ((hit & HIT_LEFT_BORDER) && (hit & HIT_BOTTOM_BORDER)) {
-            CdSetStandardCursor(CURSOR_TRDL);
-        } else if ((hit & HIT_RIGHT_BORDER) || (hit & HIT_LEFT_BORDER)) {
+            WmSetDiagCursor(CURSOR_TRDL, allow_hz, allow_vt);
+
+        } else if (((hit & HIT_RIGHT_BORDER) || (hit & HIT_LEFT_BORDER)) && allow_hz) {
             CdSetStandardCursor(CURSOR_HORZ);
-        } else if ((hit & HIT_TOP_BORDER) || (hit & HIT_BOTTOM_BORDER)) {
+
+        } else if (((hit & HIT_TOP_BORDER) || (hit & HIT_BOTTOM_BORDER)) && allow_vt) {
             CdSetStandardCursor(CURSOR_VERT);
+
         } else {
             CdSetStandardCursor(CURSOR_NORMAL);
         }
+
         WmUnlock();
         return 0;
-
     }
 
     /*

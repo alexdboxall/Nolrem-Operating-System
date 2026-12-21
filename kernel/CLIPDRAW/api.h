@@ -395,6 +395,8 @@ struct point GetPenOrigin(pen_t pen);
 #define CS_ALLCLIENT        (1 << 0)
 #define CS_ALIGN8OUTER      (1 << 1)
 #define CS_ALIGN8CLIENT     (1 << 2)
+#define CS_NOHZRESIZE       (1 << 3)
+#define CS_NOVTRESIZE       (1 << 4)
 
 struct window;
 

@@ -15,7 +15,7 @@ indirect pageable size_t SysSetWindowRect(size_t handle, size_t rect_ptr, size_t
     if (win == NULL) {
         return err;
     }
-    WmChangePosition(win, rect, true);
+    WmChangePosition(win, rect, true, true);
     KeDerefObject(win);
     return 0;
 }

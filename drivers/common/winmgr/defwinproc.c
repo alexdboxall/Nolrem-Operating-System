@@ -296,7 +296,7 @@ static int WmDefaultGetWindowText(struct window* win, struct msg msg) {
     return 0;
 }
 
-export int WmDefaultWindowProcedure(struct window* win, struct msg msg) {
+indirect export int WmDefaultWindowProcedure(struct window* win, struct msg msg) {
     switch (msg.type) {
     case WM_PAINT:
         WmHandleWmPaint(win);

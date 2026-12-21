@@ -4,7 +4,7 @@
 #include <syscall.h>
 #include <usersys.h>
 
-pageable size_t SysGetUtcTime(size_t out_ptr, size_t, size_t, size_t) {
+indirect pageable size_t SysGetUtcTime(size_t out_ptr, size_t, size_t, size_t) {
     /* There isn't a time zone setting for the kernel to give the RTC code, so
      * it is told that the clock is in UTC. */
     return KeWriteU64ToUsermode((uint64_t*) out_ptr, ArchGetUtcTime(0));

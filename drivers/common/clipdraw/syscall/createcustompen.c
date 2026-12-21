@@ -8,7 +8,7 @@
 
 #define CUSTOM_PEN_MAX_SIZE     8
 
-pageable size_t SysCreateCustomPen(size_t colour, size_t width, size_t height, size_t rows_ptr) {
+indirect pageable size_t SysCreateCustomPen(size_t colour, size_t width, size_t height, size_t rows_ptr) {
     if (KeIsOutOfMemory()) {
         KeSetLastUserError(ENOMEM);
         return 0;

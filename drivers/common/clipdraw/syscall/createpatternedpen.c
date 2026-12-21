@@ -5,7 +5,7 @@
 #include <CLIPDRAW/api.h>
 #include <CLIPDRAW/clipdraw_internal.h>
 
-pageable size_t SysCreatePatternedPen(size_t colour, size_t thickness, size_t pattern, size_t) {
+indirect pageable size_t SysCreatePatternedPen(size_t colour, size_t thickness, size_t pattern, size_t) {
     if (KeIsOutOfMemory()) {
         KeSetLastUserError(ENOMEM);
         return 0;

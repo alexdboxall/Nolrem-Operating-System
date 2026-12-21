@@ -15,7 +15,7 @@
  * object alive). The exception is the stock brushes and pens, whose handles are
  * permanent and always the same, so they are handed out as they are.
  */
-pageable size_t SysGetGraphicsObject(size_t dc_handle, size_t type, size_t, size_t) {
+indirect pageable size_t SysGetGraphicsObject(size_t dc_handle, size_t type, size_t, size_t) {
     if (type != OBJ_BRUSH && type != OBJ_PEN) {
         KeSetLastUserError(EINVAL);
         return 0;

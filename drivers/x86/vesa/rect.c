@@ -1,6 +1,6 @@
 #include "vesa.h"
 
-void VesaFillRect(struct graphics_driver*, int x1, int y1, int x2, int y2, uint32_t colour) {
+indirect void VesaFillRect(struct graphics_driver*, int x1, int y1, int x2, int y2, uint32_t colour) {
     if (!IsOpaqueColour(colour)) {
         return;
     }
@@ -21,7 +21,7 @@ void VesaFillRect(struct graphics_driver*, int x1, int y1, int x2, int y2, uint3
  * lined up with pixel (0, 0), not with the rectangle). A set bit is the primary colour and a clear one is the
  * secondary. A colour that isn't opaque leaves its pixels alone.
  */
-void VesaBrushRect(struct graphics_driver* drv, int x1, int y1, int x2, int y2, uint32_t primary,
+indirect void VesaBrushRect(struct graphics_driver* drv, int x1, int y1, int x2, int y2, uint32_t primary,
     uint32_t secondary, uint8_t* pattern) {
 
     bool primary_opaque = IsOpaqueColour(primary);
@@ -60,7 +60,7 @@ void VesaBrushRect(struct graphics_driver* drv, int x1, int y1, int x2, int y2, 
  * Flips every colour bit. `half` does it to every other pixel, in a chequerboard (the ones where x + y is even), so
  * that doing it twice, or once on top of a half one, is still sensible.
  */
-void VesaInvertRect(struct graphics_driver*, int x1, int y1, int x2, int y2, bool half) {
+indirect void VesaInvertRect(struct graphics_driver*, int x1, int y1, int x2, int y2, bool half) {
     if (!VesaClipRect(&x1, &y1, &x2, &y2)) {
         return;
     }
@@ -96,7 +96,7 @@ void VesaInvertRect(struct graphics_driver*, int x1, int y1, int x2, int y2, boo
  * Moves what is in the rectangle (x1, y1) to (x2, y2), not including the right and bottom edge, up by `delta_y`
  * lines (down if it is negative), and fills what that leaves with black. Nothing outside the rectangle is touched.
  */
-void VesaScrollRect(struct graphics_driver*, int x1, int y1, int x2, int y2, int delta_y) {
+indirect void VesaScrollRect(struct graphics_driver*, int x1, int y1, int x2, int y2, int delta_y) {
     if (delta_y == 0 || !VesaClipRect(&x1, &y1, &x2, &y2)) {
         return;
     }
@@ -132,7 +132,7 @@ void VesaScrollRect(struct graphics_driver*, int x1, int y1, int x2, int y2, int
 }
 
 /* Opaque black for anywhere that isn't on the screen. */
-uint32_t VesaReadPixel(struct graphics_driver*, int x, int y) {
+indirect uint32_t VesaReadPixel(struct graphics_driver*, int x, int y) {
     if (x < 0 || y < 0 || x >= vesa.width || y >= vesa.height) {
         return 0xFF000000u;
     }

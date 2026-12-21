@@ -15,7 +15,7 @@
  * GET: a = pointer to a struct point to write the origin to.
  * Both return 0 on success, or an errno.
  */
-pageable size_t SysBrushOrigin(size_t br_ptr, size_t op, size_t a, size_t b) {
+indirect pageable size_t SysBrushOrigin(size_t br_ptr, size_t op, size_t a, size_t b) {
     if (op != OP_GET && op != OP_SET) {
         KeSetLastUserError(EINVAL);
         return EINVAL;

@@ -10,7 +10,7 @@
  * that allows one holder at a time (that is all struct mutex is), so that is what is made and what is checked
  * for below. Nothing here relies on it being one made by CreateMutex().
  */
-pageable size_t SysCreateMutex(size_t, size_t, size_t, size_t) {
+indirect pageable size_t SysCreateMutex(size_t, size_t, size_t, size_t) {
     if (KeIsOutOfMemory()) {
         KeSetLastUserError(ENOMEM);
         return 0;
@@ -23,7 +23,7 @@ pageable size_t SysCreateMutex(size_t, size_t, size_t, size_t) {
     return (size_t) KeCreateUserRef(mtx);       /* gives the mutex its handle, taking our reference */
 }
 
-pageable size_t SysAcquireMutex(size_t handle, size_t timeout_lo, size_t timeout_hi, size_t) {
+indirect pageable size_t SysAcquireMutex(size_t handle, size_t timeout_lo, size_t timeout_hi, size_t) {
     struct mutex* mtx = KeValidateUserObjectAndAtomicallyRef((void*) handle, OBJ_SEM);
     if (mtx == NULL) {
         KeSetLastUserError(EINVAL);
@@ -37,7 +37,7 @@ pageable size_t SysAcquireMutex(size_t handle, size_t timeout_lo, size_t timeout
     return KeFinishUserSync(res, timeout);
 }
 
-pageable size_t SysReleaseMutex(size_t handle, size_t, size_t, size_t) {
+indirect pageable size_t SysReleaseMutex(size_t handle, size_t, size_t, size_t) {
     struct mutex* mtx = KeValidateUserObjectAndAtomicallyRef((void*) handle, OBJ_SEM);
     if (mtx == NULL) {
         KeSetLastUserError(EINVAL);

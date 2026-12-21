@@ -1,6 +1,6 @@
 #include "vga16.h"
 
-void VGADrawMouse(struct graphics_driver*, int x, int y, const uint32_t* black, const uint32_t* white, void* _restore_buffer, int width, int height) {
+indirect void VGADrawMouse(struct graphics_driver*, int x, int y, const uint32_t* black, const uint32_t* white, void* _restore_buffer, int width, int height) {
     volatile uint8_t* vram = VRAM_BASE;
     volatile uint8_t dummy;
     
@@ -95,7 +95,7 @@ void VGADrawMouse(struct graphics_driver*, int x, int y, const uint32_t* black, 
     (void) dummy;
 }
 
-void VGARemoveMouse(struct graphics_driver*, int x, int y, void* _restore_buffer, int width, int height) {
+indirect void VGARemoveMouse(struct graphics_driver*, int x, int y, void* _restore_buffer, int width, int height) {
     volatile uint8_t* vram = VRAM_BASE;
     volatile uint8_t dummy;
 

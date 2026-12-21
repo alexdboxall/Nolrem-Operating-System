@@ -63,7 +63,7 @@ static pageable bool Ps2MouseTryEnable5Button(void) {
     return id == PS2_MOUSE_ID_5_BUTTON;
 }
 
-static void Ps2MouseIrqHandler(struct x86_regs*) {
+indirect static void Ps2MouseIrqHandler(struct x86_regs*) {
     uint8_t status = inb(0x64);
     if ((status & 0x01) == 0 || (status & 0x20) == 0) {
         return;

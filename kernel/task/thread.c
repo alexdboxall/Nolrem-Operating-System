@@ -238,7 +238,7 @@ export void KeSetThreadPriority(struct thread* thr, uint8_t priority) {
     KeReleaseScheduler();
 }
 
-static void KeCleanupThread(void* _thr) {
+indirect static void KeCleanupThread(void* _thr) {
     struct thread* thr = _thr;
     FreeHeap(thr);
 }

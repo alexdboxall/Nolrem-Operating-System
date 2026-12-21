@@ -469,7 +469,7 @@ pageable static int UdfTryMount(struct udf_vol* uv, struct file** out) {
     return 0;
 }
 
-pageable int UdfMountCreator(struct file* raw_device, struct file** out) {
+indirect pageable int UdfMountCreator(struct file* raw_device, struct file** out) {
     struct udf_vol* uv = AllocHeap(sizeof(struct udf_vol));
     if (uv == NULL) {
         return ENOMEM;

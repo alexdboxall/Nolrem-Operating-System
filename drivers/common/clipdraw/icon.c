@@ -73,7 +73,7 @@ fail_after_open:
     return NULL;
 }
 
-static void CdCleanupIcon(void* _ico) {
+indirect static void CdCleanupIcon(void* _ico) {
     struct icon* ico = _ico;
     if (ico == NULL) {
         return;

@@ -490,7 +490,7 @@ export int KeOpenFile(const char* path, int flags, mode_t mode, struct file** ou
     return 0;
 }
 
-static void KeFileAccessAsyncCallback(void* _aio) {
+indirect static void KeFileAccessAsyncCallback(void* _aio) {
 	struct aio* aio = _aio;
 	struct aio* subaio = aio->sub;
 
@@ -537,11 +537,11 @@ static int KeFileAccess(struct aio* aio, bool write) {
 	return res;
 }
 
-export int KeReadFile(struct aio* aio) {
+indirect export int KeReadFile(struct aio* aio) {
 	return KeFileAccess(aio, false);
 }
 
-export int KeWriteFile(struct aio* aio) {
+indirect export int KeWriteFile(struct aio* aio) {
 	return KeFileAccess(aio, true);
 }
 

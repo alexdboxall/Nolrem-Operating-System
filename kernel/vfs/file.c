@@ -34,7 +34,7 @@ export struct file* KeCreateFile(
 	return file;
 }
 
-static void KeCleanupFile(void* _file) {
+indirect static void KeCleanupFile(void* _file) {
     struct file* file = _file;
     
     if (IFTODT(file->node->stat.st_mode) == DT_FIFO) {

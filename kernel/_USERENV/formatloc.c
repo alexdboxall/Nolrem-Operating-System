@@ -88,7 +88,7 @@ static pageableuserexec Str MakeStr(const char* p, size_t n) {
 /* A constant from the section above, without its NUL. */
 #define CSTR(arr) MakeStr((arr), sizeof(arr) - 1)
 
-static pageableuserexec Str StrOf(const char* p, size_t cap) {
+indirect static pageableuserexec Str StrOf(const char* p, size_t cap) {
     Str s;
     s.p = p;
     s.n = 0;

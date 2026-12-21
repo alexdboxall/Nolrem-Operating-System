@@ -7,7 +7,7 @@
 #define TYPE_REF    0
 #define TYPE_DEREF  1
 
-pageable size_t SysRef(size_t handle, size_t type, size_t, size_t) {
+indirect pageable size_t SysRef(size_t handle, size_t type, size_t, size_t) {
     /* This is the one call that works on the handle rather than the object under it. We hold a reference to
        the handle's wrapper, which the last Deref() would otherwise be taking away from under us. */
     struct user_obj_ref* ref = KeValidateUserRefAndAtomicallyRef((void*) handle);

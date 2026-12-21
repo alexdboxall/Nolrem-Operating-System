@@ -15,23 +15,23 @@ union sysinfo_data {
     struct memory_info memory;
 };
 
-static void KeSysinfoCpuCount(union sysinfo_data* data) {
+indirect static void KeSysinfoCpuCount(union sysinfo_data* data) {
     data->u32 = (uint32_t) KeGetNumActiveCpus();
 }
 
-static void KeSysinfoCpuSpeed(union sysinfo_data* data) {
+indirect static void KeSysinfoCpuSpeed(union sysinfo_data* data) {
     data->u32 = ArchGetCpuSpeed();
 }
 
-static void KeSysinfoPerformanceCounter(union sysinfo_data* data) {
+indirect static void KeSysinfoPerformanceCounter(union sysinfo_data* data) {
     data->u64 = ArchGetPerformanceCounter();
 }
 
-static void KeSysinfoPerformanceFrequency(union sysinfo_data* data) {
+indirect static void KeSysinfoPerformanceFrequency(union sysinfo_data* data) {
     data->u64 = ArchGetPerformanceCounterFrequency();
 }
 
-static void KeSysinfoMemory(union sysinfo_data* data) {
+indirect static void KeSysinfoMemory(union sysinfo_data* data) {
     data->memory.total = KeGetTotalMemory();
     data->memory.free = KeGetFreeMemory();
     data->memory.available = KeGetFreeMemoryIfDiscarded();
@@ -69,7 +69,7 @@ static_assert(sizeof(union sysinfo_data) >= sizeof(struct memory_info), "union t
  * EINVAL for a type that doesn't exist, ENOBUFS for a buffer that is too small.
  * (The size is checked before anything is written, so a failure writes nothing.)
  */
-pageable size_t SysQuerySystemInformation(size_t type, size_t out_ptr, size_t out_size, size_t) {
+indirect pageable size_t SysQuerySystemInformation(size_t type, size_t out_ptr, size_t out_size, size_t) {
     if (type == 0 || type >= NUM_SYSINFO_TYPES || sysinfo_types[type].fill == NULL) {
         return EINVAL;
     }

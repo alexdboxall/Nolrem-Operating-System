@@ -449,7 +449,7 @@ static int IsoAddContinuations(struct iso_vol* iv, struct iso_scan* scan, struct
 * ---------------------------------------------------------------------------
 */
 
-int IsoLookup(struct ro_node* dir, const char* name, struct ro_lookup* out) {
+indirect int IsoLookup(struct ro_node* dir, const char* name, struct ro_lookup* out) {
     struct iso_vol* iv = dir->vol->fs;
 
     struct iso_scan* scan = AllocHeap(sizeof(struct iso_scan));
@@ -539,7 +539,7 @@ int IsoLookup(struct ro_node* dir, const char* name, struct ro_lookup* out) {
     return status;
 }
 
-int IsoReadDir(struct ro_node* dir, struct transfer* io) {
+indirect int IsoReadDir(struct ro_node* dir, struct transfer* io) {
     struct iso_vol* iv = dir->vol->fs;
 
     uint64_t index;

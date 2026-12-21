@@ -5,7 +5,7 @@
 /* The longest name that OpenWindowClass() will look for, not counting the terminator. */
 #define WM_MAX_CLASS_NAME_LENGTH    63
 
-pageable size_t SysOpenWindowClass(size_t name_ptr, size_t, size_t, size_t) {
+indirect pageable size_t SysOpenWindowClass(size_t name_ptr, size_t, size_t, size_t) {
     if (KeIsOutOfMemory()) {
         KeSetLastUserError(ENOMEM);
         return 0;
@@ -37,7 +37,7 @@ pageable size_t SysOpenWindowClass(size_t name_ptr, size_t, size_t, size_t) {
     return WmSysClassHandle(wc);
 }
 
-pageable size_t SysGetWindowClass(size_t handle, size_t, size_t, size_t) {
+indirect pageable size_t SysGetWindowClass(size_t handle, size_t, size_t, size_t) {
     if (KeIsOutOfMemory()) {
         KeSetLastUserError(ENOMEM);
         return 0;
@@ -54,7 +54,7 @@ pageable size_t SysGetWindowClass(size_t handle, size_t, size_t, size_t) {
     return WmSysClassHandle(wc);
 }
 
-pageable size_t SysGetWindowClassName(size_t handle, size_t buffer, size_t size, size_t) {
+indirect pageable size_t SysGetWindowClassName(size_t handle, size_t buffer, size_t size, size_t) {
     if (size == 0) {
         return WmSysFail(EINVAL);
     }

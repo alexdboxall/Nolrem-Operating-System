@@ -11,7 +11,7 @@
  */
 #define MAX_SLEEP_NS    (1ULL << 62)
 
-pageable size_t SysSleep(size_t ns_lo, size_t ns_hi, size_t, size_t) {
+indirect pageable size_t SysSleep(size_t ns_lo, size_t ns_hi, size_t, size_t) {
     uint64_t ns = SYSCALL_U64(ns_lo, ns_hi);
     if (ns == 0) {
         /* The timer says that nothing needs to be waited for, so wouldn't yield. */

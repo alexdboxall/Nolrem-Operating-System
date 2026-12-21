@@ -1,0 +1,128 @@
+
+#include <common.h>
+#include <log.h>
+#include <arch.h>
+#include <thread.h>
+#include <machine/x86.h>
+#include <interrupt.h>
+#include <vmm.h>
+#include <prof.h>
+#include <syscall.h>
+#include <scheduler.h>
+#include <errno.h>
+#include <panic.h>
+
+#define ISR_SYSTEM_CALL         96
+#define ISR_RETURN_HIGHSIDE     97
+#define ISR_PAGE_FAULT          14
+#define ISR_CONTROL_PROTECTION  21
+#define ISR_NMI                 2
+#define ISR_INVALID_OP          6
+#define ISR_DIV_ERR             0
+
+bool ArchAreInterruptsEnabled(void) {
+    unsigned long flags;
+    asm volatile ( "pushf\n\t"
+                   "pop %0"
+                   : "=g"(flags) );
+    return flags & (1 << 9);
+}
+
+void ArchEnableInterrupts(void) {
+    asm volatile ("sti");
+}
+
+void ArchDisableInterrupts(void) {
+    asm volatile ("cli");
+}
+
+static size_t x86GetCr2(void) {
+    size_t val;
+    __asm__ __volatile__("mov %%cr2, %0" : "=r" (val) :: );
+    return val;
+}
+
+static void x86HandleInterruptProper(struct x86_regs* r) {
+    int num = r->int_no;
+
+    if (num == ISR_SYSTEM_CALL) {
+        r->eax = KePerformSystemCall(r->useresp, r->eax, r->edx, r->ecx, r->ebx, r->esi);
+        return;
+    }
+
+    if (num == ISR_RETURN_HIGHSIDE) {
+        /* 
+         * This gate is callable from user mode, so check that this is the end of
+         * a low side call that we made: from user mode, and with one pending. 
+         * If not, there is no kernel stack to resume to, and resuming would jump
+         * onto whatever `kernel_stack_top` happens to be.
+         */
+        struct thread* thr = KeGetCurrentThread();
+        if ((r->cs & 3) != 3 || thr->low_side_recursion_count == 0) {
+            r->eax = EACCES;
+            return;
+        }
+        thr->low_side_result = (int) r->eax;
+
+        /* Doesn't return here: it returns from the ArchCallOnLowSide. */
+        ArchResumeHighSide(thr);
+        return;
+    }
+
+    if (num == ISR_PAGE_FAULT) {
+        size_t cr2 = x86GetCr2();
+        int reason = 0;
+        if (r->err_code & 1) reason |= PF_PRESENT;
+        if (r->err_code & 2) reason |= PF_WRITE;
+        if (r->err_code & 4) reason |= PF_USER;
+        /* Bit 3 is a reserved bit set in a table entry. The one for an instruction fetch (with NX) is bit 4. */
+        if (r->err_code & 16) reason |= PF_FETCH;
+
+        KeLogPrintf("Page fault: EIP 0x%X\n", r->eip);
+        KeLogPrintf("            CR2 0x%X\n", cr2);
+        KeLogPrintf("         REASON 0x%X\n", reason);
+
+        PROF(pf_b, cr2, reason);
+        KeHandlePageFault(cr2, reason);
+        PROF(pf_e, cr2, reason);
+        return;
+    }
+
+    if (num == ISR_CONTROL_PROTECTION) {
+        /* 
+         * The error code says which (3 is an indirect branch that didn't land on an ENDBR, so EIP is the place
+         * that it landed). Interrupts are off, and there is no way to carry on from this.
+         */
+        KeLogPrintf("Control protection fault: EIP 0x%X, error code 0x%X\n", r->eip, r->err_code);
+        KePanic(PANIC_CONTROL_PROTECTION);
+    }
+
+    if (num < PIC_IRQ_BASE) {
+        KeLogPrintf("Interrupt %d\nEIP = 0x%X", num, r->eip);
+        while (true) {
+            ;
+        }
+    }
+    
+    if (num >= PIC_IRQ_BASE && num < PIC_IRQ_BASE + 16) {
+        KeHandleInterrupt(num - PIC_IRQ_BASE, r);
+        x86SendPicEoi(num);
+    }
+
+    KeProcessIrqPostMessage();    
+}
+
+static bool x86IsInterruptFromUserspace(struct x86_regs* r) {
+    return (r->cs & 3) == 3;
+}
+
+void x86HandleInterrupt(struct x86_regs* r) {
+    bool user = x86IsInterruptFromUserspace(r);
+    if (user) {
+        ArchFlushBranchPredictor();
+    }
+    x86HandleInterruptProper(r);
+    if (user) {
+        ArchFlushBranchPredictor();
+    }
+}

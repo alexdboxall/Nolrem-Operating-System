@@ -51,7 +51,7 @@ static bool IsoRootHasRockRidge(struct iso_vol* iv, const struct iso_rec* root, 
     return IsoDetectRockRidge(iv, &dot, skip);
 }
 
-pageable int IsoMountCreator(struct file* raw_device, struct file** out) {
+indirect pageable int IsoMountCreator(struct file* raw_device, struct file** out) {
     struct iso_vol* iv = AllocHeap(sizeof(struct iso_vol));
     if (iv == NULL) {
         return ENOMEM;

@@ -5,7 +5,7 @@
 #include <usersync.h>
 #include "usersync_internal.h"
 
-pageable size_t SysCreateSemaphore(size_t max, size_t initial, size_t, size_t) {
+indirect pageable size_t SysCreateSemaphore(size_t max, size_t initial, size_t, size_t) {
     /* Written this way round so that a negative number from the user, which is a huge one here, is refused. */
     if (max < 1 || max > INT32_MAX || initial > max) {
         KeSetLastUserError(EINVAL);
@@ -25,7 +25,7 @@ pageable size_t SysCreateSemaphore(size_t max, size_t initial, size_t, size_t) {
     return (size_t) KeCreateUserRef(sem);       /* gives the semaphore its handle, taking our reference */
 }
 
-pageable size_t SysAcquireSemaphore(size_t handle, size_t timeout_lo, size_t timeout_hi, size_t) {
+indirect pageable size_t SysAcquireSemaphore(size_t handle, size_t timeout_lo, size_t timeout_hi, size_t) {
     struct sem* sem = KeValidateUserObjectAndAtomicallyRef((void*) handle, OBJ_SEM);
     if (sem == NULL) {
         KeSetLastUserError(EINVAL);
@@ -40,7 +40,7 @@ pageable size_t SysAcquireSemaphore(size_t handle, size_t timeout_lo, size_t tim
     return KeFinishUserSync(res, timeout);
 }
 
-pageable size_t SysReleaseSemaphore(size_t handle, size_t, size_t, size_t) {
+indirect pageable size_t SysReleaseSemaphore(size_t handle, size_t, size_t, size_t) {
     struct sem* sem = KeValidateUserObjectAndAtomicallyRef((void*) handle, OBJ_SEM);
     if (sem == NULL) {
         KeSetLastUserError(EINVAL);

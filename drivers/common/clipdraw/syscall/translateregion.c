@@ -5,7 +5,7 @@
 #include <CLIPDRAW/api.h>
 #include <CLIPDRAW/clipdraw_internal.h>
 
-pageable size_t SysTranslateRegion(size_t a, size_t _x, size_t _y, size_t) {
+indirect pageable size_t SysTranslateRegion(size_t a, size_t _x, size_t _y, size_t) {
     struct uregion* ua = KeValidateUserObjectAndAtomicallyRef((void*) a, OBJ_REGION);
     if (ua == NULL) {
         KeSetLastUserError(EINVAL);

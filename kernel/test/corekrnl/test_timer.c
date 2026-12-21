@@ -41,7 +41,7 @@ static void Settle(void) {
     for (int i = 0; i < SETTLE; ++i) KeSchedule();
 }
 
-static void WorkerEntry(void* ctx) {
+indirect static void WorkerEntry(void* ctx) {
     KeBeginNewThread();
     struct tworker* w = ctx;
     for (;;) {

@@ -8,7 +8,7 @@
 /* Stock brushes are shared by everyone, are read-only (see CdIsStockBrush), and
    their handles are permanent and ignore user Ref/Deref, so we hand out the
    same handle every time, without making a new one. */
-pageable size_t SysGetStockBrush(size_t type, size_t, size_t, size_t) {
+indirect pageable size_t SysGetStockBrush(size_t type, size_t, size_t, size_t) {
     struct user_obj_ref* handle = CdGetStockBrushHandle((int) type);
     if (handle == NULL) {
         KeSetLastUserError(EINVAL);

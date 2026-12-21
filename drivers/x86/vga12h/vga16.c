@@ -12,7 +12,7 @@ static inline uint8_t VGAClipByteMask(int byteX, int clipX0, int clipX1) {
     return mask;
 }
 
-colour_t VGAReadPixel(struct graphics_driver*, int x, int y) {
+indirect colour_t VGAReadPixel(struct graphics_driver*, int x, int y) {
     volatile uint8_t* vram = VRAM_BASE;
 
     int byte_offset = x >> 3;
@@ -282,13 +282,13 @@ void VGADrawString(int x, int y, int pt, uint8_t col, const char* s, bool bold, 
 static int curx = 16;
 static int cury = 16 * 2;
 
-void VGAPanic(const char* s) {
+indirect void VGAPanic(const char* s) {
     cury += 32;
     VGADrawString(16, cury, 8, 0x9, "PANIC ", true, false);
     VGADrawString(80, cury, 8, 0x7, s, false, false);
 }
 
-void VGALog(char c) {
+indirect void VGALog(char c) {
     int pre, post;
     VgaGetGlyphMetrics(c, 8, &pre, &post);
     curx += pre;
@@ -304,7 +304,7 @@ void VGALog(char c) {
     }
 }
 
-struct graphics_capabilities VGAGetCapabilities(struct graphics_driver*) {
+indirect struct graphics_capabilities VGAGetCapabilities(struct graphics_driver*) {
     struct graphics_capabilities caps;
     caps.screen_w_px = 640;
     caps.screen_h_px = 480;
@@ -318,7 +318,7 @@ struct graphics_capabilities VGAGetCapabilities(struct graphics_driver*) {
 }
 
 /* gfx_driver.h's draw_string. */
-static void VgaDrawSystemString(struct graphics_driver*, int x, int y, int pt, uint32_t col, const char* s, bool bold, bool italic) {
+indirect static void VgaDrawSystemString(struct graphics_driver*, int x, int y, int pt, uint32_t col, const char* s, bool bold, bool italic) {
     VGADrawString(x, y, pt, VgaNearestColour(col) & 0x0F, s, bold, italic);
 }
 
@@ -326,7 +326,7 @@ static void VgaDrawSystemString(struct graphics_driver*, int x, int y, int pt, u
  * The entry point (see main.c / the kernel's module loader): sets up the graphics mode, and hands ClipDraw the driver.
  * (Everything else in this file is internal to the driver, and not visible to anyone else.)
  */
-export pageable void InitDriver(void) {
+indirect export pageable void InitDriver(void) {
     VgaReadGlyphs();
     VgaSwitchToMode12h();
     VgaInitPalette();

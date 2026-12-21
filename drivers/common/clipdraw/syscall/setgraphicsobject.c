@@ -12,7 +12,7 @@
  * The DC takes its own reference to the object (not to the handle), so the caller
  * is free to Deref() the handle straight after this returns.
  */
-pageable size_t SysSetGraphicsObject(size_t dc_handle, size_t obj_handle, size_t, size_t) {
+indirect pageable size_t SysSetGraphicsObject(size_t dc_handle, size_t obj_handle, size_t, size_t) {
     struct dc* dc = KeValidateUserObjectAndAtomicallyRef((void*) dc_handle, OBJ_DC);
     if (dc == NULL) {
         KeSetLastUserError(EINVAL);

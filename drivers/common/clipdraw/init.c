@@ -64,7 +64,7 @@ static pageable void CdLoadGraphicsDriver(void) {
     KePanic(PANIC_DRIVER_FAULT);
 }
 
-export pageable void InitDriver(void) {
+indirect export pageable void InitDriver(void) {
     /* Cached scaled glyphs can always be regenerated, so give them back when memory is tight. */
     CdInitSyscalls();
     CdInitMouseSubsystem();

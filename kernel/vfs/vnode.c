@@ -20,7 +20,7 @@ export struct vnode* KeCreateVnode(struct vnode_operations ops, struct stat st) 
     return node;
 }
 
-static void KeCleanupVnode(void* _node) {
+indirect static void KeCleanupVnode(void* _node) {
     struct vnode* node = _node;
     if (node == NULL) {
         return;
@@ -51,7 +51,7 @@ int VnodeCheckOpen(struct vnode* node, int flags) {
     return node->ops.check_open(node, flags);
 }
 
-int VnodeRead(struct aio* aio) {
+indirect int VnodeRead(struct aio* aio) {
     struct vnode* node = aio->node;
     struct transfer* io = &aio->transfer;
     KeCheckVnode(node);
@@ -64,7 +64,7 @@ int VnodeRead(struct aio* aio) {
     return node->ops.read(aio);
 }
 
-int VnodeWrite(struct aio* aio) {
+indirect int VnodeWrite(struct aio* aio) {
     struct vnode* node = aio->node;
     struct transfer* io = &aio->transfer;
     KeCheckVnode(node);

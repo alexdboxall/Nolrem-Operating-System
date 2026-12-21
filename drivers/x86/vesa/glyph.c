@@ -1,7 +1,7 @@
 #include "vesa.h"
 
 /* See gfx_driver.h for the format of the bitmap: strips of 8 columns, a byte a row, the top row first. */
-void VesaDrawGlyph(struct graphics_driver*, int x, int y, struct rect bound, uint32_t col,
+indirect void VesaDrawGlyph(struct graphics_driver*, int x, int y, struct rect bound, uint32_t col,
     int glyph_w_px, int glyph_h, uint8_t* glyph_col_maj_order) {
 
     if (!IsOpaqueColour(col) || glyph_w_px <= 0 || glyph_h <= 0 || glyph_col_maj_order == NULL) {

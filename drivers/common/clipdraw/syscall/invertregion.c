@@ -9,7 +9,7 @@
  * a = DC, rgn_ptr = region.
  * Returns 0 on success, or an errno. Drawing is clipped to the DC's clip region.
  */
-pageable size_t SysInvertRegion(size_t a, size_t rgn_ptr, size_t, size_t) {
+indirect pageable size_t SysInvertRegion(size_t a, size_t rgn_ptr, size_t, size_t) {
     if (KeIsOutOfMemory()) {
         KeSetLastUserError(ENOMEM);
         return ENOMEM;

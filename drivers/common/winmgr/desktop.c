@@ -20,7 +20,7 @@ export struct window* WmGetDesktop(void) {
 
 struct compat_bitmap* desktop_bitmap = NULL;
 static int oom = 0;
-int WmDesktopWinProc(struct window* win, struct msg msg) {
+indirect int WmDesktopWinProc(struct window* win, struct msg msg) {
     if (win != desktop_window) { 
         return -1;
     }

@@ -191,7 +191,7 @@ export void KeDestroyStaticRwLock(struct rwlock* rw) {
     KeDestroyStaticMutex(&rw->readers_lock);
 }
 
-static void KeCleanupRwLock(void* _rw) {
+indirect static void KeCleanupRwLock(void* _rw) {
     struct rwlock* rw = _rw;
     KeDestroyStaticRwLock(rw);
     FreeHeap(rw);

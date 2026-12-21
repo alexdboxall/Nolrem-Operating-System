@@ -98,7 +98,7 @@ export pageable bool CdIsRegionEqual(struct region a, struct region b) {
     return equal;
 }
 
-static pageable int CdPointInRectCallback(struct rect r, void* context, int rv, bool* cancel) {
+indirect static pageable int CdPointInRectCallback(struct rect r, void* context, int rv, bool* cancel) {
     (void) rv;
     struct point* target = (struct point*) context;
 

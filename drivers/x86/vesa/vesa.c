@@ -11,7 +11,7 @@
  * draw_string are left NULL, which is how ClipDraw knows). Lines are drawn by ClipDraw's own, on top of fill_rect.
  */
 
-static struct graphics_capabilities VesaGetCapabilities(struct graphics_driver*) {
+indirect static struct graphics_capabilities VesaGetCapabilities(struct graphics_driver*) {
     struct graphics_capabilities caps;
     memset(&caps, 0, sizeof(caps));
     caps.screen_w_px = (uint16_t) vesa.width;
@@ -80,7 +80,7 @@ static pageable bool VesaMapFramebuffer(const struct video_mode_info* m) {
     return true;
 }
 
-export pageable void InitDriver(void) {
+indirect export pageable void InitDriver(void) {
     struct video_mode_info mode;
     if (!KeGetBootVideoMode(&mode)) {
         KeLogPrintf("VESA: the system wasn't started in a linear framebuffer mode\n");

@@ -59,7 +59,7 @@ static void VgaClearMaskedRow(volatile uint8_t* dest_row, int start_byte, int en
     dest_row[end_byte] = 0;
 }
 
-void VgaScrollRect(struct graphics_driver*, int x_start, int y_start, int x_end, int y_end, int delta_y) {
+indirect void VgaScrollRect(struct graphics_driver*, int x_start, int y_start, int x_end, int y_end, int delta_y) {
     volatile uint8_t* vram = VRAM_BASE;
 
     if (delta_y == 0) return;

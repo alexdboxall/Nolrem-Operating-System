@@ -1,0 +1,224 @@
+#pragma once
+
+#include <common.h>
+#include <spinlock.h>
+#include <obj.h>
+
+struct file;
+struct cpz_image;
+struct vas;
+struct page_origin;
+struct virt_loader;
+
+/*
+ * Modules (dynamic libraries and drivers).
+ *
+ * A `struct module` is what is in the file: its name and version, what it depends on, what it exports and what
+ * has to be relocated when it is moved. It doesn't depend on where it is loaded, and there is only one of it per file.
+ *
+ * A `struct module_instance` is that module relocated to a particular address (`reloc_base`), along with the
+ * instances of the modules it depends on that it was linked against. It is what is used (it is what usermode holds
+ * for a dynamic library). A module can have several instances, at different addresses, because the address that
+ * one process loaded it at might already be taken in another. But an instance isn't tied to one address space: if
+ * the address range it is at is free in the address space that is opening the module (and the same goes for the 
+ * instances it depends on), then that same instance is shared, rather than relocating another copy.
+ *
+ * So the address space a module is opened in (KeOpenModule) records the range the instance takes up there, and
+ * KeCloseModule gives it back.
+ *
+ * Which instances can be shared is kept in a list on the module. An instance is on it for as long as it is 
+ * being used (has an address space that it is open in), and the list holds a reference to it for that time, so 
+ * anything found on the list is safe to take a reference to. When the last KeCloseModule() takes it off, the 
+ * instance is unloaded as soon as whoever else has a reference to it lets go.
+ *
+ * The modules themselves are kept (they are only what is in a file) so they don't have to be read again.
+ */
+
+#define MODVER_ANY                             0   // e.g. "1.0" allowed for request "3.5"
+#define MODVER_THIS_OR_HIGHER                  1   // e.g. "4.x", "3.6", etc. allowed for request "3.5"
+#define MODVER_EXACT_MAJOR_OR_HIGHER_MINOR     2   // e.g. "3.7" allowed for request "3.5" (but not "4.0")
+#define MODVER_EXACT                           3   // e.g. "3.5" for request "3.5"
+
+/*
+ * Symbol names are interned: a name is stored once, and a module's symbol and relocation tables hold a small 
+ * number that refers to it, so the same name in lots of tables (e.g. everything that imports `KePanic`) isn't 
+ * a string compared and kept lots of times. Each reference to an atom must be released with 
+ * KeDerefModuleSymbolNameAtom().
+ *
+ * The kernel's own symbols are only known by their hash (so the kernel doesn't carry all its names around). An 
+ * atom made from a hash and one made from a name that hashes the same are one and the same atom. 
+ */
+typedef uint32_t modsymatom_t;
+#define MODSYMATOM_NONE     0       /* never a real atom: what the functions give on failure */
+
+/* Returns MODSYMATOM_NONE if there is no memory. */
+modsymatom_t KeRefModuleSymbolNameAtom(const char* name);
+modsymatom_t KeRefModuleSymbolNameAtomHashed(uint64_t hash);
+void KeDerefModuleSymbolNameAtom(modsymatom_t atom);
+
+/* The atom for a name if there is one (i.e. if any module has something by that name), without taking a reference. */
+modsymatom_t KeFindModuleSymbolNameAtom(const char* name);
+
+/* What KeRefModuleSymbolNameAtomHashed() wants, for a name. 63 bits. */
+uint64_t KeHashModuleSymbolName(const char* name);
+
+struct module_deps {
+    char* name;                 // strdup'd
+    int ver_mode;               // MODVER_...
+    uint16_t major_ver;
+    uint16_t minor_ver;
+};
+
+struct module_sym_entry {
+    modsymatom_t sym_name;
+    size_t address;             // as linked: add the instance's `reloc_base` to get the address in use
+};
+
+/*
+ * What the symbol of a relocation is. The value that it gets in the end is called S below.
+ */
+#define MODRELOC_IMPORT     1   // `sym_name` is a symbol from the module's dependencies: S is where that is
+#define MODRELOC_LOCAL      2   // defined by this module, at `sym_value`: S is `reloc_base` + `sym_value`
+#define MODRELOC_ABSOLUTE   4   // S is `sym_value`
+#define MODRELOC_WEAK       8   // an import that is allowed to not be there, in which case S is 0
+                                // (with none of these, there is no symbol, and S is 0)
+
+struct module_reloc_entry {
+    modsymatom_t sym_name;      // for MODRELOC_IMPORT
+    size_t offset;              // from the start of the module (so from `reloc_base`) to what is to be patched
+    uint8_t mode;               // how S is used: architecture specific (see ArchComputeRelocation())
+    uint8_t flags;              // MODRELOC_...
+    size_t sym_value;           // for MODRELOC_LOCAL and MODRELOC_ABSOLUTE
+};
+
+/*
+ * A part of the module that is loaded into memory. Starts at `vaddr` from the start of the module (which doesn't
+ * have to be the start of a page, but is the same distance into one as `file_offset` is). The first `file_size` 
+ * bytes are from the file (from `file_offset`), and the rest up to `mem_size` is zeroes, as is anything else in the 
+ * pages it is in. Segments don't share any pages.
+ */
+#define MODSEG_READ     1
+#define MODSEG_WRITE    2
+#define MODSEG_EXEC     4
+#define MODSEG_PAGEABLE 8       /* may be paged out. Without it, a segment in the kernel's address space is read in and
+                                   pinned when the module is opened (so it can be used where a page fault can't be served) */
+
+struct module_segment {
+    size_t vaddr;
+    size_t file_offset;
+    size_t file_size;
+    size_t mem_size;
+    uint8_t flags;
+};
+
+struct module {
+    struct obj_header hdr;
+    char* path;
+    char* module_name;          // strdup'd
+    uint16_t major_ver;
+    uint16_t minor_ver;
+    int num_dependencies;
+    int num_symbols;
+    int num_relocs;
+    struct module_deps* dependencies;
+    struct module_sym_entry* symbols;       // sorted by `sym_name`
+    struct module_reloc_entry* relocs;      // sorted by `offset`; each is within a segment
+    int num_segments;
+    struct module_segment* segments;        // sorted by `vaddr`
+
+    size_t image_size;          // the address space an instance takes up, whole pages
+    struct file* file;          // what the pages of an instance are loaded (and relocated) from
+    struct cpz_image* cpz;      // if that is CPZ compressed (see cpz.h): the image of it, and every file offset in
+                                // `segments` is in the decompressed image. NULL for a plain file. Held for the module's life.
+    bool builtin;               // the kernel: it is where it is, and there is only one instance of it
+
+    /* 
+     * Where the 'indirect' functions of the module start (see common.h), as linked, which is in the terms of 
+     * `segments`. They are read from the file, and pages of the module are put through ArchPatchIndirectEntries() with
+     * them as they are loaded. NULL if there are none.
+     */
+    size_t* indirect_entries;
+    int num_indirect_entries;
+
+    /* Both protected by the module lock. */
+    struct module* next;
+    struct module_instance* instances;
+};
+
+/* Where a module_instance is taking up address space. Protected by the module lock. */
+struct module_instance_use {
+    struct vas* vas;            // not a reference: KeCloseModule() must be called before the address space goes
+    int count;                  // opens (and opens of things that depend on it) in that address space
+    struct module_instance_use* next;
+};
+
+struct module_instance {
+    struct obj_header hdr;
+    struct module* mod;                     // holds a reference
+    size_t reloc_base;
+    struct module_instance** open_deps;     // `mod->num_dependencies` of them, each a reference
+    size_t* reloc_values;                   // S for each of `mod->relocs`, worked out when the instance is made
+    struct page_origin*** seg_origins;      // for each segment, the pages of it that are the same in every
+                                            // address space (those that are read only), or NULL
+
+    /* Protected by the module lock. */
+    bool listed;                            // on `mod->instances`, which holds a reference: set while `uses` isn't empty
+    struct module_instance* next_instance;  // the others of the same module
+    struct module_instance_use* uses;
+};
+
+/*
+ * Opens the module in the file `path`, and gives back an instance of it in `vas` (the kernel's, for a driver). The
+ * module has to be a version that matches the request. If it was already open it is that one, and if one of its 
+ * instances fits in `vas` it is shared (so the same instance can come back for different address spaces). 
+ * 
+ * The caller gets a reference on the instance, and must give it back with KeCloseModule() (not just KeDerefObject, 
+ * which would leave the address space taken, and the instance on the list of ones that can be shared).
+ * 
+ * Errors: ENOENT (no such file, or a version of it doesn't match, or a dependency isn't available), ELOOP (the
+ * dependencies are circular), ENOMEM, ENOEXEC (not a module).
+ */
+int KeOpenModule(struct vas* vas, const char* path, int ver_mode, uint16_t major_request, uint16_t minor_request, 
+                 struct module_instance** out);
+
+/* The same for a module that has already been opened (by path), which is looked up by name. */
+int KeOpenModuleByName(struct vas* vas, const char* name, int ver_mode, uint16_t major_request, uint16_t minor_request, 
+                       struct module_instance** out);
+
+/* Undoes KeOpenModule()/KeOpenModuleByName(): gives back the address space and the reference. */
+void KeCloseModule(struct vas* vas, struct module_instance* inst);
+
+uint16_t KeGetModuleMajorVersion(struct module_instance* mod);
+uint16_t KeGetModuleMinorVersion(struct module_instance* mod);
+bool KeIsMatchingModuleVersion(struct module* mod, int ver_mode, uint16_t major, uint16_t minor);
+
+/*
+ * Finds a symbol that `user_of_symbol` is able to use: one of its own, or one of the instances it depends on. Gives
+ * the address that it is at in that instance (so already relocated), or 0 if there is no such symbol.
+ */
+size_t KeResolveSymbol(struct module_instance* user_of_symbol, const char* sym_name);
+size_t KeResolveSymbolAtom(struct module_instance* user_of_symbol, modsymatom_t sym_name);
+
+/*
+ * Patches one place in the instance's image, in memory that is already loaded (so it has to be mapped in the 
+ * current address space). It isn't needed to load a module, as the pages are relocated as they are read in, but 
+ * is for anything that moves an instance's pages around itself. 
+ *
+ * Returns ENOENT if the symbol isn't there (and isn't weak), or EINVAL.
+ */
+int KeApplyRelocation(struct module_instance* mod, struct module_reloc_entry* reloc);
+
+/*
+ * The page loader of an instance (a `virt_loader`'s `reload_func`; `context_p` is the instance and `context_s`
+ * which of its segments): fills the frame with that page of the segment from the file, and relocates it.
+ */
+int KeRelocatableReload(size_t frame, struct virt_loader* vr, struct page_origin* po);
+
+/* Copies the name of an atom out, if it has one (the kernel's symbols don't). */
+bool KeGetModuleSymbolNameAtomName(modsymatom_t atom, char* out, size_t out_size);
+
+void KeInitModule(void);
+void KeInitModuleSymbolAtoms(void);     /* called by KeInitModule() */
+
+/* Makes the kernel (from KERNEL.SYM) a module, which is how everything else finds the kernel's symbols. */
+struct module_instance* KeLoadKernelModule(void);

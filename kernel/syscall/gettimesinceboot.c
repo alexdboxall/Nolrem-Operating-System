@@ -4,7 +4,7 @@
 #include <syscall.h>
 #include <usersys.h>
 
-pageable size_t SysGetTimeSinceBoot(size_t out_ptr, size_t, size_t, size_t) {
+indirect pageable size_t SysGetTimeSinceBoot(size_t out_ptr, size_t, size_t, size_t) {
     return KeWriteU64ToUsermode((uint64_t*) out_ptr, KeGetTimeSinceBoot());
 }
 

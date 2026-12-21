@@ -8,7 +8,7 @@ struct intersection {
     int direction;      // +1 or -1
 };
 
-static pageable int CdIntersectionComparator(void* a, void* b, int n) {
+indirect static pageable int CdIntersectionComparator(void* a, void* b, int n) {
     (void) n;
 
     struct intersection ai = *(struct intersection*)a;

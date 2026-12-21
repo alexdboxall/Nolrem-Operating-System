@@ -4,7 +4,7 @@
 #include <CLIPDRAW/clipdraw_internal.h>
 #include <CLIPDRAW/api.h>
 
-static void CdCleanupUserRegion(void* _ur) {
+indirect static void CdCleanupUserRegion(void* _ur) {
     struct uregion* ur = _ur;
     if (ur == NULL) {
         return;

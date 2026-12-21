@@ -5,7 +5,7 @@
 #include <CLIPDRAW/api.h>
 #include <CLIPDRAW/clipdraw_internal.h>
 
-pageable size_t SysIsRegionEqual(size_t a, size_t b, size_t, size_t) {
+indirect pageable size_t SysIsRegionEqual(size_t a, size_t b, size_t, size_t) {
     if (KeIsOutOfMemory()) {
         KeSetLastUserError(ENOMEM);
         return 0;

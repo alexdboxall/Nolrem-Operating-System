@@ -21,7 +21,7 @@ static const int userrodata cumulative_days_in_months[13] = {
 	31 + 28 + 31 + 30 + 31 + 30 + 31 + 31 + 30 + 31 + 30 + 31,	// Next year
 };
 
-static userexec bool IsLeapYear(int year) {
+indirect static userexec bool IsLeapYear(int year) {
 	return (year % 4 == 0) && ((year % 100) != 0 || (year % 400) == 0);
 }
 

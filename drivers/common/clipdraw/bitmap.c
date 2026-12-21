@@ -22,7 +22,7 @@ struct context {
     struct compat_bitmap* bmp;
 };
 
-static int CdPaintBitmapPartialCallback(struct rect r, void* _ctxt, int rv, bool* cancel) {
+indirect static int CdPaintBitmapPartialCallback(struct rect r, void* _ctxt, int rv, bool* cancel) {
     struct context* ctxt = _ctxt;
     struct rect src;
     

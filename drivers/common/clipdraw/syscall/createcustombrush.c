@@ -9,7 +9,7 @@
 /* An 8x8 dot pattern, one byte per row. */
 #define CUSTOM_BRUSH_PATTERN_BYTES  8
 
-pageable size_t SysCreateCustomBrush(size_t primary, size_t secondary, size_t pattern_ptr, size_t) {
+indirect pageable size_t SysCreateCustomBrush(size_t primary, size_t secondary, size_t pattern_ptr, size_t) {
     if (KeIsOutOfMemory()) {
         KeSetLastUserError(ENOMEM);
         return 0;

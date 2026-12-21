@@ -21,7 +21,7 @@ struct paint_polygon_args {
  * (the length of both arrays), mode = POLYGON_ALTERNATE or POLYGON_WINDING.
  * Returns 0 on success, or an errno. Drawing is clipped to the DC's clip region.
  */
-pageable size_t SysPaintPolygon(size_t a, size_t args_ptr, size_t points, size_t mode) {
+indirect pageable size_t SysPaintPolygon(size_t a, size_t args_ptr, size_t points, size_t mode) {
     if (KeIsOutOfMemory()) {
         KeSetLastUserError(ENOMEM);
         return ENOMEM;

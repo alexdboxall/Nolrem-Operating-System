@@ -4,7 +4,7 @@
 
 #define WM_KNOWN_STYLES     (WS_MAXIMISED | WS_HIDDEN)
 
-pageable size_t SysSetWindowRect(size_t handle, size_t rect_ptr, size_t, size_t) {
+indirect pageable size_t SysSetWindowRect(size_t handle, size_t rect_ptr, size_t, size_t) {
     struct rect rect;
     int read_res = WmSysReadRect(rect_ptr, &rect);
     if (read_res != 0) {
@@ -20,7 +20,7 @@ pageable size_t SysSetWindowRect(size_t handle, size_t rect_ptr, size_t, size_t)
     return 0;
 }
 
-size_t SysGetWindowRect(size_t rect_ptr, size_t handle, size_t, size_t) {
+indirect size_t SysGetWindowRect(size_t rect_ptr, size_t handle, size_t, size_t) {
     struct window* win = WmSysWindow(handle, NULL);
     if (win == NULL) {
         return EINVAL;
@@ -32,7 +32,7 @@ size_t SysGetWindowRect(size_t rect_ptr, size_t handle, size_t, size_t) {
     return WmSysWriteRect(rect_ptr, rect);
 }
 
-size_t SysGetWindowClientRect(size_t rect_ptr, size_t handle, size_t, size_t) {
+indirect size_t SysGetWindowClientRect(size_t rect_ptr, size_t handle, size_t, size_t) {
     struct window* win = WmSysWindow(handle, NULL);
     if (win == NULL) {
         return EINVAL;
@@ -54,7 +54,7 @@ size_t SysGetWindowClientRect(size_t rect_ptr, size_t handle, size_t, size_t) {
     return WmSysWriteRect(rect_ptr, rect);
 }
 
-pageable size_t SysGetWindowGlobalRect(size_t rect_ptr, size_t handle, size_t, size_t) {
+indirect pageable size_t SysGetWindowGlobalRect(size_t rect_ptr, size_t handle, size_t, size_t) {
     struct window* win = WmSysWindow(handle, NULL);
     if (win == NULL) {
         return EINVAL;
@@ -64,7 +64,7 @@ pageable size_t SysGetWindowGlobalRect(size_t rect_ptr, size_t handle, size_t, s
     return WmSysWriteRect(rect_ptr, rect);
 }
 
-pageable size_t SysAdjustWindowRect(size_t rect_ptr, size_t handle, size_t mode, size_t) {
+indirect pageable size_t SysAdjustWindowRect(size_t rect_ptr, size_t handle, size_t mode, size_t) {
     struct rect rect;
     int read_res = WmSysReadRect(rect_ptr, &rect);
     if (read_res != 0) {
@@ -82,7 +82,7 @@ pageable size_t SysAdjustWindowRect(size_t rect_ptr, size_t handle, size_t mode,
     return WmSysWriteRect(rect_ptr, rect);
 }
 
-pageable size_t SysAdjustWindowRectForClass(size_t rect_ptr, size_t class_handle, size_t style, size_t mode) {
+indirect pageable size_t SysAdjustWindowRectForClass(size_t rect_ptr, size_t class_handle, size_t style, size_t mode) {
     if ((int) style & ~WM_KNOWN_STYLES) {
         return WmSysFail(EINVAL);
     }

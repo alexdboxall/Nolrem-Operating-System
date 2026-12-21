@@ -21,7 +21,7 @@
 #include <stdatomic.h>
 #include <_WINMGR/winmgr_internal.h>
 
-int WmHardError(int herrno) {
+indirect int WmHardError(int herrno) {
     struct msgbox* sysbox = KeGetSystemMessageBox();
     struct graphics_driver* drv = KeGetKernelGraphicsDriver();
     int sw = WmGetDesktop()->local_client_bound.w;

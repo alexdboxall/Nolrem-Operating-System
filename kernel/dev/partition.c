@@ -37,7 +37,7 @@ struct partition_async_context {
     struct aio* subaio;
 };
 
-static void KePartitionAccessAsyncCallback(void* _aio) {
+indirect static void KePartitionAccessAsyncCallback(void* _aio) {
     struct aio* aio = _aio;
     struct aio* subaio = aio->sub;
 
@@ -94,15 +94,15 @@ static int KePartitionAccess(struct aio* aio, bool write) {
     return res;
 }
 
-static int KePartitionRead(struct aio* aio) {   
+indirect static int KePartitionRead(struct aio* aio) {   
     return KePartitionAccess(aio, false);
 }
 
-static int KePartitionWrite(struct aio* aio) {
+indirect static int KePartitionWrite(struct aio* aio) {
     return KePartitionAccess(aio, true);
 }
 
-static int KePartitionCreate(struct vnode* node, struct vnode** fs, const char*, int flags, mode_t mode) {
+indirect static int KePartitionCreate(struct vnode* node, struct vnode** fs, const char*, int flags, mode_t mode) {
     struct partition_data* partition = node->data;
     if (partition->fs != NULL) {
         return EALREADY;
@@ -115,7 +115,7 @@ static int KePartitionCreate(struct vnode* node, struct vnode** fs, const char*,
     return 0;
 }
 
-static int KePartitionFollow(struct vnode* node, struct vnode** out, const char* name) {
+indirect static int KePartitionFollow(struct vnode* node, struct vnode** out, const char* name) {
     struct partition_data* partition = node->data;
 
     if (!strcmp(name, "fs")) {
@@ -185,7 +185,7 @@ pageable struct file* KeCreatePartition(
 /*
  * A synchronous read of whole sectors of the disk, for the scanner.
  */
-static pageable int KeReadDiskSectors(void* context, uint64_t lba, uint32_t count, void* buffer) {
+indirect static pageable int KeReadDiskSectors(void* context, uint64_t lba, uint32_t count, void* buffer) {
     struct file* disk = context;
     uint32_t sector_size = disk->node->stat.st_blksize;
     uint64_t length = (uint64_t) count * sector_size;

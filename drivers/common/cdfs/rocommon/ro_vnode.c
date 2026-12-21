@@ -42,7 +42,7 @@ int RoHandleRequest(const struct ro_request* req) {
     return RoNodeRead(node, &req->aio->transfer);
 }
 
-static void RoThread(void* context) {
+indirect static void RoThread(void* context) {
     KeBeginNewThread();
 
     struct ro_vol* vol = context;
@@ -62,7 +62,7 @@ static void RoThread(void* context) {
 * ---------------------------------------------------------------------------
 */
 
-static int RoVnodeCheckOpen(struct vnode* vnode, int flags) {
+indirect static int RoVnodeCheckOpen(struct vnode* vnode, int flags) {
     struct ro_node* node = vnode->data;
     int access = flags & O_ACCMODE;
 
@@ -72,7 +72,7 @@ static int RoVnodeCheckOpen(struct vnode* vnode, int flags) {
     return 0;
 }
 
-static int RoVnodeRead(struct aio* aio) {
+indirect static int RoVnodeRead(struct aio* aio) {
     assert(aio->operation == AIO_OP_READ);
 
     struct vnode* vnode = aio->node;
@@ -86,23 +86,23 @@ static int RoVnodeRead(struct aio* aio) {
     return KePostMessage(node->vol->msgbox, (const void*) &req, TIMEOUT_DISK_OPERATION);
 }
 
-static int RoVnodeWrite(struct aio*) {
+indirect static int RoVnodeWrite(struct aio*) {
     return EROFS;
 }
 
-static int RoVnodeTruncate(struct aio*) {
+indirect static int RoVnodeTruncate(struct aio*) {
     return EROFS;
 }
 
-static int RoVnodeCreate(struct vnode*, struct vnode**, const char*, int, mode_t) {
+indirect static int RoVnodeCreate(struct vnode*, struct vnode**, const char*, int, mode_t) {
     return EROFS;
 }
 
-static int RoVnodeUnlink(struct vnode*) {
+indirect static int RoVnodeUnlink(struct vnode*) {
     return EROFS;
 }
 
-static int RoVnodeCleanup(struct vnode* vnode) {
+indirect static int RoVnodeCleanup(struct vnode* vnode) {
     RoNodeFree(vnode->data);
     vnode->data = NULL;
     return 0;
@@ -164,7 +164,7 @@ static int RoCreateChildVnode(struct vnode* parent, struct ro_lookup* found, str
     return 0;
 }
 
-static int RoVnodeFollow(struct vnode* vnode, struct vnode** out, const char* name) {
+indirect static int RoVnodeFollow(struct vnode* vnode, struct vnode** out, const char* name) {
     struct ro_node* dir = vnode->data;
     if (dir->kind != RO_DIR) {
         return ENOTDIR;

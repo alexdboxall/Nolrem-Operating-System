@@ -6,7 +6,7 @@
 #include <CLIPDRAW/api.h>
 #include <CLIPDRAW/clipdraw_internal.h>
 
-pageable size_t SysCreateRoundedRectRegion(size_t rect_ptr, size_t radius, size_t, size_t) {
+indirect pageable size_t SysCreateRoundedRectRegion(size_t rect_ptr, size_t radius, size_t, size_t) {
     if (KeIsOutOfMemory()) {
         KeSetLastUserError(ENOMEM);
         return 0;

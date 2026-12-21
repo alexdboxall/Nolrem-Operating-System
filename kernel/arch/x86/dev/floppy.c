@@ -156,7 +156,7 @@ struct floppy_data* floppy_drives_installed[MAX_FLOPPY_DRIVES] = {0};
  * on, a spurious one) is ignored rather than releasing a mutex that is not
  * held.
  */
-static void FloppyIrqHandler(struct x86_regs*) {
+indirect static void FloppyIrqHandler(struct x86_regs*) {
     KeAddIrqTimeAsCsprngEntropy();
     if (__atomic_exchange_n(&floppy_irq_armed, false, __ATOMIC_ACQ_REL)) {
         KeReleaseMutex(floppy_irq_mutex);
@@ -658,7 +658,7 @@ static int FloppyIo(struct floppy_data* flp, struct transfer* io) {
     return error;
 }
 
-static int FloppyReadWrite(struct aio* aio) {
+indirect static int FloppyReadWrite(struct aio* aio) {
     PROF(flp_queue, aio->transfer.offset / SECTOR_SIZE, aio->transfer.length_remaining / SECTOR_SIZE);
     if (floppy_drives_installed[0] != NULL) {
         return KePostMessage(floppy_drives_installed[0]->msgbox, (const void*) &aio, TIMEOUT_INSTANT);
@@ -666,7 +666,7 @@ static int FloppyReadWrite(struct aio* aio) {
     return ENODEV;
 }
 
-static int FloppyCreate(struct vnode* node, struct vnode** partition, const char* name, int, mode_t) {
+indirect static int FloppyCreate(struct vnode* node, struct vnode** partition, const char* name, int, mode_t) {
     /* The lock is held for the length of a whole transfer, hence the longer wait. */
     int res = KeAcquireMutex(floppy_lock, TIMEOUT_DISK_OPERATION);
     if (res != 0) {
@@ -678,7 +678,7 @@ static int FloppyCreate(struct vnode* node, struct vnode** partition, const char
     return res;
 }
 
-static int FloppyFollow(struct vnode* node, struct vnode** output, const char* name) {
+indirect static int FloppyFollow(struct vnode* node, struct vnode** output, const char* name) {
     int res = KeAcquireMutex(floppy_lock, TIMEOUT_DISK_OPERATION);
     if (res != 0) {
         return res;
@@ -716,7 +716,7 @@ static pageable bool FloppyDetect(void) {
 
 
 
-void FloppyDriverThread(void* _flp) {
+indirect void FloppyDriverThread(void* _flp) {
     KeBeginNewThread();
 
     struct floppy_data* flp = _flp;

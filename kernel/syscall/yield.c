@@ -3,7 +3,7 @@
 #include <syscall.h>
 #include <usersys.h>
 
-pageable size_t SysYield(size_t, size_t, size_t, size_t) {
+indirect pageable size_t SysYield(size_t, size_t, size_t, size_t) {
     KeSchedule();
     return 0;
 }

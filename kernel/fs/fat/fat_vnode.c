@@ -25,7 +25,7 @@ struct vnode_data {
     struct fat_file file;
 };
 
-static int FatVnodeCheckOpen(struct vnode* node, int flags) {
+indirect static int FatVnodeCheckOpen(struct vnode* node, int flags) {
     struct vnode_data* data = node->data;
 
     if (data->directory && ((flags & O_ACCMODE) == O_WRONLY || (flags & O_ACCMODE) == O_RDWR)) {
@@ -35,11 +35,11 @@ static int FatVnodeCheckOpen(struct vnode* node, int flags) {
     return 0;
 }
 
-static int FatVnodeIoctl(struct vnode*, int, void*) {
+indirect static int FatVnodeIoctl(struct vnode*, int, void*) {
     return EINVAL;
 }
 
-static int FatVnodeRead(struct aio* aio) { 
+indirect static int FatVnodeRead(struct aio* aio) { 
     assert(aio->operation == AIO_OP_READ);
 
     struct vnode* node = aio->node;   
@@ -51,7 +51,7 @@ static int FatVnodeRead(struct aio* aio) {
     }
 }
 
-static int FatVnodeWrite(struct aio* aio) {
+indirect static int FatVnodeWrite(struct aio* aio) {
     assert(aio->operation == AIO_OP_WRITE);
 
     struct vnode* node = aio->node;
@@ -63,7 +63,7 @@ static int FatVnodeWrite(struct aio* aio) {
     return FatWriteFile(data->fs, node, &data->file, aio);
 }
 
-static int FatVnodeTruncate(struct aio* aio) {
+indirect static int FatVnodeTruncate(struct aio* aio) {
     assert(aio->operation == AIO_OP_TRUNCATE);
 
     struct vnode* node = aio->node;
@@ -82,7 +82,7 @@ static struct vnode* FatCreateVnode(uint32_t ino, bool directory, uint32_t size,
 * (the volume itself is shared and lives on), which would otherwise leak every time
 * a file is closed and its vnode evicted.
 */
-static int FatVnodeCleanup(struct vnode* node) {
+indirect static int FatVnodeCleanup(struct vnode* node) {
     FreeHeap(node->data);
     node->data = NULL;
     return 0;
@@ -141,7 +141,7 @@ static int FatCreateChildVnode(struct vnode* parent, const struct fat_node_info*
 * Creates an empty file. Only names that fit in "8.3" can be used (EINVAL
 * otherwise).
 */
-static int FatVnodeCreate(struct vnode* node, struct vnode** out, const char* name, int, mode_t) {
+indirect static int FatVnodeCreate(struct vnode* node, struct vnode** out, const char* name, int, mode_t) {
     struct vnode_data* data = node->data;
     if (!data->directory) {
         return ENOTDIR;
@@ -156,7 +156,7 @@ static int FatVnodeCreate(struct vnode* node, struct vnode** out, const char* na
     return FatCreateChildVnode(node, &info, out);
 }
 
-static int FatVnodeFollow(struct vnode* node, struct vnode** out, const char* name) {
+indirect static int FatVnodeFollow(struct vnode* node, struct vnode** out, const char* name) {
     struct vnode_data* data = node->data;
     if (!data->directory) {
         return ENOTDIR;
@@ -206,7 +206,7 @@ static struct vnode* FatCreateVnode(uint32_t ino, bool directory, uint32_t size,
     });
 }
 
-int FatMountCreator(struct file* raw_device, struct file** out) {
+indirect int FatMountCreator(struct file* raw_device, struct file** out) {
     struct fat* fat;
     int status = FatMount(raw_device, &fat);
     if (status != 0) {

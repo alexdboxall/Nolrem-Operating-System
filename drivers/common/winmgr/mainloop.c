@@ -310,7 +310,7 @@ static void WmRepaintIfNeeded(struct window* win) {
  * thread, which pumps the desktop's. WmAppGetMessage paints its windows (when they are invalidated, a wake-up is
  * posted to it) before it returns each message.
  */
-static void WmTestAppThread(void* context) {
+indirect static void WmTestAppThread(void* context) {
     KeBeginNewThread();
     struct app* app = context;
     struct msg msg;
@@ -321,9 +321,7 @@ static void WmTestAppThread(void* context) {
     }
 }
 
-extern int TryLowSide(void*);
-
-export _Noreturn void WmMainloop(void) {
+indirect export _Noreturn void WmMainloop(void) {
     KeSetThreadPriority(KeGetCurrentThread(), PRIORITY_MAX);
 
     struct msg msg;

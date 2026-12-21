@@ -155,7 +155,7 @@ struct cpz_image {
     uint32_t table[];           /* pages + 1 entries, host byte order, already validated */
 };
 
-static void KeCleanupCpzImage(void* _img) {
+indirect static void KeCleanupCpzImage(void* _img) {
     struct cpz_image* img = _img;
     KeDerefObject(img->file);
     FreeHeap(img);
@@ -623,7 +623,7 @@ static int KeCpzReadPage(struct cpz_image* img, struct file* file, size_t index,
  * Runs under po->mtx, may block, and may be running for several pages of one mapping at once: it only reads
  * the (immutable) image, and everything it writes is on its own frame or its own stack. It allocates nothing.
  */
-static int KeCpzReload(size_t frame, struct virt_loader* vr, struct page_origin* po) {
+indirect static int KeCpzReload(size_t frame, struct virt_loader* vr, struct page_origin* po) {
     struct cpz_image* img = vr->context_p;
     if (img == NULL || !po->is_file) {
         return EINVAL;

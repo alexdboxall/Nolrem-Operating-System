@@ -52,7 +52,7 @@ struct heap vmm_special_heap;
 static uint8_t vmm_heap_bootstrap_page[1024];
 static bool used_vmm_bootstrap_page = false;
 
-void* VmmSpecialHeapGetMemory(size_t* bytes) {
+indirect void* VmmSpecialHeapGetMemory(size_t* bytes) {
     if (!used_vmm_bootstrap_page) {
         assert(*bytes <= sizeof(vmm_heap_bootstrap_page));
         used_vmm_bootstrap_page = true;
@@ -624,7 +624,7 @@ static void KeSynchroniseVirt(struct virt_page* vp) {
     ArchSyncVirt(vp->vas, vp);
 }
 
-static void KeCleanupPageOrigin(void* _po) {
+indirect static void KeCleanupPageOrigin(void* _po) {
     struct page_origin* po = _po;
     if (po->is_file) {
         KeDerefObject(po->file);
@@ -633,7 +633,7 @@ static void KeCleanupPageOrigin(void* _po) {
     KeFreeVmmHeap(po);
 }
 
-static void KeCleanupVas(void* _vas) {
+indirect static void KeCleanupVas(void* _vas) {
     struct vas* vas = _vas;
 
     /*
@@ -651,7 +651,7 @@ static void KeCleanupVas(void* _vas) {
     FreeHeap(vas);
 }
 
-static void KeCleanupVirtPage(void* _vp) {
+indirect static void KeCleanupVirtPage(void* _vp) {
     struct virt_page* vp = _vp;
 
     /*
@@ -698,7 +698,7 @@ void KeCallOnVirtualUsers(struct phys_page* pp, void(*func)(struct phys_page*, s
  * reading them afterwards (as the old UpdateLRUAndDirtyOnVirt did) was
  * sampling bits that had already been destroyed - the LRU was reading noise.
  */
-static void KeEnterCriticalVirt(struct phys_page* pp, struct virt_page* vp) {
+indirect static void KeEnterCriticalVirt(struct phys_page* pp, struct virt_page* vp) {
     if (vp->busy++ == 0) {
         ArchReadVirtDirtyAndAccessed(vp);
         pp->dirty |= vp->dirty;
@@ -711,7 +711,7 @@ static void KeEnterCriticalVirt(struct phys_page* pp, struct virt_page* vp) {
     assert(vp->busy != 0);      /* overflow */
 }
 
-static void KeLeaveCriticalVirt(struct phys_page* pp, struct virt_page* vp) {
+indirect static void KeLeaveCriticalVirt(struct phys_page* pp, struct virt_page* vp) {
     (void) pp;
     assert(vp->busy > 0);       /* underflow - used to wrap silently at 2 bits */
     if (--vp->busy == 0) {
@@ -734,7 +734,7 @@ static void KeLeavePhysPageCriticalSection(struct phys_page* pp) {
     KeReleaseSpinlock(&pp->lock);
 }
 
-static void KeDiscardVirt(struct phys_page* pp, struct virt_page* vp) {
+indirect static void KeDiscardVirt(struct phys_page* pp, struct virt_page* vp) {
     /* Clear 'present' first: it is what says which arm of the union is live. */
     vp->present = 0;
     vp->origin = pp->origin;

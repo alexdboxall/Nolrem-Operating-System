@@ -7,7 +7,7 @@
 
 #include <CLIPDRAW/tables/brush_tables.h>
 
-static void CdCleanupBrush(void* _br) { 
+indirect static void CdCleanupBrush(void* _br) { 
     struct brush* br = _br;
     if (br == NULL) {
         return;

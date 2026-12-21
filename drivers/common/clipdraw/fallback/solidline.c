@@ -127,13 +127,13 @@ static void CdDrawThickLineSolid(struct graphics_driver* drv, int x1, int y1, in
     CdEndVideoUpdate(minX, minY, maxX + 1, maxY + 1);
 }
 
-void CdThinLineFallback(struct graphics_driver* drv, int x1, int y1, int x2, int y2, 
+indirect void CdThinLineFallback(struct graphics_driver* drv, int x1, int y1, int x2, int y2, 
     uint32_t colour
 ) {
     CdDrawThinLine(drv, x1, y1, x2, y2, colour);
 }
 
-void CdSolidLineFallback(struct graphics_driver* drv, int x1, int y1, int x2, int y2, 
+indirect void CdSolidLineFallback(struct graphics_driver* drv, int x1, int y1, int x2, int y2, 
     uint32_t colour, int thickness
 ) {
     if (thickness <= 0) {

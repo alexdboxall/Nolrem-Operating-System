@@ -781,7 +781,7 @@ export int CdGetTextLineBounds(struct font* fn, const char* str, struct point pt
     return 0;
 }
 
-static void CdCleanupTypeface(void* _tf) {
+indirect static void CdCleanupTypeface(void* _tf) {
     struct typeface* tf = _tf;
     if (tf == NULL) {
         return;
@@ -790,7 +790,7 @@ static void CdCleanupTypeface(void* _tf) {
     FreeHeap(tf);
 }
 
-static void CdCleanupFont(void* _fn) {
+indirect static void CdCleanupFont(void* _fn) {
     struct font* fn = _fn;
     if (fn == NULL) {
         return;

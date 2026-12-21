@@ -36,7 +36,7 @@ static void CdSetPenPixel(struct graphics_driver* drv, int x, int y, int u, int 
     }
 }
 
-void CdPenLineFallback(struct graphics_driver* drv, int x1, int y1, int x2, int y2, 
+indirect void CdPenLineFallback(struct graphics_driver* drv, int x1, int y1, int x2, int y2, 
     uint32_t colour, int thickness, uint8_t* pattern, 
     int pat_width, int pat_height, bool inv_instead_of_col
 ) {

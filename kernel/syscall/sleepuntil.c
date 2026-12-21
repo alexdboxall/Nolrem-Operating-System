@@ -3,7 +3,7 @@
 #include <syscall.h>
 #include <usersys.h>
 
-pageable size_t SysSleepUntil(size_t time_lo, size_t time_hi, size_t, size_t) {
+indirect pageable size_t SysSleepUntil(size_t time_lo, size_t time_hi, size_t, size_t) {
     /* A time in the past (including one that is absurdly far ahead, but
      * that is a very long way off either way) is dealt with by the timer. */
     KeSleepUntil(SYSCALL_U64(time_lo, time_hi));

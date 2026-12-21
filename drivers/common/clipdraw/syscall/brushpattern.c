@@ -12,7 +12,7 @@
  * GET returns the pattern, or BRUSH_INVALID on error (with the last error set).
  * SET returns 0 on success, or an errno.
  */
-pageable size_t SysBrushPattern(size_t a, size_t op, size_t pattern, size_t) {
+indirect pageable size_t SysBrushPattern(size_t a, size_t op, size_t pattern, size_t) {
     if (op != OP_GET && op != OP_SET) {
         KeSetLastUserError(EINVAL);
         return EINVAL;

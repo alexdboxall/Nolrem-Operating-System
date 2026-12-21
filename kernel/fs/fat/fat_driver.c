@@ -35,7 +35,7 @@ struct fat_request {
     struct vnode* node;     /* Files: whose st_size to keep up to date. */
 };
 
-static void FatDriverThread(void* _fat) {
+indirect static void FatDriverThread(void* _fat) {
     KeBeginNewThread();
 
     struct fat* fat = _fat;

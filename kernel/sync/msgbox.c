@@ -23,7 +23,7 @@ struct msgbox {
     int count;
 };
 
-static void KeCleanupMsgbox(void* _mbox) {
+indirect static void KeCleanupMsgbox(void* _mbox) {
     struct msgbox* mbox = _mbox;
     FreeHeap(mbox->data);
     KeDerefObject(mbox->empty_sem);

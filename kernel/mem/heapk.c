@@ -77,7 +77,7 @@ export void KeFreeHeap(void* ptr) {
     KeReleaseSpinlock(&heap_lock);
 }
 
-void KeHeapReturnMemory(void* ptr, size_t size) {
+indirect void KeHeapReturnMemory(void* ptr, size_t size) {
     if ((uintptr_t) ptr == (uintptr_t) bootstrap_heap) {
         return;
     }
@@ -92,7 +92,7 @@ void KeHeapReturnMemory(void* ptr, size_t size) {
     KeFreeMemory(ptr, size);
 }
 
-void* KeHeapRequestMemory(size_t* size) {
+indirect void* KeHeapRequestMemory(size_t* size) {
     if (!given_bootstrap_heap) {
         given_bootstrap_heap = true;
         *size = sizeof(bootstrap_heap);

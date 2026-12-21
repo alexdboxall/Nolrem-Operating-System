@@ -15,7 +15,7 @@ struct context {
 };
 
 
-static int CdPaintRectCallbackPreTransformed(struct rect r, void* _ctxt, int rv, bool* cancel) {
+indirect static int CdPaintRectCallbackPreTransformed(struct rect r, void* _ctxt, int rv, bool* cancel) {
     struct context* ctxt = _ctxt;
     int x1 = r.x;
     int y1 = r.y;
@@ -26,7 +26,7 @@ static int CdPaintRectCallbackPreTransformed(struct rect r, void* _ctxt, int rv,
     return rv;
 }
 
-static int CdInvertRectCallback(struct rect r, void* _ctxt, int rv, bool* cancel) {
+indirect static int CdInvertRectCallback(struct rect r, void* _ctxt, int rv, bool* cancel) {
     struct dc* dc = _ctxt;
     int x1 = r.x;
     int y1 = r.y;

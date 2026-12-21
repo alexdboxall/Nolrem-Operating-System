@@ -425,7 +425,7 @@ static void VgaRegenerateCore(uint8_t* file_data, int target_width, int target_h
 // context_p is the (shared, read-only here) compat_bitmap_storage_t.
 // ---------------------------------------------------------------------
 
-static int VgaBitmapReload(size_t frame, struct virt_loader* vr, struct page_origin* po) {
+indirect static int VgaBitmapReload(size_t frame, struct virt_loader* vr, struct page_origin* po) {
     compat_bitmap_storage_t* storage = (compat_bitmap_storage_t*)vr->context_p;
     if (!storage || !po->is_file) return EINVAL;
 
@@ -498,7 +498,7 @@ static size_t VgaGetBmpFileSize(struct file* file) {
 // work done at creation time. A non-RLE source does none at all.
 // ---------------------------------------------------------------------
 
-struct compat_bitmap* VGACreateCompatibleBitmap(struct graphics_driver*, struct file* file,
+indirect struct compat_bitmap* VGACreateCompatibleBitmap(struct graphics_driver*, struct file* file,
                                                  int target_w, int target_h) {
     if (!file) return NULL;
     

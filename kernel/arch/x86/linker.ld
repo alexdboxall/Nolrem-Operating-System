@@ -58,6 +58,19 @@ SECTIONS
 		. = ALIGN(4096);
 	}
 	
+	/*
+	 * The address of each place the compiler has left 4 bytes at the start of a function that is called indirectly
+	 * (the 'indirect' macro in common.h). It is a section of its own as the compiler links each entry to the
+	 * function's section, which the linker can only keep track of if the whole output section is like that.
+	 * Nothing refers to it yet, so it must be KEEP (and so the symbols are for whatever will go through it).
+	 */
+	__patchable_function_entries ALIGN(4) : AT (ADDR (__patchable_function_entries) - 0xC0000000)
+	{
+		__start___patchable_function_entries = .;
+		KEEP(*(__patchable_function_entries))
+		__stop___patchable_function_entries = .;
+	}
+
 	.bss ALIGN(4096) : AT (ADDR (.bss) - 0xC0000000)
 	{
 		*(COMMON)

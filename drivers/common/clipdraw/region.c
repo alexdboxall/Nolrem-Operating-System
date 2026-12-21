@@ -505,7 +505,7 @@ struct iterate_region_thunk_context {
     int (*rect_callback)(struct rect r, void* context, int rv, bool* cancel);
 };
 
-static bool CdIterateRegionThunk(int y0, int y1, int x0, int x1, int* retv, void* context) {
+indirect static bool CdIterateRegionThunk(int y0, int y1, int x0, int x1, int* retv, void* context) {
     struct iterate_region_thunk_context* thunk_context = (struct iterate_region_thunk_context*) context;
     struct rect r = (struct rect) {
         .x = (int) x0,
@@ -773,7 +773,7 @@ export void CdFreeRegion(struct region rgn) {
 }
 
 
-static bool CdRegionCombinationEdgeCallback(int y0, int y1, int* retv, void* context) {
+indirect static bool CdRegionCombinationEdgeCallback(int y0, int y1, int* retv, void* context) {
     int16_t* y_edges = (int16_t*) context;
 
     y_edges[0] = (int16_t) y0;
@@ -783,7 +783,7 @@ static bool CdRegionCombinationEdgeCallback(int y0, int y1, int* retv, void* con
     return true;                // Stop here!
 }
 
-static bool CdNopCallback(int y0, int y1, int* retv, void* context) {
+indirect static bool CdNopCallback(int y0, int y1, int* retv, void* context) {
     (void) y0;
     (void) y1;
     (void) retv;
@@ -794,7 +794,7 @@ static bool CdNopCallback(int y0, int y1, int* retv, void* context) {
 
 #include <log.h>
 
-static bool CdRectCallback(int y0, int y1, int x0, int x1, int* retv, void* context) {
+indirect static bool CdRectCallback(int y0, int y1, int x0, int x1, int* retv, void* context) {
     (void) y0;
     (void) y1;
 
@@ -1221,7 +1221,7 @@ int CdIterateRegion(
     int init_rv
 );
 
-static int CdGetRegionBoundsCallback(struct rect r, void* ctxt, int rv, bool* cancel) {
+indirect static int CdGetRegionBoundsCallback(struct rect r, void* ctxt, int rv, bool* cancel) {
     // We treat `w` as x2 and `h` as y2.
     struct rect* bound_rect = ctxt;
     if (r.y < bound_rect->y) {

@@ -157,7 +157,7 @@ static void RunWaiter(struct waiter* w) {
  */
 static int g_worker_claims;
 
-static void WorkerEntry(void* ctx) {
+indirect static void WorkerEntry(void* ctx) {
     (void) ctx;     /* deliberately unused, see above */
     KeBeginNewThread();
 

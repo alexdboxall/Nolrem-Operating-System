@@ -15,7 +15,7 @@
 #include <iso9660/iso9660.h>
 #include <udf/udf.h>
 
-export pageable void InitDriver(void) {
+indirect export pageable void InitDriver(void) {
     IsoInit();
     UdfInit();
 }

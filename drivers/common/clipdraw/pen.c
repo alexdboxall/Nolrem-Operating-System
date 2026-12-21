@@ -5,7 +5,7 @@
 #include <heap.h>
 #include <string.h>
 
-static void CdCleanupPen(void* _pn) { 
+indirect static void CdCleanupPen(void* _pn) { 
     struct pen* pn = _pn;
     if (pn == NULL) {
         return;

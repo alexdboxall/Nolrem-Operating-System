@@ -41,6 +41,22 @@
 
 #define export __attribute__((used)) __attribute__((visibility ("default")))
 
+/*
+ * Put this on a function that is a target of an indirect call or jump (its address is taken, e.g. it is stored in a
+ * table or passed as a callback, or it is found by name and called, like a driver's InitDriver()).
+ *
+ * It makes the compiler leave 4 NOP bytes at the start of the function, and list where in the __patchable_function_entries
+ * section (which the linker scripts keep). That is the room for an ENDBR32 (F3 0F 1E FB), which the CPU needs there
+ * to allow an indirect branch when CET's indirect branch tracking is on, and which a CPU before the Pentium Pro would
+ * fault on. So the bytes are NOPs, which every CPU runs, until something patches them in the CPUs that want them.
+ *
+ * (-fcf-protection=branch would do it all itself, but GCC will not use it with -march=i486.)
+ */
+#define indirect __attribute__((patchable_function_entry(4)))
+
+#define no_ssp __attribute__((no_stack_protector))
+void KeInitStackSmashProtector();
+
 #define pageableuserexec __attribute__((section(".pageablekuser")))
 #define pageableuserrodata __attribute__((section(".pageablekuserrodata")))
 #define userexec __attribute__((section(".kuser")))

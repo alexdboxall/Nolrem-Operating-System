@@ -5,7 +5,7 @@
 #include <CLIPDRAW/api.h>
 #include <CLIPDRAW/clipdraw_internal.h>
 
-pageable size_t SysGetRegionCombination(size_t a, size_t b, size_t mode, size_t) {
+indirect pageable size_t SysGetRegionCombination(size_t a, size_t b, size_t mode, size_t) {
     if (KeIsOutOfMemory()) {
         KeSetLastUserError(ENOMEM);
         return 0;

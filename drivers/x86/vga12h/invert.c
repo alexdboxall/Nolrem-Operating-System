@@ -112,7 +112,7 @@ void VgaEndXor(void) {
     outb(0x3CE, 0x03); outb(0x3CF, 0x00);
 }
 
-void VgaInvertRect(struct graphics_driver* drv, int x1, int y1, int x2, int y2, bool half) {
+indirect void VgaInvertRect(struct graphics_driver* drv, int x1, int y1, int x2, int y2, bool half) {
     (void) drv;
     VgaBeginXor();
     VgaInvertRectFast(x1, y1, x2, y2, half);

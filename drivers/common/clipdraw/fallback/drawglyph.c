@@ -5,7 +5,7 @@
  * draw_glyph for drivers that don't have their own: fills each horizontal run of set pixels with fill_rect.
  * Same contract as the driver call (see gfx_driver.h), and like the VGA driver it only draws opaque colours.
  */
-void CdDrawGlyphFallback(struct graphics_driver* drv, int x, int y, struct rect bound, uint32_t col,
+indirect void CdDrawGlyphFallback(struct graphics_driver* drv, int x, int y, struct rect bound, uint32_t col,
     int glyph_w_px, int glyph_h, uint8_t* glyph_col_maj_order) {
     if ((col >> 24) != 0xFF) return;
     if (glyph_w_px <= 0 || glyph_h <= 0 || !glyph_col_maj_order) return;

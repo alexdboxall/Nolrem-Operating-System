@@ -42,13 +42,13 @@ void KeAbandonSem(struct sem* sem) {
     KeReleaseScheduler();
 }
 
-static void KeCleanupSem(void* _sem) {
+indirect static void KeCleanupSem(void* _sem) {
     struct sem* sem = _sem;
     KeAbandonSem(sem);
     FreeHeap(sem);
 }
 
-static void KeCleanupWaitClot(void* _clot) {
+indirect static void KeCleanupWaitClot(void* _clot) {
     struct wait_clot* clot = _clot;
     FreeHeap(clot->sems);
     FreeHeap(clot->nexts);

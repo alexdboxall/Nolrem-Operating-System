@@ -128,7 +128,7 @@ export void WmSetForegroundWindow(struct window* win) {
     WmAnnounceActivation(&change);
 }
 
-static void WmCleanupWindow(void* _win) {
+indirect static void WmCleanupWindow(void* _win) {
     struct window* win = _win;
     KeDerefObject(win->winclass);
     if (win->managed_window_text != NULL) {
@@ -642,7 +642,7 @@ extern void WmInitDesktopWindowSubsystem();
 extern void WmInitAppSubsystem();
 extern void WmInitWindowSubsystem();
 
-export pageable void InitDriver(void) {
+indirect export pageable void InitDriver(void) {
     KeInitSpinlock(&winmgr_lock);
 
     struct graphics_driver* kgfx = KeGetKernelGraphicsDriver();

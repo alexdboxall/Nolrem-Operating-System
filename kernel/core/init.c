@@ -89,7 +89,7 @@ export _Noreturn void KeInitKernelResidentPortion(void) {
  * This stuff will be discardable, so we'd better finish up this before we turn
  * on the discarder!
  */
-export _Noreturn pageable void KeInitKernel(struct kernel_boot_info* boot_info) {
+export no_ssp _Noreturn pageable void KeInitKernel(struct kernel_boot_info* boot_info) {
     KeInitLog();
     KeInitBootstrapHeap();
     KeInitVmm();
@@ -97,6 +97,8 @@ export _Noreturn pageable void KeInitKernel(struct kernel_boot_info* boot_info) 
     KeInitKernelVirtArena();
     KeInitTimer();
     ArchInit();
+    KeInitCsprng();
+    KeInitStackSmashProtector();
     ArchCallGlobalConstructors();
 
     /* Before KeInitPhys, which gives the memory that this is in back. */
@@ -114,7 +116,6 @@ export _Noreturn pageable void KeInitKernel(struct kernel_boot_info* boot_info) 
     KeInitSem();
     KeInitRwLock();
     KeInitThread();
-    KeInitCsprng();
     KeCreateInitialVas();
     KeInitScheduler();
     ArchEnableInterrupts();

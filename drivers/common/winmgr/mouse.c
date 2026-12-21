@@ -29,7 +29,7 @@ void WmSetMouseBounds(struct rect r) {
     mouse_bounds = r;
 }
 
-void WmHandleMouseInput(uint8_t click_bits, int16_t delta_x, int16_t delta_y, int scrollx, int scrolly) {
+indirect void WmHandleMouseInput(uint8_t click_bits, int16_t delta_x, int16_t delta_y, int scrollx, int scrolly) {
     int new_mx = mouse_x + delta_x;
     int new_my = mouse_y + delta_y;
     bool moved = new_mx != mouse_x || new_my != mouse_y;

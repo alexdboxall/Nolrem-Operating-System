@@ -13,7 +13,7 @@
 
 extern volatile uint64_t last_task_switch_time;
 
-void KeLowPriorityBackgroundThread(void*) {
+indirect void KeLowPriorityBackgroundThread(void*) {
     KeBeginNewThread();
     KeSetThreadPriority(KeGetCurrentThread(), PRIORITY_IDLE);
 

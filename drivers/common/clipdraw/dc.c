@@ -127,7 +127,7 @@ export void* CdGetGraphicsObject(struct dc* dc, int type) {
     return retv;
 }
 
-void CdCleanupDc(void* _dc) {
+indirect void CdCleanupDc(void* _dc) {
     struct dc* dc = _dc;
     if (dc == NULL) {
         return;

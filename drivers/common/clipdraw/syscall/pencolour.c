@@ -13,7 +13,7 @@
  * returns 0 (transparent) and the only sign of failure is the last error.
  * SET returns 0 on success, or an errno.
  */
-pageable size_t SysPenColour(size_t a, size_t op, size_t argb, size_t) {
+indirect pageable size_t SysPenColour(size_t a, size_t op, size_t argb, size_t) {
     if (op != OP_GET && op != OP_SET) {
         KeSetLastUserError(EINVAL);
         return EINVAL;

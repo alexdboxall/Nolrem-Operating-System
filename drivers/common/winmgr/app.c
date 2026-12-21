@@ -385,7 +385,7 @@ pageable struct app* WmCreateApp(void) {
     return app;
 }
 
-static void WmCleanupApp(void* _app) {
+indirect static void WmCleanupApp(void* _app) {
     struct app* app = _app;
     if (app == NULL) {
         return;

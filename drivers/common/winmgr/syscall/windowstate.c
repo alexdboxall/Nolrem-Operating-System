@@ -2,7 +2,7 @@
 #include <usersys.h>
 #include <_WINMGR/syscall/wmsyscall_internal.h>
 
-pageable size_t SysRaiseWindowToTop(size_t handle, size_t, size_t, size_t) {
+indirect pageable size_t SysRaiseWindowToTop(size_t handle, size_t, size_t, size_t) {
     int err;
     struct window* win = WmSysOwnWindow(handle, &err);
     if (win == NULL) {
@@ -13,7 +13,7 @@ pageable size_t SysRaiseWindowToTop(size_t handle, size_t, size_t, size_t) {
     return 0;
 }
 
-size_t SysIsWindowAncestor(size_t ancestor_handle, size_t handle, size_t, size_t) {
+indirect size_t SysIsWindowAncestor(size_t ancestor_handle, size_t handle, size_t, size_t) {
     struct window* ancestor = WmSysWindow(ancestor_handle, NULL);
     if (ancestor == NULL) {
         return 0;
@@ -34,7 +34,7 @@ size_t SysIsWindowAncestor(size_t ancestor_handle, size_t handle, size_t, size_t
     return result;
 }
 
-pageable size_t SysGetMousePosition(size_t point_ptr, size_t, size_t, size_t) {
+indirect pageable size_t SysGetMousePosition(size_t point_ptr, size_t, size_t, size_t) {
     struct point pt = WmGetMousePositionGlobal();
     struct transfer tr = KeCreateTransferWritingToUser((void*) point_ptr, sizeof(struct point), 0);
     int res = KePerformTransfer(&pt, &tr, sizeof(struct point));
@@ -44,7 +44,7 @@ pageable size_t SysGetMousePosition(size_t point_ptr, size_t, size_t, size_t) {
     return res;
 }
 
-pageable size_t SysInvalidateWindow(size_t handle, size_t, size_t, size_t) {
+indirect pageable size_t SysInvalidateWindow(size_t handle, size_t, size_t, size_t) {
     int err;
     struct window* win = WmSysOwnWindow(handle, &err);
     if (win == NULL) {
@@ -55,7 +55,7 @@ pageable size_t SysInvalidateWindow(size_t handle, size_t, size_t, size_t) {
     return 0;
 }
 
-size_t SysInvalidateWindowRect(size_t handle, size_t rect_ptr, size_t, size_t) {
+indirect size_t SysInvalidateWindowRect(size_t handle, size_t rect_ptr, size_t, size_t) {
     if (KeIsOutOfMemory()) {
         return WmSysFail(ENOMEM);
     }

@@ -9,7 +9,7 @@
  * a = DC, rgn_ptr = region, brush_ptr = brush (ignored with PAINT_USE_DC_BRUSH). All handles.
  * Returns 0 on success, or an errno. Drawing is clipped to the DC's clip region.
  */
-pageable size_t SysPaintRegion(size_t a, size_t rgn_ptr, size_t brush_ptr, size_t flags) {
+indirect pageable size_t SysPaintRegion(size_t a, size_t rgn_ptr, size_t brush_ptr, size_t flags) {
     if (KeIsOutOfMemory()) {
         KeSetLastUserError(ENOMEM);
         return ENOMEM;

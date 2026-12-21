@@ -374,7 +374,7 @@ static void DcInsertRun(struct dc_dev* dev, uint32_t gen, uint64_t first, uint64
  * Called when a request that went to the driver has finished (from KeWaitIO, with the
  * aio's result set), in place of the original completion callback.
  */
-static void DcRequestDone(void* ctxt) {
+indirect static void DcRequestDone(void* ctxt) {
     struct dc_req* rq = ctxt;
     struct aio* aio = rq->aio;
     struct dc_dev* dev = rq->dev;
@@ -499,11 +499,11 @@ static int DcAccess(struct aio* aio, bool write) {
     return res;
 }
 
-static int DcRead(struct aio* aio) {
+indirect static int DcRead(struct aio* aio) {
     return DcAccess(aio, false);
 }
 
-static int DcWrite(struct aio* aio) {
+indirect static int DcWrite(struct aio* aio) {
     return DcAccess(aio, true);
 }
 
@@ -636,7 +636,7 @@ export void KeGetDiskCacheStats(struct disk_cache_stats* out) {
  * while there is no shortage at all, it gives back half, as the caller wants
  * something back.
  */
-static void DcReclaim(void) {
+indirect static void DcReclaim(void) {
     if (KeAcquireMutex(&lock, TIMEOUT_INFINITE) != 0) {
         return;
     }

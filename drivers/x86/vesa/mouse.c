@@ -20,7 +20,7 @@ static inline void VesaMouseStore(void* buffer, int index, uint32_t raw) {
 }
 
 /* `black` and `white` have a row each, whose bit 31 is the pointer's left column. Black wins over white. */
-void VesaDrawMouse(struct graphics_driver*, int x, int y, const uint32_t* black, const uint32_t* white,
+indirect void VesaDrawMouse(struct graphics_driver*, int x, int y, const uint32_t* black, const uint32_t* white,
     void* restore_buffer, int width, int height) {
 
     if (width > 32) {
@@ -52,7 +52,7 @@ void VesaDrawMouse(struct graphics_driver*, int x, int y, const uint32_t* black,
     }
 }
 
-void VesaRemoveMouse(struct graphics_driver*, int x, int y, void* restore_buffer, int width, int height) {
+indirect void VesaRemoveMouse(struct graphics_driver*, int x, int y, void* restore_buffer, int width, int height) {
     if (width > 32) {
         width = 32;
     }

@@ -118,7 +118,7 @@ static void RunWaiter(struct waiter* w) {
     w->done = 1;                 /* last: the test thread may reuse *w now */
 }
 
-static void WorkerEntry(void* ctx) {
+indirect static void WorkerEntry(void* ctx) {
     KeBeginNewThread();
     struct worker* wk = ctx;
     wk->up = 1;

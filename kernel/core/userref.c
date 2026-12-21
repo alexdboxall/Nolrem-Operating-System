@@ -6,7 +6,7 @@
 
 #define USER_REF_MAX    0x7FFFFFFFU
 
-static void KeCleanupUserRef(void* _ref) {
+indirect static void KeCleanupUserRef(void* _ref) {
     struct user_obj_ref* ref = _ref;
     /* Normally it has long since been given back by the last user Deref(), but a handle that is torn down some
        other way (later: its process dying) still owns the object. */

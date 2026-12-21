@@ -32,7 +32,7 @@ static uint8_t* FakeSector(struct fake_disk* d, uint64_t lba) {
     return d->data[d->count++];
 }
 
-static int FakeRead(void* context, uint64_t lba, uint32_t count, void* buffer) {
+indirect static int FakeRead(void* context, uint64_t lba, uint32_t count, void* buffer) {
     struct fake_disk* d = context;
     for (uint32_t s = 0; s < count; ++s) {
         uint8_t* out = (uint8_t*) buffer + (size_t) s * SECTOR;

@@ -8,7 +8,7 @@
 #define RW_READ     0
 #define RW_WRITE    1
 
-pageable size_t SysCreateRwLock(size_t, size_t, size_t, size_t) {
+indirect pageable size_t SysCreateRwLock(size_t, size_t, size_t, size_t) {
     if (KeIsOutOfMemory()) {
         KeSetLastUserError(ENOMEM);
         return 0;
@@ -21,7 +21,7 @@ pageable size_t SysCreateRwLock(size_t, size_t, size_t, size_t) {
     return (size_t) KeCreateUserRef(rw);        /* gives the lock its handle, taking our reference */
 }
 
-pageable size_t SysAcquireRwLock(size_t handle, size_t mode, size_t timeout_lo, size_t timeout_hi) {
+indirect pageable size_t SysAcquireRwLock(size_t handle, size_t mode, size_t timeout_lo, size_t timeout_hi) {
     if (mode != RW_READ && mode != RW_WRITE) {
         KeSetLastUserError(EINVAL);
         return EINVAL;
@@ -39,7 +39,7 @@ pageable size_t SysAcquireRwLock(size_t handle, size_t mode, size_t timeout_lo, 
     return KeFinishUserSync(res, timeout);
 }
 
-pageable size_t SysReleaseRwLock(size_t handle, size_t mode, size_t, size_t) {
+indirect pageable size_t SysReleaseRwLock(size_t handle, size_t mode, size_t, size_t) {
     if (mode != RW_READ && mode != RW_WRITE) {
         KeSetLastUserError(EINVAL);
         return EINVAL;

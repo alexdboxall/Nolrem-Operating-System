@@ -76,6 +76,19 @@ SECTIONS
 		*(.data .data.*)
 	} :data
 	
+	/*
+	 * The address of each place the compiler has left 4 bytes at the start of a function that is called indirectly
+	 * (the 'indirect' macro in common.h). They are in the data (the loader gives each one its address, as it does for
+	 * every pointer in the data), and a section of their own as the compiler links each one to the function's section.
+	 * Nothing refers to it yet, so it must be KEEP. The symbols are hidden, so they are not in what the kernel finds.
+	 */
+	__patchable_function_entries ALIGN(4) :
+	{
+		HIDDEN(__start___patchable_function_entries = .);
+		KEEP(*(__patchable_function_entries))
+		HIDDEN(__stop___patchable_function_entries = .);
+	} :data
+
 	.bss :
 	{
 		*(COMMON)

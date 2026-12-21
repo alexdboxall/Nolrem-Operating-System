@@ -115,7 +115,7 @@ static uint8_t UdfEntryDirentType(struct udf_vol* uv, uint64_t block) {
     return type;
 }
 
-int UdfLookup(struct ro_node* dir, const char* name, struct ro_lookup* out) {
+indirect int UdfLookup(struct ro_node* dir, const char* name, struct ro_lookup* out) {
     struct udf_vol* uv = dir->vol->fs;
 
     struct udf_scan* scan = AllocHeap(sizeof(struct udf_scan));
@@ -177,7 +177,7 @@ int UdfLookup(struct ro_node* dir, const char* name, struct ro_lookup* out) {
     return UdfBuildNode(uv, found_partref, found_lbn, ino, &out->node, &out->st);
 }
 
-int UdfReadDir(struct ro_node* dir, struct transfer* io) {
+indirect int UdfReadDir(struct ro_node* dir, struct transfer* io) {
     struct udf_vol* uv = dir->vol->fs;
 
     uint64_t index;

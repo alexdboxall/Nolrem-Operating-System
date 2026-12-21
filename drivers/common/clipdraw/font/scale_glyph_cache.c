@@ -65,7 +65,7 @@ export void CdReleaseCachedScaledGlyph(int index) {
 }
 
 /* Not pageable, as we need to be able to purge while we're paging! */
-void CdPurgeScaledGlyphCacheIfNeeded(void) {
+indirect void CdPurgeScaledGlyphCacheIfNeeded(void) {
     if (!KeIsMemoryRunningLow() || num_cached == 0) {
         return;
     }

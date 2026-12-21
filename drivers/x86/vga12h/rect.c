@@ -266,7 +266,7 @@ static void VgaDrawDitherTile(int x1, int y1, int x2, int y2, const uint8_t tile
     VgaDrawDitherRect(x1, y1, x2, y2, tile);
 }
 
-void VgaPutSolidRect(struct graphics_driver*, int x1, int y1, int x2, int y2, uint32_t colour) {
+indirect void VgaPutSolidRect(struct graphics_driver*, int x1, int y1, int x2, int y2, uint32_t colour) {
     if (!IsOpaqueColour(colour)) {
         return;
     }
@@ -294,7 +294,7 @@ void VgaPutSolidRect(struct graphics_driver*, int x1, int y1, int x2, int y2, ui
 }
 
 
-void VgaPutBrushRect(struct graphics_driver* drv, int x1, int y1, int x2, int y2, uint32_t primary,
+indirect void VgaPutBrushRect(struct graphics_driver* drv, int x1, int y1, int x2, int y2, uint32_t primary,
     uint32_t secondary, uint8_t* pattern) {
 
     if (x1 >= 640 || y1 >= 480) return;

@@ -440,7 +440,7 @@ static struct tworker g_pool[POOL_SIZE];
 static int g_pool_created;
 
 /* Workers never return: there is no thread termination yet. */
-static void WorkerEntry(void* ctx) {
+indirect static void WorkerEntry(void* ctx) {
     KeBeginNewThread();
 
     struct tworker* wk = ctx;

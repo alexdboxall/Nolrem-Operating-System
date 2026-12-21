@@ -50,7 +50,7 @@ void ArchDebugInhibitTimerAdvance(bool inhibit) {
 #endif
 }
 
-static void x86HandlePit(struct x86_regs*) {
+indirect static void x86HandlePit(struct x86_regs*) {
 	/* First thing, so that anything this ends up calling that reads the
 	 * counter sees this period as having ended. */
 	atomic_fetch_add_explicit(&pit_irq_count, 1, memory_order_relaxed);

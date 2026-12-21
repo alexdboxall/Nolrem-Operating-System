@@ -14,7 +14,7 @@
 #include <dirent.h>
 #include <aio.h>
 
-static pageable int KeNullReadWrite(struct aio* aio) {
+indirect static pageable int KeNullReadWrite(struct aio* aio) {
     struct transfer* io = &aio->transfer;
     io->offset = 0;
     io->address = ((uint8_t*) io->address) + io->length_remaining;

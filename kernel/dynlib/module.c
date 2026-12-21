@@ -51,7 +51,7 @@ static size_t KeSegmentFileOffsetOfFirstPage(const struct module_segment* seg) {
     return seg->file_offset - (seg->vaddr - KeSegmentFirstPage(seg));
 }
 
-static void KeCleanupModule(void* _mod) {
+indirect static void KeCleanupModule(void* _mod) {
     struct module* mod = _mod;
     for (int i = 0; i < mod->num_symbols; ++i) {
         KeDerefModuleSymbolNameAtom(mod->symbols[i].sym_name);
@@ -77,7 +77,7 @@ static void KeCleanupModule(void* _mod) {
  * Only runs when nothing refers to the instance any more, which includes the list of instances, so
  * it isn't on the list. (The address space it was using is given back by KeCloseModule(), not here.)
  */
-static void KeCleanupModuleInstance(void* _inst) {
+indirect static void KeCleanupModuleInstance(void* _inst) {
     struct module_instance* inst = _inst;
     struct module_instance_use* use = inst->uses;
     while (use != NULL) {
@@ -378,7 +378,7 @@ static int KeRelocateImagePage(struct module_instance* inst, size_t page_vaddr, 
 
 static int KeRelocatableReloadInner(size_t frame, struct virt_loader* vr, struct page_origin* po);
 
-export int KeRelocatableReload(size_t frame, struct virt_loader* vr, struct page_origin* po) {
+indirect export int KeRelocatableReload(size_t frame, struct virt_loader* vr, struct page_origin* po) {
     PROF(reloc_b, po->file_offset, vr->context_s);
     int res = KeRelocatableReloadInner(frame, vr, po);
     PROF(reloc_e, po->file_offset, res);

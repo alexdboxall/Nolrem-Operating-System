@@ -11,7 +11,7 @@ static size_t WmSysFoundWindow(struct window* win) {
     return WmSysWindowHandle(win);
 }
 
-pageable size_t SysGetDesktopWindow(size_t, size_t, size_t, size_t) {
+indirect pageable size_t SysGetDesktopWindow(size_t, size_t, size_t, size_t) {
     if (KeIsOutOfMemory()) {
         KeSetLastUserError(ENOMEM);
         return 0;
@@ -19,7 +19,7 @@ pageable size_t SysGetDesktopWindow(size_t, size_t, size_t, size_t) {
     return WmSysFoundWindow(WmSysRefWindow(WmGetDesktop()));
 }
 
-size_t SysGetForegroundWindow(size_t, size_t, size_t, size_t) {
+indirect size_t SysGetForegroundWindow(size_t, size_t, size_t, size_t) {
     if (KeIsOutOfMemory()) {
         KeSetLastUserError(ENOMEM);
         return 0;
@@ -31,7 +31,7 @@ size_t SysGetForegroundWindow(size_t, size_t, size_t, size_t) {
     return WmSysFoundWindow(win);
 }
 
-size_t SysGetRelatedWindow(size_t handle, size_t relation, size_t, size_t) {
+indirect size_t SysGetRelatedWindow(size_t handle, size_t relation, size_t, size_t) {
     if (relation != WINDOW_PARENT && relation != WINDOW_FIRST_CHILD && relation != WINDOW_NEXT_SIBLING) {
         KeSetLastUserError(EINVAL);
         return 0;
@@ -61,7 +61,7 @@ size_t SysGetRelatedWindow(size_t handle, size_t relation, size_t, size_t) {
     return WmSysFoundWindow(found);
 }
 
-pageable size_t SysGetToplevelWindowAtPoint(size_t x, size_t y, size_t, size_t) {
+indirect pageable size_t SysGetToplevelWindowAtPoint(size_t x, size_t y, size_t, size_t) {
     if (KeIsOutOfMemory()) {
         KeSetLastUserError(ENOMEM);
         return 0;
@@ -70,7 +70,7 @@ pageable size_t SysGetToplevelWindowAtPoint(size_t x, size_t y, size_t, size_t) 
     return WmSysFoundWindow(WmGetToplevelAtPoint((int) x, (int) y, true));
 }
 
-pageable size_t SysGetDeepestWindowAtPoint(size_t x, size_t y, size_t, size_t) {
+indirect pageable size_t SysGetDeepestWindowAtPoint(size_t x, size_t y, size_t, size_t) {
     if (KeIsOutOfMemory()) {
         KeSetLastUserError(ENOMEM);
         return 0;

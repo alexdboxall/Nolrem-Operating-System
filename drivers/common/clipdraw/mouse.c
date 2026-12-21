@@ -33,7 +33,7 @@ struct cursor {
     size_t len;
 };
 
-static void CdCleanupCursor(void* _cur) {
+indirect static void CdCleanupCursor(void* _cur) {
     struct cursor* cur = (void*) _cur;
     if (cur == NULL) {
         return;

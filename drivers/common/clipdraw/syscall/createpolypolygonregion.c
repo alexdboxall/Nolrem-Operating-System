@@ -16,7 +16,7 @@ struct polypoly {
 #define MAX_POLYGONS    50
 #define MAX_POINTS      50000
 
-pageable size_t SysCreatePolyPolygonRegion(size_t ppp, size_t, size_t polygons, size_t mode) {
+indirect pageable size_t SysCreatePolyPolygonRegion(size_t ppp, size_t, size_t polygons, size_t mode) {
     if (KeIsOutOfMemory()) {
         KeSetLastUserError(ENOMEM);
         return 0;

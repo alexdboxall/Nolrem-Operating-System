@@ -269,7 +269,7 @@ static void VesaRegenerate(uint8_t* file_data, const struct vesa_bitmap* st, siz
  * It may block, and may fault itself (reading the source does). `frame` has whatever was in it, so all of the page is
  * written. Which page it is comes from the VMM: the region has file offset 0, so it is the offset into the pixels.
  */
-static int VesaBitmapReload(size_t frame, struct virt_loader* vr, struct page_origin* po) {
+indirect static int VesaBitmapReload(size_t frame, struct virt_loader* vr, struct page_origin* po) {
     struct vesa_bitmap* st = vr->context_p;
     if (st == NULL || !po->is_file) {
         return EINVAL;
@@ -299,7 +299,7 @@ static int VesaBitmapReload(size_t frame, struct virt_loader* vr, struct page_or
  * Sets a bitmap up, but makes none of its pixels: that is all done when they are wanted. `file` is the open .bmp (the
  * VMM keeps hold of it for as long as it is needed). A target size of -1 is the .bmp's own, in that direction.
  */
-struct compat_bitmap* VesaCreateCompatibleBitmap(struct graphics_driver*, struct file* file, int target_w, int target_h) {
+indirect struct compat_bitmap* VesaCreateCompatibleBitmap(struct graphics_driver*, struct file* file, int target_w, int target_h) {
     if (file == NULL || file->node->stat.st_size <= 0) {
         return NULL;
     }
@@ -374,7 +374,7 @@ struct compat_bitmap* VesaCreateCompatibleBitmap(struct graphics_driver*, struct
  */
 #define VESA_BLIT_BAND_BYTES    (16 * PAGE_SIZE)
 
-void VesaBitmapBlit(struct graphics_driver*, struct compat_bitmap* bmp, struct rect src, struct point dest) {
+indirect void VesaBitmapBlit(struct graphics_driver*, struct compat_bitmap* bmp, struct rect src, struct point dest) {
     if (bmp == NULL || bmp->data == NULL) return;
     struct vesa_bitmap* st = (void*) bmp->data;     /* (CreateCompatibleBitmap put it there) */
     if (st->pixels == NULL) return;

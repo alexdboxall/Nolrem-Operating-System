@@ -9,7 +9,7 @@
  * a = DC, b = pointer to a struct user_shape_args.
  * Returns 0 on success, or an errno. Drawing is clipped to the DC's clip region.
  */
-pageable size_t SysPaintRect(size_t a, size_t args_ptr, size_t, size_t) {
+indirect pageable size_t SysPaintRect(size_t a, size_t args_ptr, size_t, size_t) {
     if (KeIsOutOfMemory()) {
         KeSetLastUserError(ENOMEM);
         return ENOMEM;

@@ -65,7 +65,7 @@ struct text_job {
 static inline int CdMin(int a, int b) { return a < b ? a : b; }
 static inline int CdMax(int a, int b) { return a > b ? a : b; }
 
-static int CdCountRectsCallback(struct rect r, void* ctxt, int rv, bool* cancel) {
+indirect static int CdCountRectsCallback(struct rect r, void* ctxt, int rv, bool* cancel) {
     (void) r;
     int* count = ctxt;
     *count += 1;
@@ -74,7 +74,7 @@ static int CdCountRectsCallback(struct rect r, void* ctxt, int rv, bool* cancel)
 }
 
 /* Sets the bits of `mask` for the part of this rectangle that is in the current window. */
-static int CdTextMaskCallback(struct rect r, void* ctxt, int rv, bool* cancel) {
+indirect static int CdTextMaskCallback(struct rect r, void* ctxt, int rv, bool* cancel) {
     struct text_job* j = ctxt;
     int band_end = j->band_y + j->nb;
 

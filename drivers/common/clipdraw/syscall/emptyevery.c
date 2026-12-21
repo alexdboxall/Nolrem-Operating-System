@@ -8,7 +8,7 @@
 #define TYPE_EMPTY  0
 #define TYPE_EVERY  1
 
-pageable size_t SysEmptyOrEveryRegion(size_t type, size_t, size_t, size_t) {
+indirect pageable size_t SysEmptyOrEveryRegion(size_t type, size_t, size_t, size_t) {
     if (KeIsOutOfMemory()) {
         KeSetLastUserError(ENOMEM);
         return 0;

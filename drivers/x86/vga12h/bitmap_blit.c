@@ -22,7 +22,7 @@ static void VgaBlitPlaneRange(const uint8_t* planes, size_t plane_size, int plan
     *out_len = hi - lo + 1;
 }
 
-void VGABitmapBlit(struct graphics_driver*, struct compat_bitmap* bmp,
+indirect void VGABitmapBlit(struct graphics_driver*, struct compat_bitmap* bmp,
                    struct rect src, struct point dest) {
     int src_x = src.x;
     int src_y = src.y;

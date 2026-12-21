@@ -95,7 +95,6 @@ generate_memory_map:
 	mov [es:di + 20], dword 1	; force a valid ACPI 3.X entry
 	mov ecx, 24		; ask for 24 bytes
 	int 0x15
-	stc
 	jc short .not_supported	; carry set on first call means "unsupported function"
 	;mov edx, 0x0534D4150	; Some BIOSes apparently trash this register?
 	;cmp eax, edx		; on success, eax must have been reset to "SMAP"

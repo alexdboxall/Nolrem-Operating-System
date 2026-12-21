@@ -758,7 +758,7 @@ pageable void FloppyInit(void) {
         return;
     }
 
-    size_t phys_buffer = KeAllocPhys();
+    size_t phys_buffer = x86AllocISADMAPhys(1);
     if (phys_buffer == 0) {
         KeLogPrintf("FDC: no memory for the DMA buffer\n");
         return;

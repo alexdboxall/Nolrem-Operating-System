@@ -336,6 +336,22 @@ static void AppendNumber(char* str, size_t max, size_t value) {
 #define GAUGE_H     25
 
 indirect static int RamMonitorWindowProc(struct window* win, struct msg msg) {
+    static uint64_t idle = 0;
+    static uint64_t prev = 0;
+    uint64_t now        = KeGetTimeSinceBoot();
+    uint64_t idle_delta = KeGetTimeSpentInIdle() - idle;
+    uint64_t time_delta = now - prev;
+    static int cpu_use_percent = 0;
+    if (idle == 0 || prev == 0) {
+        /* Prevent nonsense the first time */
+        cpu_use_percent = -1;
+    } else if (time_delta != 0) {
+        cpu_use_percent = 10000 * (100 - idle_delta) / time_delta;
+    } 
+    
+    idle += idle_delta;
+    prev = now;
+
     switch (msg.type) {
     case WM_PAINT: {
         struct dc* dc = WmBeginPaint(win);
@@ -363,11 +379,20 @@ indirect static int RamMonitorWindowProc(struct window* win, struct msg msg) {
         size_t total_kb = KeGetTotalMemory() / 1024;
         int percent = total_kb != 0 ? (int) (free_kb * 100 / total_kb) : 0;
 
+        char unit_prefix[2] = "K";
+        if (total_kb > 99999) {
+            unit_prefix[0] = 'M';
+            total_kb /= 1024;
+            free_kb /= 1024;
+        }
+
         str[0] = 0;
         AppendNumber(str, sizeof(str), free_kb);
         strcat(str, " / ");
         AppendNumber(str, sizeof(str), total_kb);
-        strcat(str, " KB (");
+        strcat(str, " ");
+        strcat(str, unit_prefix);
+        strcat(str, "B (");
         AppendNumber(str, sizeof(str), percent);
         strcat(str, "% free)");
 
@@ -411,6 +436,45 @@ indirect static int RamMonitorWindowProc(struct window* win, struct msg msg) {
                                  CdGetStockBrush(STOCK_BRUSH_WHITE));
         }
 
+
+        CdDrawTextLine(
+            dc, 
+            WmGetSystemFontBold(), 
+            "CPU Usage:", 
+            (struct point) {.x = 10, .y = 50}, 
+            200,
+            CdEverythingRegion(), 
+            BlackColour(),
+            TEXTLINEOUT_STOP_BEFORE_CLIP_CHAR | TEXTLINEOUT_TOP | TEXTLINEOUT_LEFT
+                | TEXTLINEOUT_USEKERN | TEXTLINEOUT_UTF8 
+                | TEXTLINEOUT_STOP_ON_NEWLINE | TEXTLINEOUT_STOP_ON_TAB,
+            NULL,
+            0
+        );
+
+        if (cpu_use_percent == -1) {
+            strcpy(str, "Calculating...");
+        } else {
+            str[0] = 0;
+            AppendNumber(str, sizeof(str), cpu_use_percent);
+            strcat(str, "%");
+        }
+        
+        CdDrawTextLine(
+            dc, 
+            WmGetSystemFont(), 
+            str, 
+            (struct point) {.x = 10, .y = 50 + 15}, 
+            500,
+            CdEverythingRegion(), 
+            BlackColour(),
+            TEXTLINEOUT_STOP_BEFORE_CLIP_CHAR | TEXTLINEOUT_TOP | TEXTLINEOUT_LEFT
+                | TEXTLINEOUT_USEKERN | TEXTLINEOUT_UTF8 
+                | TEXTLINEOUT_STOP_ON_NEWLINE | TEXTLINEOUT_STOP_ON_TAB,
+            NULL,
+            0
+        );
+
         WmEndPaint(win, dc);
         return 0;
     }
@@ -426,7 +490,7 @@ indirect export _Noreturn void WmMainloop(void) {
     wm_mainloop_started = true;
 
     struct rect w1pos = (struct rect) {
-        .x = 10, .y = 10, .w = 300, .h = 75
+        .x = 10, .y = 10, .w = 300, .h = 125 //75
     };
     struct rect w2pos = (struct rect) {
         .x = 175, .y = 175, .w = 450, .h = 150

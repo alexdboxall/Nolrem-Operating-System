@@ -81,15 +81,18 @@ uint64_t GetUtcTime(void);
 #define SYSINFO_MEMORY                  5
 
 /*
- * All sizes are in bytes. `available` is `free` plus the memory that could be
- * freed straight away by dropping clean pages of files (it is a little
- * optimistic, as a page written to doesn't show up as changed straight away).
+ * All sizes are in bytes. `total` and `free` are of the memory that the system is able to use, which is at most what
+ * a 32 bit physical address reaches (just under 4GB, less whatever the hardware has mapped in that space). `available`
+ * is `free` plus the memory that could be freed straight away by dropping clean pages of files (it is a little
+ * optimistic, as a page written to doesn't show up as changed straight away). `installed` is all of the RAM that the
+ * computer has told the system about, which is more than `total` if some is above what can be addressed.
  */
 struct memory_info {
     uint64_t total;
     uint64_t free;
     uint64_t available;
     uint64_t page_size;
+    uint64_t installed;
 };
 
 bool QuerySystemInformation(int type, void* buffer, size_t size);

@@ -36,6 +36,7 @@ indirect static void KeSysinfoMemory(union sysinfo_data* data) {
     data->memory.free = KeGetFreeMemory();
     data->memory.available = KeGetFreeMemoryIfDiscarded();
     data->memory.page_size = PAGE_SIZE;
+    data->memory.installed = KeGetInstalledMemory();
 }
 
 /*

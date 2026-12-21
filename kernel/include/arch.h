@@ -33,6 +33,8 @@ void ArchInit2(void);   // after VFS, VMM, scheduler, etc. active
 //      #define ARCH_USER_AREA_BASE
 //      #define ARCH_USER_AREA_LIMIT
 //      #define ARCH_KRNL_MAPPING_BASE
+//      #define ARCH_KRNL_BOOT_MAPPED_BYTES
+//      #define ARCH_KRNL_FRAME_TABLE_LIMIT
 //      #define ARCH_MAX_CPUS
 //      typedef ... platform_cpu_data_t 
 /*

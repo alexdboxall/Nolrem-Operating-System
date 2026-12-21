@@ -9,6 +9,7 @@ extern void RunSemTimeoutTests(void);
 extern void RunUserSyncTests(void);
 extern void RunUserCopyTests(void);
 extern void RunFpuTests(void);
+extern void RunPhysTests(void);
 
 extern void RunSfnTests(void);
 extern void RunPartscanTests(void);
@@ -20,6 +21,7 @@ export void RunTestSuite(void) {
      * that the timer and semaphore tests leave behind keep yielding for as long as the system runs.
      */
     RunFpuTests();
+    RunPhysTests();
 
     /* Core kernel tests */
     RunTimerTests();

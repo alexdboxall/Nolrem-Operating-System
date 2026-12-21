@@ -10,6 +10,18 @@ typedef struct x86_regs* irqcontext_t;
 
 #define ARCH_KRNL_MAPPING_BASE      0xC0000000
 
+/*
+ * How much of the kernel mapping (which starts at ARCH_KRNL_MAPPING_BASE) the boot code maps, and so how much the
+ * kernel can touch before the VMM is up: the kernel itself, then the start of the table of physical frames.
+ */
+#define ARCH_KRNL_BOOT_MAPPED_BYTES 0x00400000
+
+/*
+ * The table of physical frames carries on from the end of what was mapped at boot (see KeReinitPhys()), and has
+ * until here to do it. Nothing else may use the addresses between the two.
+ */
+#define ARCH_KRNL_FRAME_TABLE_LIMIT 0xC8000000
+
 #define ARCH_KRNL_VIRT_RANGE_BASE   0xC8000000
 #define ARCH_KRNL_VIRT_RANGE_BYTES  0x30000000
 

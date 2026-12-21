@@ -117,6 +117,7 @@ export no_ssp _Noreturn pageable void KeInitKernel(struct kernel_boot_info* boot
     KeInitRwLock();
     KeInitThread();
     KeCreateInitialVas();
+    KeReinitPhys();                 /* the VMM is up: map the rest of the frame table (it must be before the discarder is on) */
     KeInitScheduler();
     ArchEnableInterrupts();
     KeInitCpzImages();

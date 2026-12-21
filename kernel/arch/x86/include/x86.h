@@ -12,6 +12,9 @@
  * the Arch...() functions) is declared in <arch.h>.
  */
 
+#define X86_ISA_DMA_LIMIT   0x1000000
+size_t x86AllocISADMAPhys(size_t pages);
+
 struct tss;
 
 void x86EnableFeatures(platform_cpu_data_t* pd);

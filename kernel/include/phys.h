@@ -5,7 +5,18 @@
 
 struct boot_memory_entry;
 
+/*
+ * Two stages. KeInitPhys() runs before there is a VMM to ask for memory, so the table of frames it makes has to
+ * fit in the part of memory that the boot code mapped (ARCH_KRNL_BOOT_MAPPED_BYTES, including the kernel), and that
+ * is only enough to track so much RAM (a few hundred MB). It also keeps a copy of the table of RAM from the bootloader.
+ *
+ * KeReinitPhys() is called once the kernel's address space is up (and the first stage has given it frames to use).
+ * It picks up where the first left off: it maps more memory straight after the end of the frame table, and
+ * puts the rest of the RAM into it, up to the most that a size_t can address. It has to be called before the pageable
+ * parts of the kernel are discarded. Anything beyond that is counted in KeGetInstalledMemory(), but is never used.
+ */
 void KeInitPhys(struct boot_memory_entry* table, size_t count);
+void KeReinitPhys(void);
 
 struct phys_page;
 
@@ -28,6 +39,8 @@ struct phys_page;
  * drop its reference to a frame while it is wired.
  */
 size_t KeAllocPhys(void);
+size_t KeAllocPhysContiguous(size_t min_addr, size_t max_addr, size_t num_bytes,
+                                    size_t start_alignment, size_t no_cross_boundary);
 void KeRefPhys(size_t phys);
 void KeDerefPhys(size_t phys);
 
@@ -42,8 +55,19 @@ size_t KeGetPhysAddr(struct phys_page* pp);
 struct phys_page* KeGetFirstPhysPage(void);
 struct phys_page* KeGetNextPhysPage(struct phys_page* pp);
 
+/*
+ * Total and free, in bytes, of the RAM that the kernel is able to use: that is all that the firmware said is RAM and
+ * that has an address that fits in a size_t (the frame table has an entry for every frame of it). It can never
+ * wrap, because it is the memory in a 32 bit address space less frame 0.
+ */
 size_t KeGetTotalMemory(void);
 size_t KeGetFreeMemory(void);
+
+/*
+ * All the RAM that the firmware listed, wherever it is, even where the kernel can't make use of it (above the
+ * most that a size_t addresses). So it can be more than KeGetTotalMemory(), and needs 64 bits.
+ */
+uint64_t KeGetInstalledMemory(void);
 
 /*
  * How much would be free if every page KeDiscardPage() is able to discard were
@@ -62,9 +86,12 @@ bool KeIsPageDiscardable(const struct phys_page* pp);
  * origin, or whether anything maps it. (vmm.c does this at the end of every such change.)
  */
 void KeUpdateDiscardableCount(struct phys_page* pp);
-
-/* Debug: re-derives the count from every page and checks it against the running one. False means a missed update. */
-bool KeVerifyDiscardableCount(void);
+/*
+ * Debug: checks every frame's entry against the RAM table from the bootloader, to see that exactly the frames that
+ * are RAM are there, that all the RAM that a size_t can address is in the frame table, and that the totals add up.
+ * Logs what it finds, and returns false if anything is wrong.
+ */
+bool KeVerifyPhysTable(void);
 
 bool KeIsMemoryRunningLow(void);      /* start thinking about tossing caches */
 bool KeIsMemoryLow(void);             /* discarding now, toss everything possible */

@@ -22,3 +22,6 @@ void KePostMessageIrq(struct msg msg);
 void KeProcessIrqPostMessage(void);
 
 void KeBeginNewThread(void);
+
+uint64_t KeGetTimeSpentInSystem(void);
+uint64_t KeGetTimeSpentInIdle(void);

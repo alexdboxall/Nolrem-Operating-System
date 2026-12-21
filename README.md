@@ -14,6 +14,7 @@ Supported security features (where supported by hardware):
 - flushes branch predictor entering and exiting usermode (IBPB)
 - no-execute (NX) pages where supported (PAE used)
 - full kernel address space layout randomisation for kernel-mode modules/drivers (KASLR)
+  - CSPRNG used for this, taking in available timer, RDTSC, RTC, interrupt timestamp and RDRAND (if supported) entropy sources
 
 Features to minimise RAM and disk usage:
 - supports transparent demand-decompression of memory mapped files, and for these to be discarded and reloaded (and decompressed again) at a per-page as needed
@@ -27,5 +28,5 @@ Supported hardware and filesystems:
 - FAT12, FAT16, FAT32
 - ISO9660 (and extensions), UDF
 - VGA, VESA
-- PIT, PIC
+- PIT, PIC, RTC
 - PS/2 keyboard and mice (with scroll wheel support)

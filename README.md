@@ -18,7 +18,9 @@ Supported security features (where supported by hardware):
 
 Features to minimise RAM and disk usage:
 - supports transparent demand-decompression of memory mapped files, and for these to be discarded and reloaded (and decompressed again) at a per-page as needed
-- relocations to kernel module are done on-the-fly as accessed, so that kernel module pages can also be discarded
+    - used to store and compress fonts, icons, drivers, etc.
+- discardable kernel pages of code and readonly data
+- relocations to kernel modules are done on-the-fly as accessed, so that kernel module pages can also be discarded
 - bitmaps are converted to the drivers native format for faster blitting - these are also discardable per-page and will transparently reload and convert on-the-fly as needed
 - kernel stacks are dynamically reduced as stack depth reduces
 - the window manager is a clipping window manager, no framebuffers used

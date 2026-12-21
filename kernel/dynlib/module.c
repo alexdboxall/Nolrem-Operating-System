@@ -63,6 +63,7 @@ indirect static void KeCleanupModule(void* _mod) {
         FreeHeap(mod->dependencies[i].name);
     }
     if (mod->symbols != NULL)       FreeHeap(mod->symbols);
+    if (mod->indirect_entries != NULL) FreeHeap(mod->indirect_entries);
     if (mod->relocs != NULL)        FreeHeap(mod->relocs);
     if (mod->segments != NULL)      FreeHeap(mod->segments);
     if (mod->dependencies != NULL)  FreeHeap(mod->dependencies);
@@ -429,6 +430,10 @@ static int KeRelocatableReloadInner(size_t frame, struct virt_loader* vr, struct
     if (res == 0) {
         res = KeRelocateImagePage(inst, page_vaddr, page);
     }
+    if (res == 0 && inst->mod->num_indirect_entries != 0) {
+        ArchPatchIndirectEntries(page, page_vaddr, PAGE_SIZE, inst->mod->indirect_entries, 
+                                 (size_t) inst->mod->num_indirect_entries);
+    }
     VmmUnmapFrame(page);
     return res;
 }
@@ -654,6 +659,41 @@ static int KeAddImplicitKernelDependency(struct module* mod) {
 }
 
 /*
+ * Reads where the module's 'indirect' functions are. The linker script makes a table of them, between two symbols 
+ * (which the module has to have not hidden, to be found here). The entries in the file are as linked, which is how 
+ * KeRelocatableReload() wants them.
+ */
+static int KeLoadModuleIndirectEntries(struct module* mod) {
+    modsymatom_t start_atom = KeFindModuleSymbolNameAtom("__start___patchable_function_entries");
+    modsymatom_t stop_atom = KeFindModuleSymbolNameAtom("__stop___patchable_function_entries");
+    if (start_atom == MODSYMATOM_NONE || stop_atom == MODSYMATOM_NONE) {
+        return 0;
+    }
+    struct module_sym_entry* start = KeFindModuleSymbol(mod, start_atom);
+    struct module_sym_entry* stop = KeFindModuleSymbol(mod, stop_atom);
+    if (start == NULL || stop == NULL || stop->address <= start->address) {
+        return 0;
+    }
+
+    size_t bytes = stop->address - start->address;
+    if (bytes % sizeof(size_t) != 0 || bytes > mod->image_size) {
+        return ENOEXEC;
+    }
+    mod->indirect_entries = AllocHeap(bytes);
+    if (mod->indirect_entries == NULL) {
+        return ENOMEM;
+    }
+    int res = KeReadImageBytes(mod, start->address, (uint8_t*) mod->indirect_entries, bytes);
+    if (res != 0) {
+        FreeHeap(mod->indirect_entries);
+        mod->indirect_entries = NULL;
+        return res;
+    }
+    mod->num_indirect_entries = (int) (bytes / sizeof(size_t));
+    return 0;
+}
+
+/*
  * Reads a module in. It isn't on the list yet. Returns it with the one reference that is the caller's.
  */
 static int KeCreateModuleFromFile(const char* path, struct module** out) {
@@ -730,6 +770,12 @@ static int KeCreateModuleFromFile(const char* path, struct module** out) {
         return res;
     }
     KeSortModuleSymbols(mod->symbols, mod->num_symbols);
+
+    res = KeLoadModuleIndirectEntries(mod);
+    if (res != 0) {
+        KeDerefObject(mod);
+        return res;
+    }
 
     *out = mod;
     return 0;

@@ -18,7 +18,9 @@ STRIP = /Users/alex/Desktop/TOS/toolchain/output/bin/i386-elf-strip
 FAKE_CROSS_COMPILER = -m32 -march=i486 -I"." -I"../../../source/include" -I"../../../source" -I"../../../../common"
 
 # -fvisibility=internal: only what is marked 'export' can be found by anyone else (that is InitDriver()).
-COMPILE_FLAGS = -fvisibility=internal -c -Os -fomit-frame-pointer -fno-strict-aliasing -fno-asynchronous-unwind-tables -fno-pic -fno-stack-protector -fcf-protection=none -DCOMPILE_KERNEL -Wall -Wextra -Wpedantic -Werror -Wcast-align=strict -Wpointer-arith -fmax-errors=5 -std=gnu2x -ffreestanding $(FAKE_CROSS_COMPILER)
+# -fno-jump-tables: a switch that the compiler makes a table for is an indirect jump into the middle of the function, where
+# there is no room for the ENDBR that indirect branch tracking would want (see the 'indirect' macro in common.h).
+COMPILE_FLAGS = -fno-jump-tables -fstack-protector-strong -fvisibility=internal -c -Os -fomit-frame-pointer -fno-strict-aliasing -fno-asynchronous-unwind-tables -fno-pic -fcf-protection=none -DCOMPILE_KERNEL -Wall -Wextra -Wpedantic -Werror -Wcast-align=strict -Wpointer-arith -fmax-errors=5 -std=gnu2x -ffreestanding $(FAKE_CROSS_COMPILER)
 
 # The entry point is InitDriver(). The linker script is the same one that the other drivers use.
 LINK_FLAGS = -m32 -Wl,-Map=driver.map -Wl,-shared -Wl,-e,InitDriver -Wl,-soname,$(MODULE_NAME) -Wl,--build-id=none -Wl,-z,notext -Wl,-z,noexecstack -g -shared -nostartfiles -nostdlib -lgcc

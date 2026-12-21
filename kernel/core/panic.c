@@ -21,7 +21,8 @@ char* panic_msgs[] = {
     "Driver fault",
     "Not implemented",
     "Kernel stack overflow",
-    "Kernel stack buffer overrun"
+    "Kernel stack buffer overrun",
+    "Control protection fault"
 };
 
 static _Noreturn void KePanicEx(int panic_reason, const char* msg1, const char* msg2) {

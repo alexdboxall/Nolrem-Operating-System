@@ -10,10 +10,12 @@
 #include <syscall.h>
 #include <scheduler.h>
 #include <errno.h>
+#include <panic.h>
 
 #define ISR_SYSTEM_CALL         96
 #define ISR_RETURN_HIGHSIDE     97
 #define ISR_PAGE_FAULT          14
+#define ISR_CONTROL_PROTECTION  21
 #define ISR_NMI                 2
 #define ISR_INVALID_OP          6
 #define ISR_DIV_ERR             0
@@ -32,12 +34,6 @@ void ArchEnableInterrupts(void) {
 
 void ArchDisableInterrupts(void) {
     asm volatile ("cli");
-}
-
-static size_t x86GetCr2(void) {
-    size_t val;
-    __asm__ __volatile__("mov %%cr2, %0" : "=r" (val) :: );
-    return val;
 }
 
 static void x86HandleInterruptProper(struct x86_regs* r) {
@@ -84,6 +80,15 @@ static void x86HandleInterruptProper(struct x86_regs* r) {
         KeHandlePageFault(cr2, reason);
         PROF(pf_e, cr2, reason);
         return;
+    }
+
+    if (num == ISR_CONTROL_PROTECTION) {
+        /* 
+         * The error code says which (3 is an indirect branch that didn't land on an ENDBR, so EIP is the place
+         * that it landed). Interrupts are off, and there is no way to carry on from this.
+         */
+        KeLogPrintf("Control protection fault: EIP 0x%X, error code 0x%X\n", r->eip, r->err_code);
+        KePanic(PANIC_CONTROL_PROTECTION);
     }
 
     if (num < PIC_IRQ_BASE) {

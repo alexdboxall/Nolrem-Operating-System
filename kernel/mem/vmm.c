@@ -252,6 +252,8 @@ static struct page_origin* KeCreatePageOrigin(struct file* file, size_t file_off
     return po;
 }
 
+static int KeKernelPageReload(size_t frame, struct virt_loader* vr, struct page_origin* po);
+
 static void KeMarkKernelPageDiscardable(size_t existing_virt, size_t existing_phys, bool allow_user, struct file* file, size_t file_offset) {
     struct virt_page* vp = KeAllocVmmHeap(sizeof(struct virt_page));
     if (vp == NULL) {
@@ -278,7 +280,15 @@ static void KeMarkKernelPageDiscardable(size_t existing_virt, size_t existing_ph
     KeLogPrintf("Page VIRT=0x%X, PHYS=0x%X is now discardable.\n", existing_virt, existing_phys);
     KeRefObject(vp);
     KeRefObject(vas);
-    pp->origin = KeCreatePageOrigin(file, file_offset, NULL, existing_phys, false);
+    /* 
+     * It is read back with the changes that the architecture makes to the kernel's code after it is loaded 
+     * (see ArchPatchKernelCode()), and it needs to know where the page is.
+     */
+    struct virt_loader loader;
+    memset(&loader, 0, sizeof(loader));
+    loader.reload_func = KeKernelPageReload;
+    loader.context_s = existing_virt;
+    pp->origin = KeCreatePageOrigin(file, file_offset, &loader, existing_phys, false);
     if (pp->origin == NULL) {
         KePanic(PANIC_OUT_OF_MEMORY);
     }
@@ -291,6 +301,15 @@ static void KeMarkKernelPageDiscardable(size_t existing_virt, size_t existing_ph
     }
     *slot = vp;
     KeUnlockVas(vp->vas);
+
+    /*
+     * Anything written to the page before now (ArchPatchKernelCode() does, to the code of the kernel as it starts) has 
+     * left it marked dirty, and a dirty page is never discarded, as there is nowhere to save it. It is the same as the file 
+     * would give (KeMakeKernelRangeDiscardable() has just checked), so it is clean.
+     */
+    ArchReadVirtDirtyAndAccessed(vp);
+    vp->dirty = 0;
+    vp->accessed = 0;
     KeLogPrintf("Done.\n");
 }
 
@@ -349,6 +368,8 @@ static void KeMakeKernelRangeDiscardable(struct file* kernel_file, size_t start,
         }
         for (size_t i = 0; i < chunk; ++i) {
             size_t page = first_page + done + i;
+            /* (The page in memory has been through ArchPatchKernelCode(), so what the file has has to be too.) */
+            ArchPatchKernelCode(buffer + i * PAGE_SIZE, page * PAGE_SIZE, PAGE_SIZE);
             if (memcmp(buffer + i * PAGE_SIZE, (void*) (page * PAGE_SIZE), PAGE_SIZE) != 0) {
                 KeLogPrintf("Kernel page 0x%X is not what %s has, so it will stay in memory.\n", 
                             page * PAGE_SIZE, KERNEL_EXECUTABLE_PATH);
@@ -907,6 +928,24 @@ int KeVmmDefaultReload(size_t frame, struct virt_loader* vr, struct page_origin*
     VmmUnmapFrame(virt);
 
     return res;
+}
+
+/* 
+ * The loader for a page of the kernel that can be discarded: the page from the file, as it was after the kernel loaded.
+ * `context_s` is where the page is.
+ */
+indirect static int KeKernelPageReload(size_t frame, struct virt_loader* vr, struct page_origin* po) {
+    int res = KeVmmDefaultReload(frame, vr, po);
+    if (res != 0) {
+        return res;
+    }
+    uint8_t* page = VmmMapFrame(frame);
+    if (page == NULL) {
+        return ENOMEM;
+    }
+    ArchPatchKernelCode(page, vr->context_s, PAGE_SIZE);
+    VmmUnmapFrame(page);
+    return 0;
 }
 
 /* Only call on file origins. May block; called under origin->mtx. */

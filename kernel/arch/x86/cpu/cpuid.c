@@ -77,12 +77,27 @@ pageable int x86GetCpuFamily(void) {
 }
 
 /* CPUID.(EAX=7,ECX=0) */
+#define CPUID_CET_IBT       (1u << 20)      /* EDX (indirect branch tracking, which is CET's ENDBR) */
 #define CPUID_SMEP          (1u << 7)       /* EBX */
 #define CPUID_SMAP          (1u << 20)      /* EBX */
 #define CPUID_UMIP          (1u << 2)       /* ECX */
 #define CPUID_IBPB_INTEL    (1u << 26)      /* EDX (IBRS/IBPB) */
 /* CPUID.(EAX=0x80000008) */
 #define CPUID_IBPB_AMD      (1u << 12)      /* EBX */
+
+/* Whether the CPU can do indirect branch tracking (it has to be turned on, see indirect.c). */
+pageable bool x86HasIbt(void) {
+    if (!x86HasCpuid()) {
+        return false;
+    }
+    uint32_t max_leaf, a, b, c, d;
+    x86Cpuid(0, &max_leaf, &b, &c, &d);
+    if (max_leaf < 7) {
+        return false;
+    }
+    x86Cpuid(7, &a, &b, &c, &d);
+    return (d & CPUID_CET_IBT) != 0;
+}
 
 #define CPU_CR4_TSD_BIT                  (1 << 2)
 #define CPU_CR4_UMIP_BIT                 (1 << 11)
@@ -91,35 +106,6 @@ pageable int x86GetCpuFamily(void) {
 
 #define CPU_CR0_WRITE_PROTECT_BIT        (1 << 16)
 
-static size_t x86GetCr0(void) {
-    size_t val;
-    __asm__ __volatile__("mov %%cr0, %0" : "=r" (val) :: );
-    return val;
-}
-
-static void x86SetCr0(size_t val) {
-    asm volatile("mov %0, %%cr0" : : "r"(val) : "memory");
-}
-
-static size_t x86GetCr4(void) {
-    size_t val;
-    __asm__ __volatile__("mov %%cr4, %0" : "=r" (val) :: );
-    return val;
-}
-
-static void x86SetCr4(size_t val) {
-    asm volatile("mov %0, %%cr4" : : "r"(val) : "memory");
-}
-
-void x86WriteMSR(uint32_t msr_id, uint64_t msr_value) {
-    asm volatile ( "wrmsr" : : "c" (msr_id), "A" (msr_value) );
-}
-
-uint64_t x86ReadMSR(uint32_t msr_id) {
-    uint64_t msr_value;
-    asm volatile ( "rdmsr" : "=A" (msr_value) : "c" (msr_id) );
-    return msr_value;
-}
 
 /*
  * Must run on the CPU being set up (CR0 and CR4 are per CPU). The data to fill in is passed rather than found with

@@ -132,6 +132,14 @@ struct module {
                                 // `segments` is in the decompressed image. NULL for a plain file. Held for the module's life.
     bool builtin;               // the kernel: it is where it is, and there is only one instance of it
 
+    /* 
+     * Where the 'indirect' functions of the module start (see common.h), as linked, which is in the terms of 
+     * `segments`. They are read from the file, and pages of the module are put through ArchPatchIndirectEntries() with
+     * them as they are loaded. NULL if there are none.
+     */
+    size_t* indirect_entries;
+    int num_indirect_entries;
+
     /* Both protected by the module lock. */
     struct module* next;
     struct module_instance* instances;

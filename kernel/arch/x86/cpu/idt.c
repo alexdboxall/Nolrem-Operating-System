@@ -22,7 +22,13 @@ struct idt_ptr
 	size_t location;
 } __attribute__((packed));
 
-extern size_t isr_vectors_first_33;
+/*
+ * The IDT only goes up to and including vector 0x61 (the return from a system call, which is the last that is used), so
+ * anything above that is a general protection fault. This has to be the same as VECTORS in vectors.py, which makes the
+ * entry point of each vector (isr_vectors).
+ */
+#define IDT_VECTORS 0x62
+extern size_t isr_vectors[IDT_VECTORS];
 
 /*
  * One of these is allocated for each CPU, and hangs off of the CPU's
@@ -31,7 +37,7 @@ extern size_t isr_vectors_first_33;
  */
 struct idt
 {
-	struct idt_entry entries[256];
+	struct idt_entry entries[IDT_VECTORS];
 	struct idt_ptr ptr;
 };
 
@@ -62,14 +68,8 @@ pageable void x86InitIdt(void) {
 	}
 	struct idt* idt = cpu_data->idt;
 
-	size_t* isr_vectors = &isr_vectors_first_33;
-
-	for (int i = 0; i < 32; ++i) {
-		x86SetIdtEntry(idt, i, isr_vectors[i], 0x8E);
-	}
-	for (int i = 32; i < 256; ++i) {
-		size_t vector = ((size_t)isr_vectors[32]) + 4 * (i - 32) + 6 * ((i - 16) / 32);
-		x86SetIdtEntry(idt, i, vector, (i == 96 || i == 97) ? 0xEE : 0x8E);
+	for (int i = 0; i < IDT_VECTORS; ++i) {
+		x86SetIdtEntry(idt, i, isr_vectors[i], (i == 96 || i == 97) ? 0xEE : 0x8E);
 	}
 
 	idt->ptr.location = (size_t) &idt->entries;

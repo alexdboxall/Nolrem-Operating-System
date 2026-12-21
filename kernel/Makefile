@@ -2,7 +2,9 @@
 CC = /Users/alex/Desktop/TOS/toolchain/output/bin/i386-elf-gcc
 AS = nasm
 FAKE_CROSS_COMPILER = -m32 -march=i486 -I"." -Iinclude -I"../../common" -Imachine/include -Iinclude/openlibm
-COMPILE_FLAGS = -c -Os -flto -fipa-icf -fstack-protector -std=gnu2x -fvisibility=hidden -ftree-tail-merge -fipa-pta -ffunction-sections -fno-strict-aliasing -DCOMPILE_KERNEL -Wall -Wextra -Wpedantic -Werror -Wcast-align=strict -Wpointer-arith -fmax-errors=5 -ffreestanding $(FAKE_CROSS_COMPILER) -fno-align-functions -fomit-frame-pointer 
+# -fno-jump-tables: a switch that the compiler makes a table for is an indirect jump into the middle of the function, where
+# there is no room for the ENDBR that indirect branch tracking would want (see the 'indirect' macro in common.h).
+COMPILE_FLAGS = -fno-jump-tables -c -Os -flto -fipa-icf -fstack-protector-strong -std=gnu2x -fvisibility=hidden -ftree-tail-merge -fipa-pta -ffunction-sections -fno-strict-aliasing -DCOMPILE_KERNEL -Wall -Wextra -Wpedantic -Werror -Wcast-align=strict -Wpointer-arith -fmax-errors=5 -ffreestanding $(FAKE_CROSS_COMPILER) -fno-align-functions -fomit-frame-pointer 
 #-flto 
 #-finstrument-functions
 

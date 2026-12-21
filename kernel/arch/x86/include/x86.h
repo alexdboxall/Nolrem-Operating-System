@@ -55,6 +55,7 @@ bool x86IsIrqPending(int irq);
  */
 bool x86HasCpuid(void);
 bool x86HasTsc(void);
+bool x86HasIbt(void);
 int x86GetCpuFamily(void);      /* 4 = 486, 5 = Pentium, 6 = Pentium Pro and later... */
 
 /*
@@ -142,3 +143,52 @@ static inline void x86DelayLoop(uint32_t trips) {
         "jnz 1b"
         : "+r"(trips) : : "cc");
 }
+
+
+static inline size_t x86GetCr0(void) {
+    size_t val;
+    __asm__ __volatile__("mov %%cr0, %0" : "=r" (val) :: );
+    return val;
+}
+
+static inline void x86SetCr0(size_t val) {
+    asm volatile("mov %0, %%cr0" : : "r"(val) : "memory");
+}
+
+static inline size_t x86GetCr2(void) {
+    size_t val;
+    __asm__ __volatile__("mov %%cr2, %0" : "=r" (val) :: );
+    return val;
+}
+
+static inline size_t x86GetCr3(void) {
+    size_t val;
+    __asm__ __volatile__("mov %%cr3, %0" : "=r" (val) :: );
+    return val;
+}
+
+static inline void x86SetCr3(size_t val) {
+    asm volatile("mov %0, %%cr3" : : "r"(val) : "memory");
+}
+
+static inline size_t x86GetCr4(void) {
+    size_t val;
+    __asm__ __volatile__("mov %%cr4, %0" : "=r" (val) :: );
+    return val;
+}
+
+static inline void x86SetCr4(size_t val) {
+    asm volatile("mov %0, %%cr4" : : "r"(val) : "memory");
+}
+
+static inline void x86WriteMSR(uint32_t msr_id, uint64_t msr_value) {
+    asm volatile ( "wrmsr" : : "c" (msr_id), "A" (msr_value) );
+}
+
+static inline uint64_t x86ReadMSR(uint32_t msr_id) {
+    uint64_t msr_value;
+    asm volatile ( "rdmsr" : "=A" (msr_value) : "c" (msr_id) );
+    return msr_value;
+}
+
+void x86InitIndirectBranchTracking(void);

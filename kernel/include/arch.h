@@ -95,6 +95,21 @@ bool ArchTryHandleSpecialPageFault(size_t virt);
 /* must also clear them */
 void ArchReadVirtDirtyAndAccessed(struct virt_page* vp);
 
+/*
+ * Code that is about to run after being read from a file (a page of the kernel being brought back in, a page of a
+ * module) is first put through one of these, because the architecture may have changed what is in memory after it
+ * was loaded, which would otherwise be undone whenever a page is thrown away and read in again.
+ *
+ * `code` has `bytes` of what the file has for the code that will be at `virt`. The first is for the kernel's own 
+ * code. The second is for the code that has 'indirect' (see common.h) functions at the addresses in `entries`:
+ * each is the address of one of them, as the code is linked, and so in the same terms as `virt`. Neither needs
+ * the page to be the whole of anything: the changes are made as far as they are on the part that was given.
+ *
+ * They must not be pageable, as they run as pages are read in.
+ */
+void ArchPatchKernelCode(uint8_t* code, size_t virt, size_t bytes);
+void ArchPatchIndirectEntries(uint8_t* code, size_t virt, size_t bytes, const size_t* entries, size_t count);
+
 size_t ArchLockToCpu(void);
 void ArchUnlockFromCpu(size_t rv);
 void ArchMapKernelPageDirectly(size_t phys, size_t virt);

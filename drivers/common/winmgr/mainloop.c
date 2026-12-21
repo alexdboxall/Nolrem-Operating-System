@@ -397,9 +397,9 @@ indirect static int RamMonitorWindowProc(struct window* win, struct msg msg) {
         int fill_w = total_kb != 0 ? (int) (free_kb * inner_w / total_kb) : 0;
         if (fill_w > inner_w) fill_w = inner_w;
 
-        colour_t col = percent > 25 ? CreateColour(0, 160, 0)
+        colour_t col = percent > 25 ? CreateColour(0, 0x80, 0)
                      : percent > 10 ? CreateColour(230, 160, 0)
-                     :                CreateColour(200, 0, 0);
+                     :                CreateColour(0xFF, 0, 0);
         struct brush* fill = CdCreateSolidBrush(col);
         if (fill != NULL && fill_w > 0) {
             CdPaintRectWithBrush(dc, inner_x, inner_y, fill_w, inner_h, fill);
@@ -427,7 +427,7 @@ indirect export _Noreturn void WmMainloop(void) {
     wm_mainloop_started = true;
 
     struct rect w1pos = (struct rect) {
-        .x = 75, .y = 75, .w = 300, .h = 75
+        .x = 10, .y = 10, .w = 300, .h = 75
     };
     struct rect w2pos = (struct rect) {
         .x = 175, .y = 175, .w = 450, .h = 150
@@ -440,15 +440,14 @@ indirect export _Noreturn void WmMainloop(void) {
 
     struct app* test_app = WmCreateApp();
     if (test_app != NULL) {
-        struct window* win = WmCreateWindow(test_app, WmGetDesktop(), "ram", w1pos, true);
-
         struct window* win2 = WmCreateWindow(test_app, WmGetDesktop(), NULL, w2pos, true);
-        WmSetManagedWindowText(win, "RAM Monitor", true);
         WmSetManagedWindowText(win2, "Window 2", true);
         if (win2 != NULL) {
             WmCreateWindow(test_app, win2, NULL, w3pos, true);
         }
-        (void) win;
+
+        struct window* win = WmCreateWindow(test_app, WmGetDesktop(), "ram", w1pos, true);
+        WmSetManagedWindowText(win, "RAM Monitor", true);
 
         /* The app is never given up (this is the reference WmCreateApp returned), so the thread needs none of its own.
            The creation of the windows woke it, so it sends them their first WM_PAINT as soon as it starts. */

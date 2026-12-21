@@ -192,3 +192,30 @@ static inline uint64_t x86ReadMSR(uint32_t msr_id) {
 }
 
 void x86InitIndirectBranchTracking(void);
+
+/*
+ * Floating point and SIMD (cpu/fpu.c, and the assembly in asm/fpu.s, sse.s and avx.s). The Arch...() functions
+ * that the rest of the kernel uses for it are in <arch.h>.
+ *
+ * x86EnableX87() has to run before anything that can fail for lack of CPUID, as it is how a 486 with no CPUID, and
+ * perhaps no FPU, is dealt with. x86EnableSimd() runs after CR4 has otherwise been set up, as it changes CR4 itself
+ * (and the instructions it then runs need that to have happened).
+ */
+void x86EnableX87(platform_cpu_data_t* pd);
+void x86EnableSimd(platform_cpu_data_t* pd, bool has_cr4, uint32_t max_cpuid_leaf, uint32_t cpuid1_ecx, uint32_t cpuid1_edx);
+void x86Cpuid(uint32_t leaf, uint32_t* a, uint32_t* b, uint32_t* c, uint32_t* d);
+
+bool x86ProbeX87(void);
+void x86InitX87(void);
+void x86InitMmx(void);
+void x86FnSave(void* area);
+void x86FrStor(void* area);
+
+void x86InitSse(void);
+void x86FxSave(void* area);
+void x86FxRstor(void* area);
+
+void x86InitAvx(void);
+uint64_t x86GetXcr0(void);
+void x86XSave(void* area, uint32_t mask_low, uint32_t mask_high);
+void x86XRstor(void* area, uint32_t mask_low, uint32_t mask_high);

@@ -240,6 +240,7 @@ export void KeSetThreadPriority(struct thread* thr, uint8_t priority) {
 
 indirect static void KeCleanupThread(void* _thr) {
     struct thread* thr = _thr;
+    KeFpuFreeThreadState(thr);
     FreeHeap(thr);
 }
 

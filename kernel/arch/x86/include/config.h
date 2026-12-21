@@ -43,6 +43,12 @@ typedef struct {
 			uint32_t has_TSC						: 1;
 			uint32_t has_RDRAND						: 1;
 			uint32_t has_IBT						: 1;
+			uint32_t has_X87						: 1;	/* there is an x87 FPU (and so MMX/SSE/AVX could be) */
+			uint32_t has_MMX						: 1;
+			uint32_t has_FXSR						: 1;	/* FXSAVE/FXRSTOR, enabled in CR4.OSFXSR */
+			uint32_t has_SSE						: 1;	/* enabled (CR4.OSFXSR and OSXMMEXCPT) */
+			uint32_t has_XSAVE						: 1;	/* XSAVE/XRSTOR, enabled in CR4.OSXSAVE with XCR0 set up */
+			uint32_t has_AVX						: 1;	/* enabled in XCR0 (which means has_XSAVE too) */
 		};
 	};
 

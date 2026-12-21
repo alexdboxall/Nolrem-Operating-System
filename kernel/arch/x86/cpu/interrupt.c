@@ -15,6 +15,7 @@
 #define ISR_SYSTEM_CALL         96
 #define ISR_RETURN_HIGHSIDE     97
 #define ISR_PAGE_FAULT          14
+#define ISR_DEVICE_NOT_AVAILABLE 7
 #define ISR_CONTROL_PROTECTION  21
 #define ISR_NMI                 2
 #define ISR_INVALID_OP          6
@@ -80,6 +81,17 @@ static void x86HandleInterruptProper(struct x86_regs* r) {
         KeHandlePageFault(cr2, reason);
         PROF(pf_e, cr2, reason);
         return;
+    }
+
+    if (num == ISR_DEVICE_NOT_AVAILABLE) {
+        /*
+         * The CPU's way of saying that a thread has used the FPU or SIMD registers when its state isn't in them
+         * (CR0.TS), or that there is no FPU (CR0.EM). If it's the first of those, it's dealt with and the
+         * instruction is run again. If not, it falls through to being an exception that has no recovery.
+         */
+        if (KeHandleFpuUnavailable((r->cs & 3) == 0)) {
+            return;
+        }
     }
 
     if (num == ISR_CONTROL_PROTECTION) {

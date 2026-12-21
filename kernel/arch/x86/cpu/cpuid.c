@@ -14,7 +14,7 @@
  * CPUID has a different register to save with position independent code (EBX),
  * so it goes through this rather than being asked for directly.
  */
-static pageable void x86Cpuid(uint32_t leaf, uint32_t* a, uint32_t* b, uint32_t* c, uint32_t* d) {
+pageable void x86Cpuid(uint32_t leaf, uint32_t* a, uint32_t* b, uint32_t* c, uint32_t* d) {
     uint32_t ra, rb, rc, rd;
     __asm__ volatile (
         "xchgl %%ebx, %1\n\t"
@@ -117,7 +117,12 @@ pageable void x86EnableFeatures(platform_cpu_data_t* pd) {
     cr0 |= CPU_CR0_WRITE_PROTECT_BIT;
     x86SetCr0(cr0);
 
+    /* Before anything that returns early for lack of CPUID, as this is how a CPU with no CPUID gets its FPU. */
+    x86EnableX87(pd);
+
+    /* The FPU part of this still has to finish if there is nothing else (it sets the trap on use of it). */
     if (!x86HasCpuid()) {
+        x86EnableSimd(pd, false, 0, 0, 0);
         return;
     }
     pd->has_CPUID = true;
@@ -125,10 +130,12 @@ pageable void x86EnableFeatures(platform_cpu_data_t* pd) {
     uint32_t max_leaf, a, b, c, d;
     x86Cpuid(0, &max_leaf, &b, &c, &d);
     if (max_leaf < 1) {
+        x86EnableSimd(pd, false, 0, 0, 0);
         return;
     }
 
     x86Cpuid(1, &a, &b, &c, &d);
+    uint32_t c1 = c, d1 = d;        /* kept for later, as the same variables are used for other leaves */
     pd->has_TSC = (d & X86_CPUID_TSC) != 0;
     pd->has_RDRAND = (c & X86_CPUID_RDRAND) != 0;
 
@@ -198,6 +205,9 @@ pageable void x86EnableFeatures(platform_cpu_data_t* pd) {
     if (has_cr4) {
         x86SetCr4(cr4);
     }
+
+    /* After CR4 is final, as this adds to it (and needs the bits it adds to have taken effect). */
+    x86EnableSimd(pd, has_cr4, max_leaf, c1, d1);
 }
 
 #define MSR_IA32_PRED_CMD    0x49

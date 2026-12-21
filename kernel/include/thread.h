@@ -18,6 +18,7 @@ struct sem;
 
 #define TF_DELAY_TERMINATE      (1 << 0)
 #define TF_MARKED_TERMINATION   (1 << 1)
+#define TF_ALLOW_KERNEL_FPU     (1 << 2)    /* see KeSetKernelFpuAllowed() */
 
 struct process;
 struct thread {
@@ -62,6 +63,13 @@ struct thread {
 
     struct process* process;
     struct mutex termination_wait_gate;
+
+    /*
+     * Floating point and SIMD state (task/fpu.c). NULL until the thread first uses them. 'fpu_live' is whether the
+     * registers of the CPU it is running on are this thread's, so the area is out of date.
+     */
+    void* fpu_state;
+    bool fpu_live;
 };
 
 struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), void* context, size_t kstack_size);
@@ -103,6 +111,12 @@ void KeBlockThread(void);
 void KeUnblockThread(struct thread* thr, int retv);
 
 void KeInitThread();
+
+/* Floating point and SIMD state, which a thread gets lazily. See task/fpu.c. */
+void KeFpuSwitchOut(struct thread* old_thr);
+bool KeHandleFpuUnavailable(bool from_kernel);
+void KeFpuFreeThreadState(struct thread* thr);
+void KeSetKernelFpuAllowed(bool allowed);
 
 /*
  * Calls `entry(ctxt)` in user mode (e.g. a window procedure), on the user stack

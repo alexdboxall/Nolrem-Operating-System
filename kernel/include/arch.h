@@ -175,6 +175,40 @@ void ArchSetKernelEntryStack(size_t kernel_esp);
 size_t ArchGetBootThreadStackBase(void);
 size_t ArchGetBootThreadStackSize(void);
 
+/* ---- Floating point and SIMD ------------------------------------------------ */
+
+/*
+ * The registers of the FPU, and of whatever else is there for numbers (MMX, SSE, AVX...) are one block of state
+ * to the rest of the kernel. A thread only has a copy of its own if it has used any of them, and it is
+ * switched lazily: see task/fpu.c, which is the user of all of this.
+ *
+ * The CPU can be told to fault (a "device not available" exception) on the first use of any of it, which is how
+ * the kernel knows that a thread is using it.
+ */
+
+/* Whether there is anything to switch. If not, there are no state areas, and no fault is ever handled. */
+bool ArchFpuSupported(void);
+
+/*
+ * How many bytes to allocate for one thread's state. The block can be anywhere: the arch functions below
+ * deal with any alignment that it needs. Don't use more than one at once on a given block.
+ */
+size_t ArchFpuStateSize(void);
+
+/* Fills a block with the state that a thread starts with: what the registers are after a reset. */
+void ArchFpuInitState(void* state);
+
+/* Copies the registers to / from a block. The trap must be off (the registers are in use) for both. */
+void ArchFpuSave(void* state);
+void ArchFpuLoad(void* state);
+
+/*
+ * With 'trap' set, the next use of the registers on this CPU causes the fault, and with it clear they can be used
+ * freely. Use happening while the trap is on, and the kernel (not the thread's registers) being what is in them,
+ * is what keeps one thread's numbers from another.
+ */
+void ArchFpuTrapOnUse(bool trap);
+
 /* ---- Debugging -------------------------------------------------------------- */
 
 /* If true, the hardware timer will not call KeAdvanceTimer */

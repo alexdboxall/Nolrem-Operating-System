@@ -19,6 +19,7 @@ enum panic_codes {
         PANIC_KERNEL_STACK_OVERFLOW,
         PANIC_STACK_SMASH_PROTECTOR,
         PANIC_CONTROL_PROTECTION,
+        PANIC_FPU_IN_KERNEL,
 };
 
 _Noreturn void KePanic(int panic_reason);

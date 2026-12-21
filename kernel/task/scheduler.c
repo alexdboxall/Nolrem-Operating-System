@@ -547,6 +547,9 @@ void KeSwitchToThread(struct thread* thr) {
     cpu->irq_disable_counter         = thr->irq_disable_counter;
     cpu->saved_interrupt_enabled     = thr->saved_interrupt_enabled;
 
+    /* Before the switch, and with the scheduler lock held: once that is gone another CPU can run the old thread. */
+    KeFpuSwitchOut(old_thr);
+
     ArchSwitchThread(old_thr, current_thread);
 
     /* NOTHING GOES HERE! We need the tail of the call chain to be as

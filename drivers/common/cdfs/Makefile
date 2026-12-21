@@ -25,7 +25,7 @@ ASMOBJECTS = $(patsubst %.s, %.oo, $(wildcard *.s) $(wildcard */*.s) $(wildcard 
 
 build: $(COBJECTS) $(ASMOBJECTS)
 	$(CC) -T ../../../source/machine/driver.ld -o $(DRIVER_NAME) $^ $(LINK_FLAGS) $(LINKER_STRIP)
-	objdump -drwC -Mintel $(DRIVER_NAME) >> disassembly.txt
+	objdump -dRrwC -Mintel $(DRIVER_NAME) >> disassembly.txt
 # The linker makes the internal symbols local, which are still in .symtab, and the kernel reads that to find what a
 # driver has (for every symbol that isn't hidden). So this leaves only what is exported.
 	$(STRIP) --discard-all $(DRIVER_NAME)

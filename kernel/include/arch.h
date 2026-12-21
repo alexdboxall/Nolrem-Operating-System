@@ -110,6 +110,13 @@ void ArchReadVirtDirtyAndAccessed(struct virt_page* vp);
 void ArchPatchKernelCode(uint8_t* code, size_t virt, size_t bytes);
 void ArchPatchIndirectEntries(uint8_t* code, size_t virt, size_t bytes, const size_t* entries, size_t count);
 
+/*
+ * Whether those do anything, which is only so on a CPU that has something to be patched in (indirect branch tracking on
+ * x86). On any other they do nothing, and so the code that is read in is what the file has. Decided before anything is
+ * loaded, so there is no need to read the tables or make the loaders for the pages if it is false.
+ */
+bool ArchPatchesIndirectEntries(void);
+
 size_t ArchLockToCpu(void);
 void ArchUnlockFromCpu(size_t rv);
 void ArchMapKernelPageDirectly(size_t phys, size_t virt);

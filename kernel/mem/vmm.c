@@ -281,13 +281,16 @@ static void KeMarkKernelPageDiscardable(size_t existing_virt, size_t existing_ph
     KeRefObject(vp);
     KeRefObject(vas);
     /* 
-     * It is read back with the changes that the architecture makes to the kernel's code after it is loaded 
-     * (see ArchPatchKernelCode()), and it needs to know where the page is.
+     * If the architecture changes the kernel's code after it is loaded (see ArchPatchKernelCode(), which only some CPUs
+     * need), it is read back with those changes, and the loader needs to know where the page is. Otherwise the file has
+     * what is wanted, and the default will do.
      */
     struct virt_loader loader;
     memset(&loader, 0, sizeof(loader));
-    loader.reload_func = KeKernelPageReload;
-    loader.context_s = existing_virt;
+    if (ArchPatchesIndirectEntries()) {
+        loader.reload_func = KeKernelPageReload;
+        loader.context_s = existing_virt;
+    }
     pp->origin = KeCreatePageOrigin(file, file_offset, &loader, existing_phys, false);
     if (pp->origin == NULL) {
         KePanic(PANIC_OUT_OF_MEMORY);

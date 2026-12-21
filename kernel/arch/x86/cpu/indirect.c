@@ -20,15 +20,19 @@
  * at the start of the function, and record where in __patchable_function_entries. (The entry points for the
  * IDT, which are in assembly, have the same: see vectors.py.)
  *
- * Which of these they are is chosen as the kernel starts, when it knows what the CPU can do:
+ * Which of these they are is decided by the CPU:
  *
- *      the CPU has IBT:        ENDBR32, and IBT is turned on
- *      anything else:          a single 4 byte NOP that the 486 can do (LEA ESI, [ESI + 0]), which is faster than
- *                              the 4 separate NOPs that the compiler leaves there.
+ *      the CPU has IBT:        ENDBR32, which is patched in as the kernel starts, and IBT is turned on
+ *      anything else:          nothing is done at runtime. tools/patch_indirect.py has already changed the 4 NOPs
+ *                              that the compiler leaves into a single 4 byte NOP that the 486 can run (LEA ESI,
+ *                              [ESI + 0]), in the kernel's file and in every driver's, when they were built. (If it
+ *                              wasn't run, they are still the 4 NOPs, which is slower but is right.)
  *
- * What has been loaded from a file has to be done again when it is loaded, as that is what the file has: a page of the
- * kernel that was thrown away and is brought back in (mem/vmm.c), and a module's pages (dynlib/module.c). They use
- * ArchPatchKernelCode() and ArchPatchIndirectEntries() for that.
+ * So a CPU without IBT does no patching at all, not as the kernel starts, and not as pages are read back in. That is
+ * only for a CPU with IBT: what has been loaded from a file has to be patched again when it is loaded, as the file
+ * has the NOP in it, which would undo it: a page of the kernel that was thrown away and is brought back in
+ * (mem/vmm.c), and a module's pages (dynlib/module.c). They use ArchPatchKernelCode() and
+ * ArchPatchIndirectEntries() for that, and only when ArchPatchesIndirectEntries() says so.
  */
 
 #define MSR_IA32_S_CET          0x6A2
@@ -41,24 +45,36 @@ extern size_t __start___patchable_function_entries[];
 extern size_t __stop___patchable_function_entries[];
 extern char _kernel_end[];
 
-static uint8_t pad_bytes[4]           = { 0x8D, 0x74, 0x26, 0x00 };     /* LEA ESI, [ESI + 0] */
-static const uint8_t endbr32_bytes[4] = { 0xF3, 0x0F, 0x1E, 0xFB };     /* ENDBR32            */
+static const uint8_t endbr32_bytes[4] = { 0xF3, 0x0F, 0x1E, 0xFB };     /* ENDBR32 */
+
+/* Whether the pads are put to ENDBR32 as they are loaded: only with IBT, and decided once, before anything is loaded. */
+static bool patching_pads = false;
+
+bool ArchPatchesIndirectEntries(void) {
+    return patching_pads;
+}
 
 void ArchPatchIndirectEntries(uint8_t* code, size_t virt, size_t bytes, const size_t* entries, size_t count) {
+    if (!patching_pads) {
+        return;
+    }
     for (size_t i = 0; i < count; ++i) {
         size_t entry = entries[i];
 
         /* One could be partly in this part: as many of its bytes as are, are done, so each part can be done alone. */
-        for (size_t b = 0; b < sizeof(pad_bytes); ++b) {
+        for (size_t b = 0; b < sizeof(endbr32_bytes); ++b) {
             size_t at = entry + b;
             if (at >= virt && at - virt < bytes) {
-                code[at - virt] = pad_bytes[b];
+                code[at - virt] = endbr32_bytes[b];
             }
         }
     }
 }
 
 void ArchPatchKernelCode(uint8_t* code, size_t virt, size_t bytes) {
+    if (!patching_pads) {
+        return;
+    }
     ArchPatchIndirectEntries(code, virt, bytes, __start___patchable_function_entries,
                              (size_t) (__stop___patchable_function_entries - __start___patchable_function_entries));
 }
@@ -90,20 +106,19 @@ static void x86PatchKernelInMemory(void) {
 pageable void x86InitIndirectBranchTracking(void) {
     bool has_ibt = x86HasIbt();
     KeGetCpu()->platform_specific->has_IBT = has_ibt;
-    if (has_ibt) {
-        memcpy(pad_bytes, endbr32_bytes, sizeof(pad_bytes));
+    if (!has_ibt) {
+        /* The pads are already a single NOP, from the build (see the top of the file). */
+        return;
     }
 
+    patching_pads = true;
     x86PatchKernelInMemory();
-    KeLogPrintf("CPU FEATURE: %d indirect entry points have %s\n",
-                (int) (__stop___patchable_function_entries - __start___patchable_function_entries),
-                has_ibt ? "ENDBR32" : "a 4 byte NOP");
+    KeLogPrintf("CPU FEATURE: %d indirect entry points have ENDBR32\n",
+                (int) (__stop___patchable_function_entries - __start___patchable_function_entries));
 
-    if (has_ibt) {
-        size_t cr4 = x86GetCr4();
-        cr4 |= CR4_CET;
-        x86SetCr4(cr4);
-        x86WriteMSR(MSR_IA32_S_CET, x86ReadMSR(MSR_IA32_S_CET) | S_CET_ENDBR_EN);
-        KeLogPrintf("CPU FEATURE: enabling indirect branch tracking\n");
-    }
+    size_t cr4 = x86GetCr4();
+    cr4 |= CR4_CET;
+    x86SetCr4(cr4);
+    x86WriteMSR(MSR_IA32_S_CET, x86ReadMSR(MSR_IA32_S_CET) | S_CET_ENDBR_EN);
+    KeLogPrintf("CPU FEATURE: enabling indirect branch tracking\n");
 }

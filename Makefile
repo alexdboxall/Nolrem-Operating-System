@@ -57,6 +57,8 @@ common_footer:
 	/Users/alex/Desktop/TOS/toolchain/output/bin/i386-elf-strip --discard-all $(BUILD_OUTPUT_DIR)/KERNEL.EXE
 	python tools/elf_symhash.py $(BUILD_OUTPUT_DIR)/KERNEL.EXE -o $(BUILD_OUTPUT_DIR)/kernel.sym
 	/Users/alex/Desktop/TOS/toolchain/output/bin/i386-elf-strip --strip-unneeded $(BUILD_OUTPUT_DIR)/KERNEL.EXE
+# The compiler leaves 4 NOPs at the start of each 'indirect' function; this makes them one 4 byte NOP (see the script).
+	python tools/patch_indirect.py $(BUILD_OUTPUT_DIR)/KERNEL.EXE
 	nasm $(BOOTLOADER_DIR)/bootloader.s -o bootloader.bin
 	rm $(BUILD_OUTPUT_DIR)/drivers/TEMPLATE.SYS || true
 	rm $(BUILD_OUTPUT_DIR)/applications/TEMPLATE.EXE || true
@@ -121,6 +123,14 @@ CPZ_JOBS = 0
 CPZ_CACHE = .cpzcache
 CPZ = python tools/cpz.py compress
 
+# The same, for every driver. It has to be before they are compressed, as it changes the plain file.
+driver_patch:
+	for f in $(BUILD_OUTPUT_DIR)/drivers/*.SYS; do \
+        [ -e "$$f" ] || continue; \
+        if [ "`head -c 3 $$f`" = "CPZ" ]; then continue; fi; \
+        python tools/patch_indirect.py $$f || exit 1; \
+    done
+
 driver_compress:
 	if [ "$(DRIVER_COMPRESS)" != "0" ]; then \
         for f in $(BUILD_OUTPUT_DIR)/drivers/*.SYS; do \
@@ -138,7 +148,7 @@ cstdlib:
 #	$(MAKE) -C $(LIBC_MAKEFILE_DIR)
 
 applications: #app_header app_all
-drivers: driver_header driver_all driver_compress
+drivers: driver_header driver_all driver_patch driver_compress
 osrelease: DRIVER_CPPDEFINES = -DNDEBUG
 osrelease: common_header release_compile bootloader cstdlib drivers applications common_footer
 osdebug:   common_header debug_compile   bootloader cstdlib drivers applications common_footer

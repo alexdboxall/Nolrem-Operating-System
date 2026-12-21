@@ -664,6 +664,9 @@ static int KeAddImplicitKernelDependency(struct module* mod) {
  * KeRelocatableReload() wants them.
  */
 static int KeLoadModuleIndirectEntries(struct module* mod) {
+    if (!ArchPatchesIndirectEntries()) {
+        return 0;       /* nothing is done to the pads as the pages are loaded, so there is no need to know where they are */
+    }
     modsymatom_t start_atom = KeFindModuleSymbolNameAtom("__start___patchable_function_entries");
     modsymatom_t stop_atom = KeFindModuleSymbolNameAtom("__stop___patchable_function_entries");
     if (start_atom == MODSYMATOM_NONE || stop_atom == MODSYMATOM_NONE) {

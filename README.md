@@ -1,4 +1,4 @@
-Nolrem is an operating system (OS) designed to be portable, efficient, secure and lightweight - able to run on an i486 with 1MiB of memory, but also designed to take advantage of newer features where available (e.g. designed for SMP, modern security features, etc.). It is a protected mode OS, with virtual memory and multitasking.
+Nolrem is an operating system (OS) designed to be portable, efficient, secure and lightweight - able to run on an i486 with 1MiB of memory, but also designed to take advantage of newer features where available (e.g. designed for SMP, modern security features, etc.). It is a protected mode OS, with virtual memory, a fully multithreaded kernel, and dynamic linking.
 
 It has a graphical user interface (GUI) inspired by Win32.
 

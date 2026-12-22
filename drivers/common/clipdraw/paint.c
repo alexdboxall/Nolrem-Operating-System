@@ -26,7 +26,7 @@ indirect static int CdPaintRectCallbackPreTransformed(struct rect r, void* _ctxt
     return rv;
 }
 
-indirect static int CdInvertRectCallback(struct rect r, void* _ctxt, int rv, bool* cancel) {
+indirect static pageable int CdInvertRectCallback(struct rect r, void* _ctxt, int rv, bool* cancel) {
     struct dc* dc = _ctxt;
     int x1 = r.x;
     int y1 = r.y;
@@ -49,7 +49,7 @@ static int CdPaintRegionWithBrushPreTransformed(struct dc* dc, struct region rgn
     );
 }
 
-export int CdPaintRegionWithBrush(struct dc* dc, struct region rgn, struct brush* brush) {
+export pageable int CdPaintRegionWithBrush(struct dc* dc, struct region rgn, struct brush* brush) {
     struct context ctxt;
     ctxt.dc = dc;
     ctxt.brush = brush;
@@ -68,7 +68,7 @@ export int CdPaintRegionWithBrush(struct dc* dc, struct region rgn, struct brush
 }
 
 /* `rgn` must already be clipped to the DC, and be in device coordinates. */
-static int CdInvertRegionPreTransformed(struct dc* dc, struct region rgn) {
+static pageable int CdInvertRegionPreTransformed(struct dc* dc, struct region rgn) {
     return CdIterateRegion(
         rgn, 
         CdInvertRectCallback,
@@ -77,7 +77,7 @@ static int CdInvertRegionPreTransformed(struct dc* dc, struct region rgn) {
     );
 }
 
-export int CdInvertRegion(struct dc* dc, struct region rgn) {
+export pageable int CdInvertRegion(struct dc* dc, struct region rgn) {
     struct region clipped = CdIntersectWithClipRegion(dc, rgn);
     if (CdIsRegionBad(clipped)) {
         return ENOMEM;
@@ -87,21 +87,21 @@ export int CdInvertRegion(struct dc* dc, struct region rgn) {
     return retv;
 }
 
-export int CdPaintRegion(struct dc* dc, struct region rgn) {
+export pageable int CdPaintRegion(struct dc* dc, struct region rgn) {
     struct brush* brush = CdGetGraphicsObject(dc, OBJ_BRUSH);
     int retv = CdPaintRegionWithBrush(dc, rgn, brush);
     KeDerefObject(brush);
     return retv;
 }
 
-export int CdPaintRect(struct dc* dc, int x, int y, int width, int height) {
+export pageable int CdPaintRect(struct dc* dc, int x, int y, int width, int height) {
     struct brush* brush = CdGetGraphicsObject(dc, OBJ_BRUSH);
     int retv = CdPaintRectWithBrush(dc, x, y, width, height, brush);
     KeDerefObject(brush);
     return retv;
 }
 
-export int CdPaintGradientRectHz(struct dc* dc, int x, int y, int width, int height, colour_t c1, colour_t c2) {
+export pageable int CdPaintGradientRectHz(struct dc* dc, int x, int y, int width, int height, colour_t c1, colour_t c2) {
     /* Prevent division by zero or dodgy negative stuff. */
     if (width <= 0 || height <= 0) {
         return EINVAL;
@@ -158,7 +158,7 @@ export int CdPaintGradientRectHz(struct dc* dc, int x, int y, int width, int hei
     return 0;
 }
 
-export int CdInvertRect(struct dc* dc, int x, int y, int width, int height) {
+export pageable int CdInvertRect(struct dc* dc, int x, int y, int width, int height) {
     struct region rr = CdCreateRectRegion(x, y, width, height);
     struct region rgn = CdIntersectWithClipRegion(dc, rr);
     CdFreeRegion(rr);

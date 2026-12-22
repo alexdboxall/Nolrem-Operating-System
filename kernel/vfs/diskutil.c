@@ -9,6 +9,10 @@
 #include <diskcache.h>
 #include <sys/stat.h>
 
+#ifndef no_inline
+#define no_inline __attribute__((noinline))
+#endif
+
 static struct spinlock lock;
 
 /*
@@ -25,7 +29,7 @@ static int next_mounted_disk_num = 0;
 /*
  * Maps a drive type to a string that will form part of the drive name.
  */
-static char type_strings[__DISKUTIL_NUM_TYPES][6] = {
+static const char pageablerodata type_strings[__DISKUTIL_NUM_TYPES][6] = {
 	[DISKUTIL_TYPE_FIXED] 	    = "hd",
 	[DISKUTIL_TYPE_FLOPPY] 	    = "fd",
 	[DISKUTIL_TYPE_NETWORK]		= "net",
@@ -52,7 +56,7 @@ pageable void KeInitDiskUtil(void) {
  * 
  * Returns 0 on success, else EINVAL.
  */
-static int KeAppendNumberToString(char* str, int num) {
+static pageable int KeAppendNumberToString(char* str, int num) {
     if (str == NULL || num >= 1000) {
         return EINVAL;
     }
@@ -76,18 +80,34 @@ static int KeAppendNumberToString(char* str, int num) {
     return 0;
 }
 
+/*
+ * The counters are changed with `lock` held, which is a spinlock, so nothing can be paged in while it is. These two are
+ * the only code that holds it, and are kept apart (no_inline) from the name generators, which are pageable.
+ */
+static no_inline int KeNextMountedDiskNum(void) {
+    KeAcquireSpinlock(&lock);
+    int disk_num = next_mounted_disk_num++;
+    KeReleaseSpinlock(&lock);
+    return disk_num;
+}
+
+static no_inline int KeNextDiskNumOfType(int type) {
+    KeAcquireSpinlock(&lock);
+    int disk_num = type_table[type]++;
+    KeReleaseSpinlock(&lock);
+    return disk_num;
+}
+
 /**
  * Returns the name the next-mounted filesystem should receive (e.g. drv0, 
  * drv1, etc.) Each call to this function will return a different string. The 
  * caller is responsible for freeing the returned string.
  */
-export char* KeGenerateNewMountedDiskName() {
+export pageable char* KeGenerateNewMountedDiskName() {
     char name[16];
     strcpy(name, "drv");
 
-    KeAcquireSpinlock(&lock);
-    int disk_num = next_mounted_disk_num++;
-    KeReleaseSpinlock(&lock);
+    int disk_num = KeNextMountedDiskNum();
 
     KeAppendNumberToString(name, disk_num);
 
@@ -100,7 +120,7 @@ export char* KeGenerateNewMountedDiskName() {
  * (e.g. raw-hd0, raw-hd1, raw-fd0). Each call to this function will return a 
  * different string. The caller is responsible for freeing the returned string.
  */
-export char* KeGenerateNewRawDiskName(int type) {
+export pageable char* KeGenerateNewRawDiskName(int type) {
     char name[16] = "raw-";
 
     if (type >= __DISKUTIL_NUM_TYPES || type < 0) {
@@ -109,9 +129,7 @@ export char* KeGenerateNewRawDiskName(int type) {
 
     strcat(name, type_strings[type]);
 
-    KeAcquireSpinlock(&lock);
-    int disk_num = type_table[type]++;
-    KeReleaseSpinlock(&lock);
+    int disk_num = KeNextDiskNumOfType(type);
 
     KeAppendNumberToString(name, disk_num);
     KeLogPrintf("RAW : %s\n", name);

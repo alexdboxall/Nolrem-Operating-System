@@ -1,6 +1,7 @@
 #pragma once
 
 #include <obj.h>
+#include <arch.h>
 #include <mutex.h>
 
 struct sem;
@@ -19,6 +20,8 @@ struct sem;
 #define TF_DELAY_TERMINATE      (1 << 0)
 #define TF_MARKED_TERMINATION   (1 << 1)
 #define TF_ALLOW_KERNEL_FPU     (1 << 2)    /* see KeSetKernelFpuAllowed() */
+
+#define NUM_PF_PROGRESS_HASHES  8
 
 struct process;
 struct thread {
@@ -54,7 +57,9 @@ struct thread {
     uint32_t irq_disable_counter;
     uint64_t last_time_scheduled;
     int last_error;
-
+    uint16_t block_forbidden_depth;     /* if 0, we can block (i.e. discard) safely */ 
+                                        /* TODO: set this! (spinlocks, irqs? up/down)*/
+                                        /* TODO: set/initialise*/
     /*
      * A 'managed' kernel stack is one from KeAllocKernelStack(): its address range is all reserved, but only
      * [kstack_committed_low, top) has memory behind it. See KeEnsureKernelStack().
@@ -70,6 +75,12 @@ struct thread {
      */
     void* fpu_state;
     bool fpu_live;
+
+    uint64_t pf_progress_hashes[NUM_PF_PROGRESS_HASHES];     /* TODO: set/initialise*/
+    uint8_t prog_hash_next_idx;
+
+    uint8_t num_protected_addrs;                            /* TODO: set/initialise*/
+    size_t pf_discard_protected_addrs[ARCH_WORST_CASE_MAX_PAGES_TO_PROGRESS_INSTR];
 };
 
 struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), void* context, size_t kstack_size);
@@ -144,3 +155,6 @@ void KeEndDelayTermination(void);
 void KeCleanupTerminatedThread(struct thread* thr);
 
 int KeTerminateThread(struct thread* thr);
+
+bool KeIsPageThreadDiscardProtected(struct thread* thr, size_t addr);
+void KeAddToThreadDiscardProtection(struct thread* thr, size_t addr, bool special);

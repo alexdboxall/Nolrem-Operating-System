@@ -79,7 +79,7 @@ bool WmSysCheckRect(struct rect r) {
     return true;
 }
 
-int WmSysReadRect(size_t user_ptr, struct rect* out) {
+pageable int WmSysReadRect(size_t user_ptr, struct rect* out) {
     struct rect r;
     struct transfer tr = KeCreateTransferReadingFromUser((const void*) user_ptr, sizeof(struct rect), 0);
     int res = KePerformTransfer(&r, &tr, sizeof(struct rect));
@@ -94,7 +94,7 @@ int WmSysReadRect(size_t user_ptr, struct rect* out) {
     return 0;
 }
 
-int WmSysWriteRect(size_t user_ptr, struct rect rect) {
+pageable int WmSysWriteRect(size_t user_ptr, struct rect rect) {
     struct transfer tr = KeCreateTransferWritingToUser((void*) user_ptr, sizeof(struct rect), 0);
     int res = KePerformTransfer(&rect, &tr, sizeof(struct rect));
     if (res != 0) {

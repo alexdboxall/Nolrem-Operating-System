@@ -13,9 +13,13 @@ struct msgbox;
 #define AIO_OP_WRITE        1
 #define AIO_OP_TRUNCATE     2
 
+/* Allows the request to bypass memory allocation thresholds. */
+#define AIO_FLAG_ON_CRITICAL_PAGING_PATH    (1 << 0)
+
 struct aio {
     struct obj_header hdr;  // only needed for subIOs
     struct mutex mtx;   // starts acquired. disk releases when i/o is completed
+    int flags;
     void (*callback)(void*);
     void* callback_ctxt;
     struct transfer transfer;

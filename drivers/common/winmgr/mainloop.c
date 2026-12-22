@@ -323,7 +323,7 @@ indirect static void WmTestAppThread(void* context) {
 }
 
 /* Appends an unsigned number, in decimal, to the end of 'str' (which has room for 'max' bytes in all). */
-static void AppendNumber(char* str, size_t max, size_t value) {
+static pageable void AppendNumber(char* str, size_t max, size_t value) {
     size_t len = strlen(str);
     if (len < max) {
         FormatInt(str + len, max - len, value, 10);
@@ -335,7 +335,7 @@ static void AppendNumber(char* str, size_t max, size_t value) {
 #define GAUGE_W     100
 #define GAUGE_H     25
 
-indirect static int RamMonitorWindowProc(struct window* win, struct msg msg) {
+indirect static pageable int RamMonitorWindowProc(struct window* win, struct msg msg) {
     static uint64_t idle = 0;
     static uint64_t prev = 0;
     uint64_t now        = KeGetTimeSinceBoot();
@@ -501,12 +501,8 @@ static void WmBackgroundBootThread(void*) {
     }
 }
 
-indirect export _Noreturn void WmMainloop(void) {
-    KeSetThreadPriority(KeGetCurrentThread(), PRIORITY_MAX);
-
-    struct msg msg;
-    wm_mainloop_started = true;
-
+/* The windows that are there until there are real applications to make some. Only runs once, at the start. */
+static pageable no_inline void WmCreateTestWindows(void) {
     struct rect w1pos = (struct rect) {
         .x = 10, .y = 10, .w = 300, .h = 125 //75
     };
@@ -534,6 +530,15 @@ indirect export _Noreturn void WmMainloop(void) {
            The creation of the windows woke it, so it sends them their first WM_PAINT as soon as it starts. */
         KeCreateThread(KeGetKernelVas(), WmTestAppThread, test_app);
     }
+}
+
+indirect export _Noreturn void WmMainloop(void) {
+    KeSetThreadPriority(KeGetCurrentThread(), PRIORITY_MAX);
+
+    struct msg msg;
+    wm_mainloop_started = true;
+
+    WmCreateTestWindows();
 
     WmCallWinProc(WmGetDesktop(), (struct msg) {
         .type = WM_PAINT

@@ -274,10 +274,8 @@ static bool x86IsDynRelocSection(size_t mem, size_t size, const struct Elf32_Shd
  * but they are not for what is loaded.
  */
 static int x86ReadRelocations(size_t mem, size_t size, const struct module_segment* segs, int num_segs,
-                              struct module_reloc_entry** out_relocs, int* out_count) {
+                              struct module_reloc_builder* builder) {
     const struct Elf32_Ehdr* elf_header = (const struct Elf32_Ehdr*) mem;
-    *out_relocs = NULL;
-    *out_count = 0;
 
     if (elf_header->e_shnum == 0) {
         return 0;
@@ -317,14 +315,12 @@ static int x86ReadRelocations(size_t mem, size_t size, const struct module_segme
         return 0;
     }
 
-    struct module_reloc_entry* relocs = AllocHeap(total * sizeof(struct module_reloc_entry));
-    if (relocs == NULL) {
-        return ENOMEM;
+    int res = KeRelocBuilderReserve(builder, total);
+    if (res != 0) {
+        return res;
     }
 
     /* Pass 2: read them. */
-    int next = 0;
-    int res = 0;
     for (int i = 0; i < elf_header->e_shnum && res == 0; ++i) {
         const struct Elf32_Shdr* section = &sections[i];
         if (section->sh_type != SHT_REL || !x86IsDynRelocSection(mem, size, sections, shstrtab, section, ".rel.dyn")) {
@@ -341,7 +337,6 @@ static int x86ReadRelocations(size_t mem, size_t size, const struct module_segme
             uint8_t type = ELF32_R_TYPE(rels[r].r_info);
             uint32_t sym_index = ELF32_R_SYM(rels[r].r_info);
             if (type == R_386_NONE) {
-                --total;
                 continue;
             }
             if (type != R_386_32 && type != R_386_PC32 && type != R_386_RELATIVE) {
@@ -353,13 +348,9 @@ static int x86ReadRelocations(size_t mem, size_t size, const struct module_segme
                 break;
             }
 
-            struct module_reloc_entry* entry = &relocs[next];
-            entry->sym_name = MODSYMATOM_NONE;
-            entry->offset = rels[r].r_offset;
-            entry->mode = type;
-            entry->flags = 0;
-            entry->sym_value = 0;
-
+            /* What S is, and so which fixup it shares with the others like it. */
+            uint8_t flags = 0;
+            size_t value = 0;
             if (type != R_386_RELATIVE && sym_index != SHN_UNDEF) {
                 if (sym_index >= num_syms) {
                     res = ENOEXEC;
@@ -372,39 +363,32 @@ static int x86ReadRelocations(size_t mem, size_t size, const struct module_segme
                         res = ENOEXEC;
                         break;
                     }
-                    entry->sym_name = KeRefModuleSymbolNameAtom(name);
-                    if (entry->sym_name == MODSYMATOM_NONE) {
+                    modsymatom_t atom = KeRefModuleSymbolNameAtom(name);
+                    if (atom == MODSYMATOM_NONE) {
                         res = ENOMEM;
                         break;
                     }
-                    entry->flags = MODRELOC_IMPORT | (ELF32_ST_BIND(sym->st_info) == STB_WEAK ? MODRELOC_WEAK : 0);
+                    flags = MODRELOC_IMPORT | (ELF32_ST_BIND(sym->st_info) == STB_WEAK ? MODRELOC_WEAK : 0);
+                    value = atom;       /* (the builder has the reference now) */
                 } else if (sym->st_shndx == SHN_ABS) {
-                    entry->flags = MODRELOC_ABSOLUTE;
-                    entry->sym_value = sym->st_value;
+                    flags = MODRELOC_ABSOLUTE;
+                    value = sym->st_value;
                 } else {
-                    entry->flags = MODRELOC_LOCAL;
-                    entry->sym_value = sym->st_value;
+                    flags = MODRELOC_LOCAL;
+                    value = sym->st_value;
                 }
             }
-            ++next;
+            res = KeRelocBuilderAdd(builder, rels[r].r_offset, type, flags, value);
+            if (res != 0) {
+                break;
+            }
         }
     }
 
     if (res != 0) {
-        for (int i = 0; i < next; ++i) {
-            KeDerefModuleSymbolNameAtom(relocs[i].sym_name);
-        }
-        FreeHeap(relocs);
-        return res;
+        KeRelocBuilderAbort(builder);
     }
-    if (next == 0) {
-        FreeHeap(relocs);
-        return 0;
-    }
-    assert(next == total);
-    *out_relocs = relocs;
-    *out_count = next;
-    return 0;
+    return res;
 }
 
 static int x86ReadModuleInfoFromMapping(size_t mem, size_t size, struct module* mod) {
@@ -430,9 +414,12 @@ static int x86ReadModuleInfoFromMapping(size_t mem, size_t size, struct module* 
         return res;
     }
 
-    struct module_reloc_entry* relocs;
-    int num_relocs;
-    res = x86ReadRelocations(mem, size, segs, num_segs, &relocs, &num_relocs);
+    struct module_reloc_builder relocs;
+    KeRelocBuilderInit(&relocs, image_size);
+    res = x86ReadRelocations(mem, size, segs, num_segs, &relocs);
+    if (res == 0) {
+        res = KeRelocBuilderFinish(&relocs, mod);       /* (on failure, `mod` is as it was) */
+    }
     if (res != 0) {
         for (int i = 0; i < num_deps; ++i) {
             FreeHeap(deps[i].name);
@@ -449,8 +436,6 @@ static int x86ReadModuleInfoFromMapping(size_t mem, size_t size, struct module* 
     mod->dependencies = deps;
     mod->num_dependencies = num_deps;
     mod->module_name = name;
-    mod->relocs = relocs;
-    mod->num_relocs = num_relocs;
     return 0;
 }
 

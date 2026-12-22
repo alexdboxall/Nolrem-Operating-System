@@ -557,12 +557,14 @@ void KeSwitchToThread(struct thread* thr) {
      * `KeBeginNewThread` */
 }
 
+
 void KeBlockThread(void) {
     // Scheduler lock must already be held!
     struct thread* thr = KeGetCurrentThread();
     KeChargeQuanta(thr, 1, false);        /* so that a thread that blocks a lot does still lose quanta */
     thr->state = THREAD_STATE_BLOCKED;
     thr->block_return_val = 0;
+    thr->num_protected_addrs = 0;         /* clear discard protection */
     KeSchedule();
 }
 

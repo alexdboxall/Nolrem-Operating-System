@@ -68,6 +68,13 @@ void KeInitStackSmashProtector();
 #define pageable __attribute__((section(".pageable")))
 #define pageablerodata __attribute__((section(".pageablerodata")))
 
+/*
+ * Stops the compiler putting a function inside the one that calls it. -Os does that to a static function with one
+ * caller, and a 'pageable' function that has been moved into one that isn't is locked after all. So it goes with
+ * 'pageable' on a function that something locked calls.
+ */
+#define no_inline __attribute__((noinline))
+
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define ABS(a)    ((a) < 0 ? (-a) : (a))

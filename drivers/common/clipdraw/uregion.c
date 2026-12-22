@@ -41,7 +41,7 @@ pageable struct user_obj_ref* CdRegionToUserHandle(struct region rgn) {
 }
 
 // No transfer of ownership, nor changing of ref count happens
-struct region CdUserRegionToRegion(struct uregion* urgn) {
+pageable struct region CdUserRegionToRegion(struct uregion* urgn) {
     return urgn->rgn;
 }
     

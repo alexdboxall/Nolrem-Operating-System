@@ -11,7 +11,7 @@
 
 #define MAX_NESTED_WIN_DEPTH 6
 
-static struct spinlock winmgr_lock;
+static struct mutex winmgr_lock;
 static struct window* foreground_window = NULL;
 
 bool anything_happened = false;
@@ -141,12 +141,26 @@ pageable void WmInitWindowSubsystem(void) {
     KeRegisterObjectType(OBJ_WINDOW, WmCleanupWindow);
 }
 
+/*
+ * The window manager lock is a mutex, not a spinlock, so a thread that holds it can block, and can take a page fault
+ * (so the code that runs with it held can be 'pageable'). It can not be taken from an interrupt, nor from anywhere that
+ * has a spinlock (or interrupts off), and it is not recursive.
+ *
+ * It was a spinlock, and that deadlocked: a thread holding it that woke the window manager's thread (which has a higher
+ * priority) was switched out, and the window manager's thread then spun on the lock for good, as the holder could not run
+ * again. (WmNotifyDirty() wakes it, to say that the desktop needs painting.) A mutex makes the waiter sleep instead.
+ *
+ * It is a mutex that nothing owns, and there is no priority inheritance: a high priority thread that waits for it
+ * waits for as long as it takes whoever holds it to run.
+ */
 void WmLock(void) {
-    KeAcquireSpinlock(&winmgr_lock);
+    while (KeAcquireMutex(&winmgr_lock, TIMEOUT_INFINITE) != 0) {
+        /* Only fails if the wait was cancelled. Not holding the lock is not an option. */
+    }
 }
 
 void WmUnlock(void) {
-    KeReleaseSpinlock(&winmgr_lock);
+    KeReleaseMutex(&winmgr_lock);
 }
 
 static void WmAssertLocked(void) {
@@ -328,7 +342,7 @@ static struct region WmGetChildClipRegion(struct window* parent) {
 #define ADJUST_OUTER_TO_CLIENT  ( 1)
 
 /* Supply EITHER `win` or the pair `wc` and `style`. If win != NULL, wc and style ignored. */
-export int WmAdjustWindowRect(struct rect* rect, struct window* win, struct window_class* wc, int style, int mode) {
+export pageable int WmAdjustWindowRect(struct rect* rect, struct window* win, struct window_class* wc, int style, int mode) {
     if (rect == NULL) {
         return EINVAL;
     }
@@ -364,7 +378,7 @@ export int WmAdjustWindowRect(struct rect* rect, struct window* win, struct wind
  * WmCreateWindow (the parent already exists) and for WmChangePosition (a window
  * is updated before the recursion into its children).
  */
-static void WmSetInternalWindowBounds(struct window* win, struct rect local_r) {
+static pageable no_inline void WmSetInternalWindowBounds(struct window* win, struct rect local_r) {
     win->local_win_bound = local_r;
     win->local_client_bound = local_r;
     WmAdjustWindowRect(&win->local_client_bound, win, NULL, 0, ADJUST_OUTER_TO_CLIENT);
@@ -424,7 +438,7 @@ static void WmClipOurVisibility(struct window* win) {
     }
 }
 
-export void WmChangePosition(struct window* win, struct rect local_r, bool lock, bool clear_restore_pos) {
+export pageable void WmChangePosition(struct window* win, struct rect local_r, bool lock, bool clear_restore_pos) {
     if (lock) WmLock();
 
     anything_happened = true;
@@ -486,7 +500,7 @@ export int WmCallWinProc(struct window* win, struct msg msg) {
     return win->winclass->proc(win, msg);
 }
 
-export struct window* WmCreateWindow(struct app* app, struct window* parent, const char* classname, struct rect local_r, bool lock) {
+export pageable struct window* WmCreateWindow(struct app* app, struct window* parent, const char* classname, struct rect local_r, bool lock) {
     struct window_class* wc = WmOpenWindowClass(classname);
     if (wc == NULL) {
         return NULL;
@@ -656,7 +670,7 @@ extern void WmInitAppSubsystem();
 extern void WmInitWindowSubsystem();
 
 indirect export pageable void InitDriver(void) {
-    KeInitSpinlock(&winmgr_lock);
+    KeInitStaticMutex(&winmgr_lock);
 
     struct graphics_driver* kgfx = KeGetKernelGraphicsDriver();
     struct graphics_capabilities caps = kgfx->get_capabilities(kgfx);
@@ -686,7 +700,7 @@ export void WmEndPaint(struct window* win, struct dc* dc) {
     WmReturnDC(dc);
 }
 
-void WmSetManagedWindowText(struct window* win, const char* text, bool lock) {
+pageable no_inline void WmSetManagedWindowText(struct window* win, const char* text, bool lock) {
     if (lock) WmLock();
     if (win->managed_window_text != NULL) {
         FreeHeap(win->managed_window_text);
@@ -700,7 +714,7 @@ void WmSetManagedWindowText(struct window* win, const char* text, bool lock) {
 }
 
 /* TODO: remove the ability for it to do unbounded - let caller use WmGetManagedWindowTextLength */
-void WmGetManagedWindowText(struct window* win, char** ptr_to_out_buffer, size_t max, bool lock) {
+pageable no_inline void WmGetManagedWindowText(struct window* win, char** ptr_to_out_buffer, size_t max, bool lock) {
     if (ptr_to_out_buffer == NULL) {
         return;
     }
@@ -716,7 +730,7 @@ void WmGetManagedWindowText(struct window* win, char** ptr_to_out_buffer, size_t
     if (lock) WmUnlock();
 }
 
-size_t WmGetManagedWindowTextLength(struct window* win, bool lock) {
+pageable no_inline size_t WmGetManagedWindowTextLength(struct window* win, bool lock) {
     if (lock) WmLock();
     size_t retv = 0;
     if (win->managed_window_text != NULL) {
@@ -726,7 +740,7 @@ size_t WmGetManagedWindowTextLength(struct window* win, bool lock) {
     return retv;
 }
 
-size_t WmGetTextLength(struct window* win) {
+pageable size_t WmGetTextLength(struct window* win) {
     WmLock();
     bool remote = WmIsWindowRemote(win);
     if (remote) {
@@ -742,7 +756,7 @@ size_t WmGetTextLength(struct window* win) {
     }
 }
 
-int WmGetText(struct window* win, char* out_buffer, size_t max) {
+pageable int WmGetText(struct window* win, char* out_buffer, size_t max) {
     WmLock();
     bool remote = WmIsWindowRemote(win);
     if (remote) {

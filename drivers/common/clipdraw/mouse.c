@@ -10,6 +10,11 @@
 #include <string.h>
 #include <unaligned.h>
 
+/*
+ * Everything in this file has to stay locked (not 'pageable'). It is what WmHardError() draws the pointer with, when it
+ * is called from the page fault handler (so there may be no memory, or no disk, to read code from); it runs with
+ * video_lock held, which is a spinlock, so with interrupts off; and the mouse can be drawn from the mouse interrupt.
+ */
 struct spinlock video_lock;
 
 /* You could have your own ID types and use those, that's fine. 

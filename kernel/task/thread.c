@@ -167,7 +167,13 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
     
     thr->next_ready = NULL;
     thr->flags = 0;
-	thr->last_time_scheduled = 0;
+    thr->fpu_live = false;
+    thr->fpu_state = NULL;
+    /* clearing thr->pf_progress_hashes is done by memset above */
+    thr->num_protected_addrs = 0;
+    thr->block_forbidden_depth = 0; /* TODO: set to >1 ? e.g. like IRQ counter? */
+	thr->prog_hash_next_idx = 0;
+    thr->last_time_scheduled = 0;
     thr->next_waiting_timer = NULL;
     thr->next_waiting_sem = NULL;
     thr->waiting_sem_or_clot = NULL;
@@ -305,6 +311,38 @@ export uint64_t KeGetThreadInactivityTime(struct thread* thr) {
 	}
 	KeReleaseScheduler();
 	return time;
+}
+
+export bool KeIsPageThreadDiscardProtected(struct thread* thr, size_t addr) {
+    KeAcquireScheduler();
+    addr &= ~(PAGE_SIZE - 1);
+    bool retv = false;
+    for (int i = 0; i < thr->num_protected_addrs; ++i) {
+        if (thr->pf_discard_protected_addrs[i] == addr) {
+            retv = true;
+            break;
+        }
+    }
+    KeReleaseScheduler();
+    return retv;
+}
+
+void KeAddToThreadDiscardProtection(struct thread* thr, size_t addr, bool special) {
+    KeAcquireScheduler();
+    addr &= ~(PAGE_SIZE - 1);
+    if (thr->num_protected_addrs < (special 
+            ? ARCH_WORST_CASE_MAX_PAGES_TO_PROGRESS_INSTR 
+            : ARCH_NRML_CASE_MAX_PAGES_TO_PROGRESS_INSTR)
+    ) {
+        thr->pf_discard_protected_addrs[thr->num_protected_addrs++] = addr;
+    } else {
+        memmove(
+            thr->pf_discard_protected_addrs, 
+            thr->pf_discard_protected_addrs + 1, 
+            sizeof(thr->pf_discard_protected_addrs[0]) * (ARCH_WORST_CASE_MAX_PAGES_TO_PROGRESS_INSTR - 1));
+        thr->pf_discard_protected_addrs[thr->num_protected_addrs] = addr;
+    }
+    KeReleaseScheduler();
 }
 
 export int KeTerminateThread(struct thread* thr) {

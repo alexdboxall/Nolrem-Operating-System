@@ -6,12 +6,12 @@
 #include <errno.h>
 #include <CLIPDRAW/clipdraw_internal.h>
 
-export struct compat_bitmap* CdCreateCompatibleBitmapStretched(struct dc* dc, struct file* bmp, int w, int h) {
+export pageable struct compat_bitmap* CdCreateCompatibleBitmapStretched(struct dc* dc, struct file* bmp, int w, int h) {
     struct graphics_driver* drv = CdGetOutputDriver(dc);
     return drv->create_compatible_bitmap(drv, bmp, w, h);
 }
 
-export struct compat_bitmap* CdCreateCompatibleBitmap(struct dc* dc, struct file* bmp) {
+export pageable struct compat_bitmap* CdCreateCompatibleBitmap(struct dc* dc, struct file* bmp) {
     return CdCreateCompatibleBitmapStretched(dc, bmp, -1, -1);
 }
 
@@ -22,7 +22,7 @@ struct context {
     struct compat_bitmap* bmp;
 };
 
-indirect static int CdPaintBitmapPartialCallback(struct rect r, void* _ctxt, int rv, bool* cancel) {
+indirect static pageable int CdPaintBitmapPartialCallback(struct rect r, void* _ctxt, int rv, bool* cancel) {
     struct context* ctxt = _ctxt;
     struct rect src;
     

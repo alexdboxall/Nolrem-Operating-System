@@ -16,7 +16,7 @@ static _Atomic(struct font*) wm_system_font = NULL;
 static _Atomic(struct font*) wm_system_font_bold = NULL;
 
 
-static bool WmLoadStockFonts(void) {
+static pageable no_inline bool WmLoadStockFonts(void) {
     struct typeface* tf = CdOpenTypeface(SYSTEM_TYPEFACE_FILE);
     if (tf == NULL) {
         return false;

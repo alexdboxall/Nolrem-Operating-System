@@ -101,11 +101,11 @@ pageable void KeInitBootVideo(const struct kernel_boot_info* boot_info) {
     have_boot_mode = true;
 }
 
-export const char* KeGetBootGraphicsDriverName(void) {
+export pageable const char* KeGetBootGraphicsDriverName(void) {
     return graphics_driver;
 }
 
-export bool KeGetBootVideoMode(struct video_mode_info* out) {
+export pageable bool KeGetBootVideoMode(struct video_mode_info* out) {
     if (!have_boot_mode || out == NULL) {
         return false;
     }

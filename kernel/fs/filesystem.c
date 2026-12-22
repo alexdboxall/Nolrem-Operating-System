@@ -63,7 +63,7 @@ export pageable int KeRegisterFilesystem(char* fs_name, fs_mount_creator mount) 
     return 0;
 }
 
-export int KeMountFilesystemForDisk(struct file* partition) {
+export pageable int KeMountFilesystemForDisk(struct file* partition) {
     /* The lock is held while each mount creator reads the disk to see if it recognises it. */
     int lock_res = KeAcquireMutex(&fs_table_lock, TIMEOUT_DISK_OPERATION);
     if (lock_res != 0) {

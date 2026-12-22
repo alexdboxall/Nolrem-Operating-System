@@ -65,7 +65,7 @@ struct text_job {
 static inline int CdMin(int a, int b) { return a < b ? a : b; }
 static inline int CdMax(int a, int b) { return a > b ? a : b; }
 
-indirect static int CdCountRectsCallback(struct rect r, void* ctxt, int rv, bool* cancel) {
+indirect static pageable int CdCountRectsCallback(struct rect r, void* ctxt, int rv, bool* cancel) {
     (void) r;
     int* count = ctxt;
     *count += 1;
@@ -74,7 +74,7 @@ indirect static int CdCountRectsCallback(struct rect r, void* ctxt, int rv, bool
 }
 
 /* Sets the bits of `mask` for the part of this rectangle that is in the current window. */
-indirect static int CdTextMaskCallback(struct rect r, void* ctxt, int rv, bool* cancel) {
+indirect static pageable int CdTextMaskCallback(struct rect r, void* ctxt, int rv, bool* cancel) {
     struct text_job* j = ctxt;
     int band_end = j->band_y + j->nb;
 
@@ -107,7 +107,7 @@ indirect static int CdTextMaskCallback(struct rect r, void* ctxt, int rv, bool* 
 }
 
 /* Sends the current window to the driver (if it has anything in it), and closes it. */
-static void CdTextFlushWindow(struct text_job* j) {
+static pageable void CdTextFlushWindow(struct text_job* j) {
     if (!j->have_window) {
         return;
     }
@@ -140,7 +140,7 @@ static void CdTextFlushWindow(struct text_job* j) {
 }
 
 /* Opens a window whose left edge is at device column `x` (which must be inside the clip). */
-static void CdTextStartWindow(struct text_job* j, int x) {
+static pageable void CdTextStartWindow(struct text_job* j, int x) {
     int ns = TEXT_BUF_BYTES / j->nb;
     int needed = (j->cx1 - x + 7) >> 3;         /* no point being wider than what's left to draw */
     if (ns > needed) {
@@ -157,7 +157,7 @@ static void CdTextStartWindow(struct text_job* j, int x) {
  * ORs the part of a glyph that falls in the current window and band into it. `gx` is the glyph's left edge on the
  * screen and `first_row` is the row of the glyph that the band starts at.
  */
-static int CdTextBlitGlyph(struct text_job* j, const struct glyph_data* gd, int gx, int first_row) {
+static pageable int CdTextBlitGlyph(struct text_job* j, const struct glyph_data* gd, int gx, int first_row) {
     uint8_t rows[TEXT_MAX_BAND_ROWS];
     int strips = (gd->width_px + 7) >> 3;
     int window_w = j->ns * 8;
@@ -214,7 +214,7 @@ struct text_pos {
  * finishes) have to be drawn again at the start of the next window. `carry` is where to pick the layout back up
  * for that: just before the first glyph to go over the end of the window.
  */
-static int CdTextDrawBand(struct text_job* j, const char* str, int bx, int by, int taken, int flags, 
+static pageable int CdTextDrawBand(struct text_job* j, const char* str, int bx, int by, int taken, int flags, 
     int spacing) {
 
     bool use_utf8 = !(flags & TEXTLINEOUT_LATIN1);
@@ -308,7 +308,7 @@ static int CdTextDrawBand(struct text_job* j, const char* str, int bx, int by, i
 }
 
 /* TEXTLINEOUT_PAINTBG: `area` (logical coordinates) is painted with the DC's brush first. */
-static int CdPaintTextBackground(struct dc* dc, struct region area) {
+static pageable int CdPaintTextBackground(struct dc* dc, struct region area) {
     struct brush* brush = CdGetGraphicsObject(dc, OBJ_BRUSH);
     int retv = CdPaintRegionWithBrush(dc, area, brush);
     KeDerefObject(brush);
@@ -330,7 +330,7 @@ static int CdPaintTextBackground(struct dc* dc, struct region area) {
  *
  * Glyph bitmaps start at the top of the line's box (the same place `bounds_out->y` is).
  */
-export int CdDrawTextLine(struct dc* dc, struct font* fn, const char* str, struct point pt, int max_width,
+export pageable int CdDrawTextLine(struct dc* dc, struct font* fn, const char* str, struct point pt, int max_width,
     struct region clip, colour_t text_colour, int flags, int* chars_drawn, int interchar_spacing_addon) {
 
     KeEnsureKernelStack(2048);

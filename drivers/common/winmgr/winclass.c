@@ -10,7 +10,16 @@
 static struct spinlock winclass_lock;
 static struct window_class* classes;
 
-export struct window_class* WmCreateWindowClassEx(
+/* Holds a spinlock, so this can't be pageable (the lock has interrupts off), which is why it is not part of the function
+ * that calls it, which is. no_inline keeps the compiler from putting it back. */
+static no_inline void WmLinkWindowClass(struct window_class* wc) {
+    KeAcquireSpinlock(&winclass_lock);
+    wc->next = classes;
+    classes = wc;
+    KeReleaseSpinlock(&winclass_lock);
+}
+
+export pageable struct window_class* WmCreateWindowClassEx(
     const char* name, 
     struct window_class* parent,
     int extra_ptrs,
@@ -58,15 +67,12 @@ export struct window_class* WmCreateWindowClassEx(
     wc->cursor = cursor;
     wc->flags = flags;
     
-    KeAcquireSpinlock(&winclass_lock);
-    wc->next = classes;
-    classes = wc;
-    KeReleaseSpinlock(&winclass_lock);
+    WmLinkWindowClass(wc);
 
     return wc;
 }
 
-export struct window_class* WmCreateWindowClass(const char* name, winproc_t proc, int flags) {
+export pageable struct window_class* WmCreateWindowClass(const char* name, winproc_t proc, int flags) {
     return WmCreateWindowClassEx(name, NULL, 0, NULL, NULL, proc, flags, NULL);
 }
 

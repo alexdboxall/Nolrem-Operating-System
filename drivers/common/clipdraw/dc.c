@@ -37,7 +37,7 @@ void CdMapDCCoordinates(struct dc* dc, int* x1, int* y1, int* x2, int* y2) {
 }
 
 
-void CdLogicalToDevice(struct dc* dc, int* x, int* y) {
+pageable void CdLogicalToDevice(struct dc* dc, int* x, int* y) {
     int dummy = 0;
     CdMapDCCoordinates(dc, x, y, &dummy, &dummy);
 }
@@ -142,7 +142,7 @@ pageable void CdInitDcSubsystem(void) {
     KeRegisterObjectType(OBJ_DC, CdCleanupDc);
 }
 
-export struct dc* CdCreateDc(void) {
+export pageable struct dc* CdCreateDc(void) {
     struct dc* dc = AllocHeap(sizeof(struct dc));
     if (dc == NULL) {
         return NULL;

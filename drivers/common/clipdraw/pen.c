@@ -61,7 +61,7 @@ export pageable struct pen* CdCreatePatternedPen(colour_t colour, int thickness,
     return pen;
 }
 
-export struct pen* CdCreateSolidPen(colour_t colour, int thickness) {
+export pageable struct pen* CdCreateSolidPen(colour_t colour, int thickness) {
     return CdCreatePatternedPen(colour, thickness, PEN_PATTERN_SOLID);
 }
 
@@ -195,7 +195,7 @@ export struct pen* CdGetStockPen(int type) {
     }
 }
 
-export struct user_obj_ref* CdGetStockPenHandle(int type) {
+export pageable struct user_obj_ref* CdGetStockPenHandle(int type) {
     if (type >= 0 && type < _NUM_STOCK_PENS) {
         return stock_pen_handles[type];
     } else {
@@ -212,7 +212,7 @@ export pageable struct user_obj_ref* CdFindStockPenHandle(struct pen* pen) {
     return NULL;
 }
 
-export bool CdIsStockPen(struct pen* pen) {
+export pageable bool CdIsStockPen(struct pen* pen) {
     for (int i = 0; i < _NUM_STOCK_PENS; ++i) {
         if (stock_pens[i] == pen) {
             return true;

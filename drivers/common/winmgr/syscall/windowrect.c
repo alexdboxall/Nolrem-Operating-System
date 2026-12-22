@@ -20,7 +20,7 @@ indirect pageable size_t SysSetWindowRect(size_t handle, size_t rect_ptr, size_t
     return 0;
 }
 
-indirect size_t SysGetWindowRect(size_t rect_ptr, size_t handle, size_t, size_t) {
+indirect pageable size_t SysGetWindowRect(size_t rect_ptr, size_t handle, size_t, size_t) {
     struct window* win = WmSysWindow(handle, NULL);
     if (win == NULL) {
         return EINVAL;
@@ -32,7 +32,7 @@ indirect size_t SysGetWindowRect(size_t rect_ptr, size_t handle, size_t, size_t)
     return WmSysWriteRect(rect_ptr, rect);
 }
 
-indirect size_t SysGetWindowClientRect(size_t rect_ptr, size_t handle, size_t, size_t) {
+indirect pageable size_t SysGetWindowClientRect(size_t rect_ptr, size_t handle, size_t, size_t) {
     struct window* win = WmSysWindow(handle, NULL);
     if (win == NULL) {
         return EINVAL;

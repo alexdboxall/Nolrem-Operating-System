@@ -37,6 +37,8 @@ void ArchInit2(void);   // after VFS, VMM, scheduler, etc. active
 //      #define ARCH_KRNL_FRAME_TABLE_LIMIT
 //      #define ARCH_KRNL_PHYSICAL_BASE
 //      #define ARCH_MAX_CPUS
+//      #define ARCH_WORST_CASE_MAX_PAGES_TO_PROGRESS_INSTR
+//      #define ARCH_NRML_CASE_MAX_PAGES_TO_PROGRESS_INSTR
 //      typedef ... platform_cpu_data_t 
 /*
 * Non-inclusive of ARCH_USER_AREA_LIMIT
@@ -239,7 +241,8 @@ int ArchLoadSymbols(struct file* file, struct cpz_image* cpz, bool use_hash, str
 
 /*
  * Reads everything else about a module that a file has: what is to be loaded of it (`segments`, `image_size`), 
- * what has to be relocated (`relocs`, in the order they are in the file), what it needs (`dependencies`) and 
+ * what has to be relocated (`relocs`, `fixups` and `page_relocs`, which are made with the module_reloc_builder of
+ * module.h: see KeRelocBuilderAdd()), what it needs (`dependencies`) and 
  * what it calls itself, if it says (`module_name`, which is left NULL otherwise). `mod` has to be empty. 
  * Everything is filled in or, on failure, left empty. The names are given as they are in the file.
  *

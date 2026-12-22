@@ -205,7 +205,7 @@ int   VmmDefaultReload(size_t frame, struct virt_loader* vr, struct page_origin*
 void* VmmMapFrame(size_t frame);        /* temporary kernel mapping, NULL on failure */
 void  VmmUnmapFrame(void* virt);
 
-void KeHandlePageFault(size_t virt, int reason);
+void KeHandlePageFault(size_t virt, int reason, uint64_t progress_hash);
 struct vas* KeGetKernelVas(void);
 struct vas* KeGetCurrentVas(void); 
 

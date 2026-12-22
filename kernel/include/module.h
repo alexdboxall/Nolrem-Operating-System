@@ -83,6 +83,10 @@ struct module_sym_entry {
 #define MODRELOC_WEAK       8   // an import that is allowed to not be there, in which case S is 0
                                 // (with none of these, there is no symbol, and S is 0)
 
+/*
+ * One relocation, in full. It is what KeApplyRelocation() takes, and is not how a module keeps them (there are a
+ * lot of them, and they are very much alike): see `module_fixup` and `module_reloc`.
+ */
 struct module_reloc_entry {
     modsymatom_t sym_name;      // for MODRELOC_IMPORT
     size_t offset;              // from the start of the module (so from `reloc_base`) to what is to be patched
@@ -90,6 +94,64 @@ struct module_reloc_entry {
     uint8_t flags;              // MODRELOC_...
     size_t sym_value;           // for MODRELOC_LOCAL and MODRELOC_ABSOLUTE
 };
+
+/*
+ * What a module keeps for its relocations. Most of them are one of a few dozen sorts (a call to the same function of
+ * the kernel from all over the module, or `B + A` for every pointer in a table), so what is the same about them is
+ * kept once, in a `module_fixup`, and each relocation is only where it is and which of those it is:
+ *
+ *   `fixups`     one for each different (mode, flags, value). At most MODULE_MAX_FIXUPS.
+ *   `relocs`     4 bytes each. In the order of where they are, so by page of the image and then by `page_offset`.
+ *   `page_relocs` for each page of the image, the first of `relocs` that starts on it, and (at the end) `num_relocs`.
+ *                So the relocations of a page are found without a search, which is what the page loader wants.
+ *
+ * An instance has one S for each fixup (`fixup_values`), rather than one for each relocation.
+ */
+#define MODULE_MAX_FIXUPS   0xFFFF
+
+struct module_fixup {
+    size_t value;               // for MODRELOC_IMPORT the atom of the symbol, else `sym_value` of MODRELOC_LOCAL and MODRELOC_ABSOLUTE
+    uint8_t mode;               // how S is used: architecture specific (see ArchComputeRelocation())
+    uint8_t flags;              // MODRELOC_...
+};
+
+struct module_reloc {
+    uint16_t page_offset;       // from the start of the page of the image that it starts on
+    uint16_t fixup;             // index in `fixups`
+};
+
+/*
+ * How ArchLoadModuleInfo() makes them: KeRelocBuilderInit(), then KeRelocBuilderAdd() for each (in any order), and
+ * then KeRelocBuilderFinish() to put them in the module, or KeRelocBuilderAbort() to give up. Nothing is changed in the
+ * module until Finish(). `image_size` is of the module, which is where they have to be.
+ */
+struct module_reloc_builder {
+    struct module_reloc_raw* raw;
+    int count;
+    int capacity;
+    struct module_fixup* fixups;
+    int num_fixups;
+    int fixups_capacity;
+    int last_fixup;                 // the one that was used last
+    size_t image_size;
+};
+
+struct module;
+
+void KeRelocBuilderInit(struct module_reloc_builder* b, size_t image_size);
+
+/* Makes room for `count` relocations (all that will be added). ENOMEM. */
+int KeRelocBuilderReserve(struct module_reloc_builder* b, int count);
+
+/*
+ * Adds one. For MODRELOC_IMPORT `value` is the atom of the symbol, which this takes the caller's reference on (also
+ * when it fails). Returns 0, ENOMEM, or ENOEXEC (too many different ones, or not in the image, or no room reserved).
+ */
+int KeRelocBuilderAdd(struct module_reloc_builder* b, size_t offset, uint8_t mode, uint8_t flags, size_t value);
+
+/* Puts them in `mod` (`relocs`, `num_relocs`, `fixups`, ...). On failure the builder is given up, and `mod` is as it was. */
+int KeRelocBuilderFinish(struct module_reloc_builder* b, struct module* mod);
+void KeRelocBuilderAbort(struct module_reloc_builder* b);
 
 /*
  * A part of the module that is loaded into memory. Starts at `vaddr` from the start of the module (which doesn't
@@ -120,9 +182,13 @@ struct module {
     int num_dependencies;
     int num_symbols;
     int num_relocs;
+    int num_fixups;
     struct module_deps* dependencies;
     struct module_sym_entry* symbols;       // sorted by `sym_name`
-    struct module_reloc_entry* relocs;      // sorted by `offset`; each is within a segment
+    struct module_fixup* fixups;            // see module_fixup
+    struct module_reloc* relocs;            // in the order of where they are (each is within a segment)
+    uint32_t* page_relocs;                  // the first of `relocs` on each page of the image, and `num_relocs`: one more
+                                            // than there are pages. NULL if there are no relocations.
     int num_segments;
     struct module_segment* segments;        // sorted by `vaddr`
 
@@ -157,7 +223,7 @@ struct module_instance {
     struct module* mod;                     // holds a reference
     size_t reloc_base;
     struct module_instance** open_deps;     // `mod->num_dependencies` of them, each a reference
-    size_t* reloc_values;                   // S for each of `mod->relocs`, worked out when the instance is made
+    size_t* fixup_values;                   // S for each of `mod->fixups`, worked out when the instance is made
     struct page_origin*** seg_origins;      // for each segment, the pages of it that are the same in every
                                             // address space (those that are read only), or NULL
 

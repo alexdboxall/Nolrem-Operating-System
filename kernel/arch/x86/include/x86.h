@@ -222,3 +222,5 @@ void x86InitAvx(void);
 uint64_t x86GetXcr0(void);
 void x86XSave(void* area, uint32_t mask_low, uint32_t mask_high);
 void x86XRstor(void* area, uint32_t mask_low, uint32_t mask_high);
+
+uint64_t x86GetPageFaultProgressHash(struct x86_regs* r, size_t cr2);

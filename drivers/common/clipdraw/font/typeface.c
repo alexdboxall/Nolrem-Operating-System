@@ -195,7 +195,7 @@ export pageable bool CdCheckTypefaceForStyle(struct typeface* tf, font_style_id 
     return closest != INVALID_FONT_STYLE && closest == style;
 }
 
-static uint32_t CdReadAndAdvanceCodePointSize(struct font* fn) {
+static pageable uint32_t CdReadAndAdvanceCodePointSize(struct font* fn) {
     if (fn->codepoint_size == FNT_CODEPOINT_SIZE_8) {
         return KeOmfRead8AndAdvance(&fn->tf->omf);
     } else if (fn->codepoint_size == FNT_CODEPOINT_SIZE_16) {
@@ -206,7 +206,7 @@ static uint32_t CdReadAndAdvanceCodePointSize(struct font* fn) {
 }
 
 /* Same width as CdReadAndAdvanceCodePointSize, but sign-extended. */
-static int32_t CdReadAndAdvanceSignedCodePointSize(struct font* fn) {
+static pageable int32_t CdReadAndAdvanceSignedCodePointSize(struct font* fn) {
     if (fn->codepoint_size == FNT_CODEPOINT_SIZE_8) {
         return (int8_t)KeOmfRead8AndAdvance(&fn->tf->omf);
     } else if (fn->codepoint_size == FNT_CODEPOINT_SIZE_16) {
@@ -216,7 +216,7 @@ static int32_t CdReadAndAdvanceSignedCodePointSize(struct font* fn) {
     }
 }
 
-static uint32_t CdGetCodePointSizeInBytes(struct font* fn) {
+static pageable uint32_t CdGetCodePointSizeInBytes(struct font* fn) {
     if (fn->codepoint_size == FNT_CODEPOINT_SIZE_8) {
         return 1;
     } else if (fn->codepoint_size == FNT_CODEPOINT_SIZE_16) {
@@ -228,7 +228,7 @@ static uint32_t CdGetCodePointSizeInBytes(struct font* fn) {
 
 /* Maps a code point to an index into the glyph table, or BAD_GLYPH_CHAR if the
  * font has no glyph for it. */
-static uint32_t CdGetGlyphIndex(struct font* fn, uint32_t c) {
+static pageable uint32_t CdGetGlyphIndex(struct font* fn, uint32_t c) {
     if (c < fn->min_char) {
         return BAD_GLYPH_CHAR;
     }
@@ -269,7 +269,7 @@ static uint32_t CdGetGlyphIndex(struct font* fn, uint32_t c) {
     return c;
 }
 
-static bool CdAdvanceToGlyphData(struct font* fn, uint32_t c) {
+static pageable bool CdAdvanceToGlyphData(struct font* fn, uint32_t c) {
     uint32_t index = CdGetGlyphIndex(fn, c);
     if (index == BAD_GLYPH_CHAR) {
         return false;
@@ -360,33 +360,33 @@ export pageable uint8_t* CdScaleGlyphData(uint8_t* glyph, int old_w, int old_h, 
     return new_glyph;
 }
 
-export struct font_metrics CdGetTypefaceMetrics(struct font* fn) {
+export pageable struct font_metrics CdGetTypefaceMetrics(struct font* fn) {
     struct font_metrics retv;
     retv.lineheight_px = fn->lineheight_px;
     retv.ascend_px = fn->ascend_px;
     return retv;
 }
 
-static bool CdIsNeedingBoldEmulation(struct font* fn) {
+static pageable bool CdIsNeedingBoldEmulation(struct font* fn) {
     return IsFontStyleBold(fn->requested_style) && !IsFontStyleBold(fn->underlying_style);
 }
 
-static bool CdIsNeedingItalicEmulation(struct font* fn) {
+static pageable bool CdIsNeedingItalicEmulation(struct font* fn) {
     return IsFontStyleItalic(fn->requested_style) && !IsFontStyleItalic(fn->underlying_style);
 }
 
 /* How far right row `row` (0 is the top of the bitmap) of a faked italic glyph is moved. */
-static int CdItalicShift(struct font* fn, int row) {
+static pageable int CdItalicShift(struct font* fn, int row) {
     return row < (int) fn->ascend_px ? ((int) fn->ascend_px - 1 - row) >> 2 : 0;
 }
 
 /* The most any row is moved: how many pixels wider a faked italic glyph is. */
-static int CdItalicExtraWidth(struct font* fn) {
+static pageable int CdItalicExtraWidth(struct font* fn) {
     return CdItalicShift(fn, 0);
 }
 
 /* Reads rows of a strip exactly as the file has them. */
-static int CdReadGlyphRowsFromFile(struct font* fn, const struct glyph_data* data, int strip, int first_row, 
+static pageable int CdReadGlyphRowsFromFile(struct font* fn, const struct glyph_data* data, int strip, int first_row, 
     int num_rows, uint8_t* out) {
     KeOmfJump(&fn->tf->omf, data->absolute_offset_to_bitmap + (uint32_t) strip * data->height_px + first_row);
     if (fn->tf->omf.error) {
@@ -402,7 +402,7 @@ static int CdReadGlyphRowsFromFile(struct font* fn, const struct glyph_data* dat
  * blank. Only for when bold and/or italic is faked, as it also hides whatever the file keeps past the right edge
  * of the glyph (italic would shear that into view).
  */
-static int CdReadStyledStripRows(struct font* fn, const struct glyph_data* data, int width, int strip, 
+static pageable int CdReadStyledStripRows(struct font* fn, const struct glyph_data* data, int width, int strip, 
     int first_row, int num_rows, uint8_t* out) {
 
     bool bold = CdIsNeedingBoldEmulation(fn);
@@ -462,7 +462,7 @@ static int CdReadStyledStripRows(struct font* fn, const struct glyph_data* data,
  * `data` must be what CdGetGlyphUnderlyingData gave for the glyph, as it says how wide the (maybe faked bold
  * and italic) glyph is.
  */
-export int CdCopyOutGlyphRows(struct font* fn, const struct glyph_data* data, int strip, int first_row, int num_rows, uint8_t* out) {
+export pageable int CdCopyOutGlyphRows(struct font* fn, const struct glyph_data* data, int strip, int first_row, int num_rows, uint8_t* out) {
     if (fn == NULL || data == NULL || out == NULL) {
         return EINVAL;
     }
@@ -526,7 +526,7 @@ export int CdCopyOutGlyphRows(struct font* fn, const struct glyph_data* data, in
     return 0;
 }
 
-export struct glyph_data CdGetGlyphUnderlyingData(struct font* fn, uint32_t c) {
+export pageable struct glyph_data CdGetGlyphUnderlyingData(struct font* fn, uint32_t c) {
     struct glyph_data data;
     data.width_px = 0;
     data.height_px = 0;
@@ -577,7 +577,7 @@ export struct glyph_data CdGetGlyphUnderlyingData(struct font* fn, uint32_t c) {
  * points). The table is: u32 num_pairs, then num_pairs sorted entries of
  * (left, right, amount), each field codepoint_size wide, amount signed.
  * Returns 0 for "no kerning", which is also what any file error gives. */
-static int32_t CdLookupKernByGlyphIndex(struct font* fn, uint32_t left, uint32_t right) {
+static pageable int32_t CdLookupKernByGlyphIndex(struct font* fn, uint32_t left, uint32_t right) {
     struct open_mapped_file* omf = &fn->tf->omf;
 
     const uint64_t entry_size = (uint64_t)CdGetCodePointSizeInBytes(fn) * 3;
@@ -659,7 +659,7 @@ export pageable int CdGetKern(struct font* fn, uint32_t left, uint32_t right) {
  * 
  * `*chars_drawn` is the number of characters (not bytes) that fit.
  */
-export int CdGetTextLineBounds(struct font* fn, const char* str, struct point pt, int max_width, struct rect* bounds_out, int flags, int* chars_drawn, int interchar_spacing_addon) {
+export pageable int CdGetTextLineBounds(struct font* fn, const char* str, struct point pt, int max_width, struct rect* bounds_out, int flags, int* chars_drawn, int interchar_spacing_addon) {
     if (fn == NULL) return EINVAL;
     if (bounds_out == NULL) return EINVAL;
     int dummy;

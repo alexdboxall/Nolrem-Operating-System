@@ -33,6 +33,18 @@
 
 #define MODULE_MAX_DEPENDENCY_DEPTH     16
 
+#ifndef no_inline
+#define no_inline __attribute__((noinline))
+#endif
+
+/*
+ * What is 'pageable' here is the loading and unloading of modules: it runs in an ordinary thread, with no lock held,
+ * and is wanted once per module. What is not, is either on the path of a page fault (KeRelocatableReload() and what
+ * it uses: a fault can't wait for code that is itself not there), is called from a cleanup function (which can be
+ * called from anywhere), or holds `modlock`. That is a spinlock, so nothing that runs while it is held can fault.
+ * Those are kept as functions of their own (no_inline) so that they stay out of the pageable ones that call them.
+ */
+
 static struct module* module_list_head;
 static struct spinlock modlock;
 
@@ -56,8 +68,10 @@ indirect static void KeCleanupModule(void* _mod) {
     for (int i = 0; i < mod->num_symbols; ++i) {
         KeDerefModuleSymbolNameAtom(mod->symbols[i].sym_name);
     }
-    for (int i = 0; i < mod->num_relocs; ++i) {
-        KeDerefModuleSymbolNameAtom(mod->relocs[i].sym_name);
+    for (int i = 0; i < mod->num_fixups; ++i) {
+        if (mod->fixups[i].flags & MODRELOC_IMPORT) {
+            KeDerefModuleSymbolNameAtom((modsymatom_t) mod->fixups[i].value);
+        }
     }
     for (int i = 0; i < mod->num_dependencies; ++i) {
         FreeHeap(mod->dependencies[i].name);
@@ -65,6 +79,8 @@ indirect static void KeCleanupModule(void* _mod) {
     if (mod->symbols != NULL)       FreeHeap(mod->symbols);
     if (mod->indirect_entries != NULL) FreeHeap(mod->indirect_entries);
     if (mod->relocs != NULL)        FreeHeap(mod->relocs);
+    if (mod->page_relocs != NULL)   FreeHeap(mod->page_relocs);
+    if (mod->fixups != NULL)        FreeHeap(mod->fixups);
     if (mod->segments != NULL)      FreeHeap(mod->segments);
     if (mod->dependencies != NULL)  FreeHeap(mod->dependencies);
     if (mod->cpz != NULL)           KeDerefObject(mod->cpz);        /* (it has its own reference on the file) */
@@ -103,8 +119,8 @@ indirect static void KeCleanupModuleInstance(void* _inst) {
         }
         FreeHeap(inst->seg_origins);
     }
-    if (inst->reloc_values != NULL) {
-        FreeHeap(inst->reloc_values);
+    if (inst->fixup_values != NULL) {
+        FreeHeap(inst->fixup_values);
     }
     KeDerefObject(inst->mod);
     FreeHeap(inst);
@@ -120,7 +136,7 @@ pageable void KeInitModule(void) {
 /* ---- Symbols ----------------------------------------------------------------- */
 
 /* Sorts by atom (a shell sort: no recursion, no allocation, and the tables can be a few thousand long). */
-static void KeSortModuleSymbols(struct module_sym_entry* syms, int count) {
+static pageable void KeSortModuleSymbols(struct module_sym_entry* syms, int count) {
     for (int gap = count / 2; gap > 0; gap /= 2) {
         for (int i = gap; i < count; ++i) {
             struct module_sym_entry tmp = syms[i];
@@ -175,6 +191,160 @@ export size_t KeResolveSymbol(struct module_instance* user_of_symbol, const char
     return KeResolveSymbolAtom(user_of_symbol, KeFindModuleSymbolNameAtom(sym_name));
 }
 
+/* ---- Making a module's relocations ---------------------------------------------------- */
+
+/* A relocation as it is added, before they are in order and in pages. */
+struct module_reloc_raw {
+    size_t offset;
+    uint16_t fixup;
+};
+
+pageable void KeRelocBuilderInit(struct module_reloc_builder* b, size_t image_size) {
+    memset(b, 0, sizeof(*b));
+    b->image_size = image_size;
+}
+
+pageable int KeRelocBuilderReserve(struct module_reloc_builder* b, int count) {
+    if (count <= 0) {
+        return 0;
+    }
+    b->raw = AllocHeap((size_t) count * sizeof(struct module_reloc_raw));
+    if (b->raw == NULL) {
+        return ENOMEM;
+    }
+    b->capacity = count;
+    return 0;
+}
+
+pageable int KeRelocBuilderAdd(struct module_reloc_builder* b, size_t offset, uint8_t mode, uint8_t flags, size_t value) {
+    int res = 0;
+    int index = -1;
+    if (b->count >= b->capacity || offset >= b->image_size) {
+        res = ENOEXEC;
+    }
+
+    if (res == 0) {
+        /* Most are the same as the one before, or one of the first few. */
+        if (b->num_fixups > 0 && b->fixups[b->last_fixup].value == value && b->fixups[b->last_fixup].mode == mode
+                && b->fixups[b->last_fixup].flags == flags) {
+            index = b->last_fixup;
+        }
+        for (int i = 0; i < b->num_fixups && index < 0; ++i) {
+            if (b->fixups[i].value == value && b->fixups[i].mode == mode && b->fixups[i].flags == flags) {
+                index = i;
+            }
+        }
+    }
+
+    if (res == 0 && index < 0) {
+        if (b->num_fixups >= MODULE_MAX_FIXUPS) {
+            res = ENOEXEC;
+        } else if (b->num_fixups == b->fixups_capacity) {
+            int new_capacity = b->fixups_capacity == 0 ? 32 : b->fixups_capacity * 2;
+            struct module_fixup* bigger = AllocHeap((size_t) new_capacity * sizeof(struct module_fixup));
+            if (bigger == NULL) {
+                res = ENOMEM;
+            } else {
+                if (b->fixups != NULL) {
+                    memcpy(bigger, b->fixups, (size_t) b->num_fixups * sizeof(struct module_fixup));
+                    FreeHeap(b->fixups);
+                }
+                b->fixups = bigger;
+                b->fixups_capacity = new_capacity;
+            }
+        }
+        if (res == 0) {
+            index = b->num_fixups++;
+            b->fixups[index] = (struct module_fixup) { .value = value, .mode = mode, .flags = flags };
+            /* The fixup is the one that has the caller's reference on the atom now. */
+            b->raw[b->count++] = (struct module_reloc_raw) { .offset = offset, .fixup = (uint16_t) index };
+            b->last_fixup = index;
+            return 0;
+        }
+    }
+
+    if (res == 0) {
+        /* One that is already there has its reference, so this one's is not needed. */
+        b->raw[b->count++] = (struct module_reloc_raw) { .offset = offset, .fixup = (uint16_t) index };
+        b->last_fixup = index;
+    }
+    if ((flags & MODRELOC_IMPORT) && (res != 0 || index >= 0)) {
+        KeDerefModuleSymbolNameAtom((modsymatom_t) value);
+    }
+    return res;
+}
+
+pageable void KeRelocBuilderAbort(struct module_reloc_builder* b) {
+    for (int i = 0; i < b->num_fixups; ++i) {
+        if (b->fixups[i].flags & MODRELOC_IMPORT) {
+            KeDerefModuleSymbolNameAtom((modsymatom_t) b->fixups[i].value);
+        }
+    }
+    if (b->raw != NULL)     FreeHeap(b->raw);
+    if (b->fixups != NULL)  FreeHeap(b->fixups);
+    memset(b, 0, sizeof(*b));
+}
+
+/* Sorts by where they are, which is what the pages need. (A shell sort: no recursion, no allocation.) */
+static pageable void KeSortRawRelocations(struct module_reloc_raw* raw, int count) {
+    for (int gap = count / 2; gap > 0; gap /= 2) {
+        for (int i = gap; i < count; ++i) {
+            struct module_reloc_raw tmp = raw[i];
+            int j = i;
+            while (j >= gap && raw[j - gap].offset > tmp.offset) {
+                raw[j] = raw[j - gap];
+                j -= gap;
+            }
+            raw[j] = tmp;
+        }
+    }
+}
+
+pageable int KeRelocBuilderFinish(struct module_reloc_builder* b, struct module* mod) {
+    if (b->count == 0) {
+        KeRelocBuilderAbort(b);         /* (nothing is held but the room) */
+        return 0;
+    }
+
+    size_t pages = (b->image_size + PAGE_SIZE - 1) / PAGE_SIZE;
+    struct module_reloc* relocs = AllocHeap((size_t) b->count * sizeof(struct module_reloc));
+    uint32_t* page_relocs = AllocHeap((pages + 1) * sizeof(uint32_t));
+    struct module_fixup* fixups = AllocHeap((size_t) b->num_fixups * sizeof(struct module_fixup));
+    if (relocs == NULL || page_relocs == NULL || fixups == NULL) {
+        if (relocs != NULL)         FreeHeap(relocs);
+        if (page_relocs != NULL)    FreeHeap(page_relocs);
+        if (fixups != NULL)         FreeHeap(fixups);
+        KeRelocBuilderAbort(b);
+        return ENOMEM;
+    }
+
+    KeSortRawRelocations(b->raw, b->count);
+    int next = 0;
+    for (size_t page = 0; page <= pages; ++page) {
+        while (next < b->count && b->raw[next].offset / PAGE_SIZE < page) {
+            ++next;
+        }
+        page_relocs[page] = (uint32_t) next;
+    }
+    for (int i = 0; i < b->count; ++i) {
+        relocs[i].page_offset = (uint16_t) (b->raw[i].offset % PAGE_SIZE);
+        relocs[i].fixup = b->raw[i].fixup;
+    }
+    memcpy(fixups, b->fixups, (size_t) b->num_fixups * sizeof(struct module_fixup));
+
+    mod->relocs = relocs;
+    mod->num_relocs = b->count;
+    mod->page_relocs = page_relocs;
+    mod->fixups = fixups;
+    mod->num_fixups = b->num_fixups;
+
+    /* The module has the atoms' references (in `fixups`) now. */
+    FreeHeap(b->raw);
+    FreeHeap(b->fixups);
+    memset(b, 0, sizeof(*b));
+    return 0;
+}
+
 /* ---- Relocation ------------------------------------------------------------------------ */
 
 /*
@@ -196,14 +366,14 @@ static bool KeResolveImport(struct module_instance* inst, modsymatom_t atom, siz
     return false;
 }
 
-/* Works out S. Needs `open_deps` and `reloc_base`. */
-static int KeGetRelocationSymbolValue(struct module_instance* inst, const struct module_reloc_entry* reloc, size_t* out) {
+/* Works out S, for a symbol that is `flags` (MODRELOC_...) and `sym` (the atom, or the value, as in module_fixup). Needs `open_deps` and `reloc_base`. */
+static int KeGetFixupSymbolValue(struct module_instance* inst, uint8_t flags, size_t sym, size_t* out) {
     size_t value = 0;
-    if (reloc->flags & MODRELOC_IMPORT) {
-        if (!KeResolveImport(inst, reloc->sym_name, &value)) {
-            if (!(reloc->flags & MODRELOC_WEAK)) {
+    if (flags & MODRELOC_IMPORT) {
+        if (!KeResolveImport(inst, (modsymatom_t) sym, &value)) {
+            if (!(flags & MODRELOC_WEAK)) {
                 char name[64];
-                if (!KeGetModuleSymbolNameAtomName(reloc->sym_name, name, sizeof(name))) {
+                if (!KeGetModuleSymbolNameAtomName((modsymatom_t) sym, name, sizeof(name))) {
                     strcpy(name, "(unnamed)");
                 }
                 KeLogPrintf("Module %s: can't find the symbol %s\n", inst->mod->module_name, name);
@@ -211,10 +381,10 @@ static int KeGetRelocationSymbolValue(struct module_instance* inst, const struct
             }
             value = 0;
         }
-    } else if (reloc->flags & MODRELOC_LOCAL) {
-        value = inst->reloc_base + reloc->sym_value;
-    } else if (reloc->flags & MODRELOC_ABSOLUTE) {
-        value = reloc->sym_value;
+    } else if (flags & MODRELOC_LOCAL) {
+        value = inst->reloc_base + sym;
+    } else if (flags & MODRELOC_ABSOLUTE) {
+        value = sym;
     }
     *out = value;
     return 0;
@@ -222,15 +392,15 @@ static int KeGetRelocationSymbolValue(struct module_instance* inst, const struct
 
 static int KeComputeRelocationValues(struct module_instance* inst) {
     struct module* mod = inst->mod;
-    if (mod->num_relocs == 0) {
+    if (mod->num_fixups == 0) {
         return 0;
     }
-    inst->reloc_values = AllocHeap(mod->num_relocs * sizeof(size_t));
-    if (inst->reloc_values == NULL) {
+    inst->fixup_values = AllocHeap(mod->num_fixups * sizeof(size_t));
+    if (inst->fixup_values == NULL) {
         return ENOMEM;
     }
-    for (int i = 0; i < mod->num_relocs; ++i) {
-        int res = KeGetRelocationSymbolValue(inst, &mod->relocs[i], &inst->reloc_values[i]);
+    for (int i = 0; i < mod->num_fixups; ++i) {
+        int res = KeGetFixupSymbolValue(inst, mod->fixups[i].flags, mod->fixups[i].value, &inst->fixup_values[i]);
         if (res != 0) {
             return res;
         }
@@ -264,7 +434,7 @@ export int KeApplyRelocation(struct module_instance* inst, struct module_reloc_e
     }
 
     size_t symbol;
-    int res = KeGetRelocationSymbolValue(inst, reloc, &symbol);
+    int res = KeGetFixupSymbolValue(inst, reloc->flags, (reloc->flags & MODRELOC_IMPORT) ? (size_t) reloc->sym_name : reloc->sym_value, &symbol);
     if (res != 0) {
         return res;
     }
@@ -325,50 +495,55 @@ static int KeReadImageBytes(struct module* mod, size_t vaddr, uint8_t* buffer, s
  */
 static int KeRelocateImagePage(struct module_instance* inst, size_t page_vaddr, uint8_t* page) {
     struct module* mod = inst->mod;
-    size_t page_end = page_vaddr + PAGE_SIZE;
+    if (mod->page_relocs == NULL || page_vaddr >= mod->image_size) {
+        return 0;
+    }
+    size_t page_index = page_vaddr / PAGE_SIZE;
+    int first = (int) mod->page_relocs[page_index];             /* the first that starts on this page */
+    int end = (int) mod->page_relocs[page_index + 1];
 
-    /* The first that could be on this page: they are sorted by where they are, and are at most this long. */
-    size_t earliest = page_vaddr > sizeof(size_t) ? page_vaddr - (sizeof(size_t) - 1) : 0;
-    int lo = 0;
-    int hi = mod->num_relocs;
-    while (lo < hi) {
-        int mid = lo + (hi - lo) / 2;
-        if (mod->relocs[mid].offset < earliest) {
-            lo = mid + 1;
-        } else {
-            hi = mid;
+    /* And any that start at the end of the page before and carry on into this one: they are the last of that page's. */
+    int start = first;
+    if (page_index > 0) {
+        int earliest = (int) mod->page_relocs[page_index - 1];
+        while (start > earliest && (size_t) mod->relocs[start - 1].page_offset + sizeof(size_t) > PAGE_SIZE) {
+            --start;
         }
     }
 
-    for (int i = lo; i < mod->num_relocs && mod->relocs[i].offset < page_end; ++i) {
-        const struct module_reloc_entry* reloc = &mod->relocs[i];
-        size_t bytes = ArchGetRelocationSize(reloc->mode);
+    for (int i = start; i < end; ++i) {
+        const struct module_reloc* reloc = &mod->relocs[i];
+        const struct module_fixup* fixup = &mod->fixups[reloc->fixup];
+        size_t offset = (i < first ? page_vaddr - PAGE_SIZE : page_vaddr) + reloc->page_offset;
+        size_t page_end = page_vaddr + PAGE_SIZE;
+
+        size_t bytes = ArchGetRelocationSize(fixup->mode);
         if (bytes == 0 || bytes > sizeof(size_t)) {
             return EINVAL;
         }
-        if (reloc->offset + bytes <= page_vaddr) {
+        if (offset + bytes <= page_vaddr) {
             continue;       /* ends before the page */
         }
 
         uint8_t original[sizeof(size_t)];
-        if (reloc->offset >= page_vaddr && reloc->offset + bytes <= page_end) {
-            memcpy(original, &page[reloc->offset - page_vaddr], bytes);
+        if (offset >= page_vaddr && offset + bytes <= page_end) {
+            memcpy(original, &page[offset - page_vaddr], bytes);
         } else {
-            int res = KeReadImageBytes(mod, reloc->offset, original, bytes);
+            int res = KeReadImageBytes(mod, offset, original, bytes);
             if (res != 0) {
                 return res;
             }
         }
 
         size_t result;
-        if (!ArchComputeRelocation(reloc->mode, inst->reloc_values[i], inst->reloc_base, reloc->offset,
+        if (!ArchComputeRelocation(fixup->mode, inst->fixup_values[reloc->fixup], inst->reloc_base, offset,
                                    KeLoadLittleEndian(original, bytes), &result)) {
             return EINVAL;
         }
         uint8_t patched[sizeof(size_t)];
         KeStoreLittleEndian(patched, bytes, result);
         for (size_t b = 0; b < bytes; ++b) {
-            size_t at = reloc->offset + b;
+            size_t at = offset + b;
             if (at >= page_vaddr && at < page_end) {
                 page[at - page_vaddr] = patched[b];
             }
@@ -457,7 +632,7 @@ static int KeGetSegmentPageFlags(struct vas* vas, const struct module_segment* s
  * What is the same in every address space that the instance is in (the segments that can't be written to) is 
  * made once, here, so that each is loaded and relocated once, and shared. The others are made for each.
  */
-static int KeCreateSegmentOrigins(struct module_instance* inst) {
+static pageable int KeCreateSegmentOrigins(struct module_instance* inst) {
     struct module* mod = inst->mod;
     inst->seg_origins = AllocHeap(mod->num_segments * sizeof(struct page_origin**));
     if (inst->seg_origins == NULL) {
@@ -492,7 +667,7 @@ static bool KeIsSegmentPinned(struct vas* vas, const struct module_segment* seg)
     return vas == KeGetKernelVas() && !(seg->flags & MODSEG_PAGEABLE);
 }
 
-static void KeUnpinSegments(struct vas* vas, struct module_instance* inst, int count) {
+static pageable void KeUnpinSegments(struct vas* vas, struct module_instance* inst, int count) {
     struct module* mod = inst->mod;
     for (int i = 0; i < count; ++i) {
         const struct module_segment* seg = &mod->segments[i];
@@ -504,7 +679,7 @@ static void KeUnpinSegments(struct vas* vas, struct module_instance* inst, int c
 
 /* Makes the pages of the image exist in `vas` (they are loaded as they are used, except for those that are pinned,
  * see above). The address space has to be reserved. */
-static int KeMapInstance(struct vas* vas, struct module_instance* inst) {
+static pageable no_inline int KeMapInstance(struct vas* vas, struct module_instance* inst) {
     struct module* mod = inst->mod;
     for (int i = 0; i < mod->num_segments; ++i) {
         const struct module_segment* seg = &mod->segments[i];
@@ -537,7 +712,7 @@ static int KeMapInstance(struct vas* vas, struct module_instance* inst) {
     return 0;
 }
 
-static void KeUnmapInstance(struct vas* vas, struct module_instance* inst) {
+static pageable no_inline void KeUnmapInstance(struct vas* vas, struct module_instance* inst) {
     struct module* mod = inst->mod;
     KeUnpinSegments(vas, inst, mod->num_segments);
     for (int i = 0; i < mod->num_segments; ++i) {
@@ -590,7 +765,7 @@ static bool KeIsSameModuleName(const char* a, const char* b) {
 }
 
 /* The file's name without its directory or its extension: "drv0:/SYSTEM/FOO.DLL" -> "FOO". */
-static char* KeModuleNameFromPath(const char* path) {
+static pageable char* KeModuleNameFromPath(const char* path) {
     const char* start = path;
     for (const char* p = path; *p; ++p) {
         if (*p == '/' || *p == '\\' || *p == ':') {
@@ -612,27 +787,12 @@ static char* KeModuleNameFromPath(const char* path) {
     return name;
 }
 
-/* Sorts by where they are patched, which is what KeRelocateImagePage() needs. */
-static void KeSortModuleRelocations(struct module_reloc_entry* relocs, int count) {
-    for (int gap = count / 2; gap > 0; gap /= 2) {
-        for (int i = gap; i < count; ++i) {
-            struct module_reloc_entry tmp = relocs[i];
-            int j = i;
-            while (j >= gap && relocs[j - gap].offset > tmp.offset) {
-                relocs[j] = relocs[j - gap];
-                j -= gap;
-            }
-            relocs[j] = tmp;
-        }
-    }
-}
-
 /*
  * Everything is linked to the kernel (it is what a module gets what it calls in the kernel from), whether the 
  * file says so or not, as a file can't list something that is not a file. (It ends up last, so anything that the 
  * module asked for gets looked in first.)
  */
-static int KeAddImplicitKernelDependency(struct module* mod) {
+static pageable int KeAddImplicitKernelDependency(struct module* mod) {
     for (int i = 0; i < mod->num_dependencies; ++i) {
         if (KeIsSameModuleName(mod->dependencies[i].name, "KERNEL")) {
             return 0;
@@ -663,7 +823,7 @@ static int KeAddImplicitKernelDependency(struct module* mod) {
  * (which the module has to have not hidden, to be found here). The entries in the file are as linked, which is how 
  * KeRelocatableReload() wants them.
  */
-static int KeLoadModuleIndirectEntries(struct module* mod) {
+static pageable int KeLoadModuleIndirectEntries(struct module* mod) {
     if (!ArchPatchesIndirectEntries()) {
         return 0;       /* nothing is done to the pads as the pages are loaded, so there is no need to know where they are */
     }
@@ -699,7 +859,7 @@ static int KeLoadModuleIndirectEntries(struct module* mod) {
 /*
  * Reads a module in. It isn't on the list yet. Returns it with the one reference that is the caller's.
  */
-static int KeCreateModuleFromFile(const char* path, struct module** out) {
+static pageable int KeCreateModuleFromFile(const char* path, struct module** out) {
     struct file* file;
     int res = KeOpenFile(path, O_RDONLY, 0, &file);
     if (res != 0) {
@@ -761,8 +921,6 @@ static int KeCreateModuleFromFile(const char* path, struct module** out) {
         KeDerefObject(mod);
         return res;
     }
-    KeSortModuleRelocations(mod->relocs, mod->num_relocs);
-
     PROF(symload_b, 0, 0);
     res = ArchLoadSymbols(file, mod->cpz, false, &mod->symbols, &mod->num_symbols);
     PROF(symload_e, mod->num_symbols, res);
@@ -786,7 +944,7 @@ static int KeCreateModuleFromFile(const char* path, struct module** out) {
 
 /* ---- The list of modules --------------------------------------------------------- */
 
-static struct module* KeFindLoadedModuleByPath(const char* path) {
+static no_inline struct module* KeFindLoadedModuleByPath(const char* path) {
     KeAcquireSpinlock(&modlock);
     struct module* curr = module_list_head;
     while (curr) {
@@ -801,7 +959,7 @@ static struct module* KeFindLoadedModuleByPath(const char* path) {
 }
 
 /* Of the loaded modules with this name, the one with the highest version that is acceptable. */
-static struct module* KeFindLoadedModuleByName(const char* name, int ver_mode, uint16_t major, uint16_t minor) {
+static no_inline struct module* KeFindLoadedModuleByName(const char* name, int ver_mode, uint16_t major, uint16_t minor) {
     KeAcquireSpinlock(&modlock);
     struct module* best = NULL;
     for (struct module* curr = module_list_head; curr != NULL; curr = curr->next) {
@@ -825,7 +983,7 @@ static struct module* KeFindLoadedModuleByName(const char* name, int ver_mode, u
  * read it in at once), in which case ours is thrown away. Takes the caller's reference, and gives back one
  * to whichever is on the list.
  */
-static struct module* KePublishModule(struct module* mod) {
+static no_inline struct module* KePublishModule(struct module* mod) {
     KeAcquireSpinlock(&modlock);
     for (struct module* curr = module_list_head; curr != NULL; curr = curr->next) {
         if (!curr->builtin && !strcmp(curr->path, mod->path)) {
@@ -876,7 +1034,7 @@ static void KeUnlistInstanceLocked(struct module_instance* inst) {
 }
 
 /* The `n`th instance on the list with a reference taken on it, or NULL if there aren't that many. */
-static struct module_instance* KeRefNthInstance(struct module* mod, int n) {
+static no_inline struct module_instance* KeRefNthInstance(struct module* mod, int n) {
     KeAcquireSpinlock(&modlock);
     struct module_instance* inst = mod->instances;
     while (inst != NULL && n > 0) {
@@ -997,8 +1155,17 @@ static void KeUnreserveInstance(struct vas* vas, struct module_instance* inst) {
 static int KeOpenModuleByNameInternal(struct vas* vas, const char* name, int ver_mode, uint16_t major,
                                       uint16_t minor, int depth, struct module_instance** out);
 
+/* Puts the first use of a new instance on its list, and the instance on the list of instances. (Locked, as it holds modlock.) */
+static no_inline void KeAddNewInstanceUse(struct module_instance* inst, struct module_instance_use* use) {
+    KeAcquireSpinlock(&modlock);
+    use->next = inst->uses;
+    inst->uses = use;
+    KeListInstanceLocked(inst);
+    KeReleaseSpinlock(&modlock);
+}
+
 /* A new instance at a new address. `mod` has to be a loaded module that is not builtin. */
-static int KeCreateInstance(struct vas* vas, struct module* mod, int depth, struct module_instance** out) {
+static pageable int KeCreateInstance(struct vas* vas, struct module* mod, int depth, struct module_instance** out) {
     size_t base = KeAllocVirtExRandom(vas->va, mod->image_size);
     KeLogPrintf("Creating instance of module at: 0x%X\n", base);
     if (base == 0) {
@@ -1064,18 +1231,14 @@ static int KeCreateInstance(struct vas* vas, struct module* mod, int depth, stru
 
     use->vas = vas;
     use->count = 1;
-    KeAcquireSpinlock(&modlock);
-    use->next = inst->uses;
-    inst->uses = use;
-    KeListInstanceLocked(inst);
-    KeReleaseSpinlock(&modlock);
+    KeAddNewInstanceUse(inst, use);
 
     *out = inst;
     return 0;
 }
 
 /* One that is already there if it fits, otherwise a new one. */
-static int KeInstantiateModule(struct vas* vas, struct module* mod, int depth, struct module_instance** out) {
+static pageable int KeInstantiateModule(struct vas* vas, struct module* mod, int depth, struct module_instance** out) {
     if (depth > MODULE_MAX_DEPENDENCY_DEPTH) {
         return ELOOP;
     }
@@ -1110,7 +1273,7 @@ static int KeInstantiateModule(struct vas* vas, struct module* mod, int depth, s
 
 /* ---- The interface ---------------------------------------------------------------- */
 
-static int KeOpenModuleInternal(struct vas* vas, const char* path, int ver_mode, uint16_t major, uint16_t minor,
+static pageable int KeOpenModuleInternal(struct vas* vas, const char* path, int ver_mode, uint16_t major, uint16_t minor,
                                 int depth, struct module_instance** out) {
     if (vas == NULL || path == NULL || out == NULL) {
         return EINVAL;
@@ -1136,13 +1299,13 @@ static int KeOpenModuleInternal(struct vas* vas, const char* path, int ver_mode,
     return res;
 }
 
-export int KeOpenModule(struct vas* vas, const char* path, int ver_mode, uint16_t major_request,
+export pageable int KeOpenModule(struct vas* vas, const char* path, int ver_mode, uint16_t major_request,
                         uint16_t minor_request, struct module_instance** out) {
     return KeOpenModuleInternal(vas, path, ver_mode, major_request, minor_request, 0, out);
 }
 
-static int KeOpenModuleByNameInternal(struct vas* vas, const char* name, int ver_mode, uint16_t major,
-                                      uint16_t minor, int depth, struct module_instance** out) {
+static pageable int KeOpenModuleByNameInternal(struct vas* vas, const char* name, int ver_mode, uint16_t major,
+                                               uint16_t minor, int depth, struct module_instance** out) {
     if (vas == NULL || name == NULL || out == NULL) {
         return EINVAL;
     }
@@ -1157,12 +1320,12 @@ static int KeOpenModuleByNameInternal(struct vas* vas, const char* name, int ver
     return res;
 }
 
-export int KeOpenModuleByName(struct vas* vas, const char* name, int ver_mode, uint16_t major_request,
+export pageable int KeOpenModuleByName(struct vas* vas, const char* name, int ver_mode, uint16_t major_request,
                               uint16_t minor_request, struct module_instance** out) {
     return KeOpenModuleByNameInternal(vas, name, ver_mode, major_request, minor_request, 0, out);
 }
 
-export void KeCloseModule(struct vas* vas, struct module_instance* inst) {
+export pageable void KeCloseModule(struct vas* vas, struct module_instance* inst) {
     if (inst == NULL) {
         return;
     }

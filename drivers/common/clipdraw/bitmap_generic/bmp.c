@@ -1,3 +1,7 @@
+/*
+ * Keep the functions here locked (don't make them 'pageable'): VESA.SYS calls them from the function that the VMM uses to
+ * fill in a page of a bitmap, which runs inside the page fault handler (see VesaBitmapReload).
+ */
 #include <CLIPDRAW/bitmap_generic/bmp.h>
 #include <CLIPDRAW/api.h> // AllocHeap / FreeHeap - adjust the path if this lands elsewhere
 #include <errno.h>  // ENOMEM - adjust if errno codes live somewhere else in this codebase

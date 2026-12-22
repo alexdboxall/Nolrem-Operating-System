@@ -14,7 +14,7 @@
 #define TITLEBAR_INACTIVE_COL_1     0xFF404040
 #define TITLEBAR_INACTIVE_COL_2     0xFF808080
 
-static void WmHandleWmPaint(struct window* win) {
+static pageable no_inline void WmHandleWmPaint(struct window* win) {
     struct dc* dc = WmBeginPaint(win);
     if (dc == NULL) {
         return;     /* out of memory; the window stays dirty */
@@ -30,13 +30,13 @@ static void WmHandleWmPaint(struct window* win) {
     WmEndPaint(win, dc);
 }
 
-static bool WmUseGradientTitlebar(struct dc* dc) {
+static pageable no_inline bool WmUseGradientTitlebar(struct dc* dc) {
     struct graphics_driver* drv = CdGetOutputDriver(dc);
     struct graphics_capabilities caps = drv->get_capabilities(drv);
     return caps.bits_per_pixel >= 15;
 }
 
-static void WmDefaultNonClientPaint(struct dc* dc, struct window* win) {
+static pageable no_inline void WmDefaultNonClientPaint(struct dc* dc, struct window* win) {
     bool has_border = WmDoesWindowShowBorder(win);
     int border_width = has_border ? BORDER_WIDTH : 0;
     int shadow = has_border ? SHADOW_CUT_IN : 0;

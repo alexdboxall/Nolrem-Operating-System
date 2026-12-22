@@ -29,6 +29,8 @@ void WmSetMouseBounds(struct rect r) {
     mouse_bounds = r;
 }
 
+/* Called from the mouse interrupt, so it must stay locked (and so must everything it calls). The cursor is drawn later,
+ * by WmMainloop(), which is why that and the code that handles the mouse messages is locked as well. */
 indirect void WmHandleMouseInput(uint8_t click_bits, int16_t delta_x, int16_t delta_y, int scrollx, int scrolly) {
     int new_mx = mouse_x + delta_x;
     int new_my = mouse_y + delta_y;

@@ -80,7 +80,7 @@ export pageable int KeOpenAndMapFile(const char* path, int flags, struct open_ma
 }
 
 /* DOUBLE CLOSE IS ALLOWED! */
-export void KeOmfClose(struct open_mapped_file* omf) {
+export pageable void KeOmfClose(struct open_mapped_file* omf) {
     if (omf == NULL) {
         return;
     }
@@ -112,14 +112,14 @@ export pageable void KeOmfAdvance(struct open_mapped_file* omf, size_t amount) {
     }
 }
 
-export void KeOmfJump(struct open_mapped_file* omf, size_t offset) {
+export pageable void KeOmfJump(struct open_mapped_file* omf, size_t offset) {
     omf->cursor = offset;
     if (omf->cursor > omf->len) {
         omf->error = true;
     }
 }
 
-export int KeOmfCopyOut(struct open_mapped_file* omf, uint8_t* out, size_t bytes) {
+export pageable int KeOmfCopyOut(struct open_mapped_file* omf, uint8_t* out, size_t bytes) {
     if (omf->error) {
         return EBADF;
     }
@@ -161,19 +161,19 @@ export pageable uint32_t KeOmfRead32LE(struct open_mapped_file* omf) {
     return ReadUnaligned32LE(AddVoidPtr(omf->ptr, omf->cursor));
 }
 
-export uint8_t KeOmfRead8AndAdvance(struct open_mapped_file* omf) {
+export pageable uint8_t KeOmfRead8AndAdvance(struct open_mapped_file* omf) {
     uint8_t rv = KeOmfRead8(omf);
     KeOmfAdvance(omf, 1);
     return rv;
 }
 
-export uint16_t KeOmfRead16AndAdvanceLE(struct open_mapped_file* omf) {
+export pageable uint16_t KeOmfRead16AndAdvanceLE(struct open_mapped_file* omf) {
     uint16_t rv = KeOmfRead16LE(omf);
     KeOmfAdvance(omf, 2);
     return rv;
 }
 
-export uint32_t KeOmfRead32AndAdvanceLE(struct open_mapped_file* omf) {
+export pageable uint32_t KeOmfRead32AndAdvanceLE(struct open_mapped_file* omf) {
     uint32_t rv = KeOmfRead32LE(omf);
     KeOmfAdvance(omf, 4);
     return rv;
@@ -196,13 +196,13 @@ export pageable uint32_t KeOmfRead32BE(struct open_mapped_file* omf) {
     return ReadUnaligned32BE(AddVoidPtr(omf->ptr, omf->cursor));
 }
 
-export uint16_t KeOmfRead16AndAdvanceBE(struct open_mapped_file* omf) {
+export pageable uint16_t KeOmfRead16AndAdvanceBE(struct open_mapped_file* omf) {
     uint16_t rv = KeOmfRead16BE(omf);
     KeOmfAdvance(omf, 2);
     return rv;
 }
 
-export uint32_t KeOmfRead32AndAdvanceBE(struct open_mapped_file* omf) {
+export pageable uint32_t KeOmfRead32AndAdvanceBE(struct open_mapped_file* omf) {
     uint32_t rv = KeOmfRead32BE(omf);
     KeOmfAdvance(omf, 4);
     return rv;

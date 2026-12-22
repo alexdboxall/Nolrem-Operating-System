@@ -339,7 +339,7 @@ static int KeReadKernelFileBytes(struct file* file, size_t offset, void* buffer,
  * discardable, what the file has for it is read and compared with what is in memory. A page that is 
  * different, or that can't be checked, stays where it is and keeps its memory for good.
  */
-static void KeMakeKernelRangeDiscardable(struct file* kernel_file, size_t start, size_t end, bool allow_user) {
+static pageable void KeMakeKernelRangeDiscardable(struct file* kernel_file, size_t start, size_t end, bool allow_user) {
     size_t first_page = start / PAGE_SIZE;
     size_t end_page = (end + PAGE_SIZE - 1) / PAGE_SIZE;
     if (first_page >= end_page) {
@@ -699,7 +699,9 @@ pageable void KeInitVmm(void) {
     InitHeapEx(&vmm_special_heap, VmmSpecialHeapGetMemory, NULL);
 }
 
+
 /* Caller must hold pp->lock. */
+/* If strcuture here changes, should update KeCheckForAnyDiscardProtection too. */
 void KeCallOnVirtualUsers(struct phys_page* pp, void(*func)(struct phys_page*, struct virt_page*)) {
     if (pp->vp != NULL) {
         struct vas* vas = pp->vp->vas;      /* the pp's reference on the vp keeps it there */
@@ -715,6 +717,7 @@ void KeCallOnVirtualUsers(struct phys_page* pp, void(*func)(struct phys_page*, s
         chain = chain->next;
     }
 }
+
 
 /*
  * The accessed/dirty bits have to be harvested HERE, while the PTE still
@@ -785,6 +788,13 @@ static struct phys_page* clock_hand = NULL;
  * either find a victim or conclude there isn't one.
  */
 static struct phys_page* KeFindDiscardPage(void) {
+
+    /* TODO: look at the protected addresses in the thread
+     * also call out to arch to see if it's an address that needs special
+     * handling. x86 probably needs the x86HandleInterrupt to set some flag in
+     * some thread structure to tell it we're in that case beforehand, as we
+     * don't have the full CPU context here.
+     */
     struct phys_page* curr = clock_hand != NULL ? clock_hand : KeGetFirstPhysPage();
     int wraps = 0;
 
@@ -810,6 +820,12 @@ static struct phys_page* KeFindDiscardPage(void) {
         }
 
         KeEnterPhysPageCriticalSection(pp);   /* harvests accessed/dirty */
+        /*bool has_protection = KeCheckForAnyDiscardProtection(pp);
+        if (has_protection) {
+            continue;
+        }*/
+
+        // TODO: somehow read the result.
         bool usable = KeIsPageDiscardable(pp);
 
         if (usable && !(pp->lru & LRU_REFERENCED)) {
@@ -1003,7 +1019,9 @@ static size_t KeDirectReclaim(size_t max_pages) {
     return discarded;
 }
 
-void KeHandlePageFault(size_t virt, int fault_flags) {
+void KeHandlePageFault(size_t virt, int fault_flags, uint64_t progress_hash) {
+    (void) progress_hash;
+
     struct vas* vas = KeGetCurrentVas();
     int retries = 0;
     int reclaim_rounds = 0;
@@ -1063,6 +1081,36 @@ retry:
         return;
     }
 
+    int hash_instances = 0;
+    KeAcquireScheduler();
+    /* TODO: ensure locked on this CPU */
+    struct thread* thr = KeGetCurrentThread();
+    for (size_t i = 0; i < NUM_PF_PROGRESS_HASHES; ++i) {
+        if (thr->pf_progress_hashes[i] == progress_hash) {
+            ++hash_instances;
+        }
+    }
+    thr->pf_progress_hashes[thr->prog_hash_next_idx] = progress_hash;
+    thr->prog_hash_next_idx = (thr->prog_hash_next_idx + 1) % NUM_PF_PROGRESS_HASHES;
+
+    KeReleaseScheduler();
+
+    bool livelock = hash_instances > (NUM_PF_PROGRESS_HASHES / ARCH_NRML_CASE_MAX_PAGES_TO_PROGRESS_INSTR);
+    if (livelock) {
+        int res = KeHardError(ENOMEM);
+        if (res != 0) {
+            /* TODO: kill the offending process instead of the machine. */
+            KePanic(PANIC_OUT_OF_MEMORY);
+        }
+
+        /* 
+         * Otherwise, we can continue - we should have memory to handle it, 
+         * if not we'll just end up going around again the next PF.
+          */
+    }
+
+    KeAddToThreadDiscardProtection(thr, virt, false);
+
     struct page_origin* origin = vp->origin;
     KeRefObject(origin);                      /* keep it alive across the unlock */
     KeUnlockVas(vas);
@@ -1082,12 +1130,16 @@ retry:
         KeAcquireMutex(&origin->mtx, TIMEOUT_INFINITE);
         if (origin->phys == 0) {
             /* About to take a frame, so first make sure that there is room (see KeDirectReclaim()). */
+
+            // TODO: change threshold. 
             if (KeIsMemoryRunningLow()) {
                 KeDirectReclaim(DIRECT_RECLAIM_PAGES);
             }
 
             size_t frame;
             retry_enomem2:
+
+            /* TODO: allow bypassing iff the page being brought in is discardable */
             if (origin->is_file) {
                 frame = KeAllocPhys();
             } else {
@@ -1457,7 +1509,7 @@ static int KeWireVirtPage(struct vas* vas, size_t virt) {
             /* Not resident (load it) or mid-critical-section (this backs off
              * and yields). Either way, go round again afterwards. */
             KeUnlockVas(vas);
-            KeHandlePageFault(virt, 0);
+            KeHandlePageFault(virt, 0, virt ^ retries);
             continue;
         }
 

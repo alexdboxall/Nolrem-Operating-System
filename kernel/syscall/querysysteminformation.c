@@ -15,23 +15,23 @@ union sysinfo_data {
     struct memory_info memory;
 };
 
-indirect static void KeSysinfoCpuCount(union sysinfo_data* data) {
+indirect static pageable void KeSysinfoCpuCount(union sysinfo_data* data) {
     data->u32 = (uint32_t) KeGetNumActiveCpus();
 }
 
-indirect static void KeSysinfoCpuSpeed(union sysinfo_data* data) {
+indirect static pageable void KeSysinfoCpuSpeed(union sysinfo_data* data) {
     data->u32 = ArchGetCpuSpeed();
 }
 
-indirect static void KeSysinfoPerformanceCounter(union sysinfo_data* data) {
+indirect static pageable void KeSysinfoPerformanceCounter(union sysinfo_data* data) {
     data->u64 = ArchGetPerformanceCounter();
 }
 
-indirect static void KeSysinfoPerformanceFrequency(union sysinfo_data* data) {
+indirect static pageable void KeSysinfoPerformanceFrequency(union sysinfo_data* data) {
     data->u64 = ArchGetPerformanceCounterFrequency();
 }
 
-indirect static void KeSysinfoMemory(union sysinfo_data* data) {
+indirect static pageable void KeSysinfoMemory(union sysinfo_data* data) {
     data->memory.total = KeGetTotalMemory();
     data->memory.free = KeGetFreeMemory();
     data->memory.available = KeGetFreeMemoryIfDiscarded();

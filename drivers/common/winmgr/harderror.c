@@ -21,6 +21,16 @@
 #include <stdatomic.h>
 #include <_WINMGR/winmgr_internal.h>
 
+/*
+ * Called by the page fault handler when it can't carry on (out of memory, or the disk has failed), so this can't
+ * rely on being able to read anything in: nothing that it reaches may be 'pageable'. That is:
+ *   - WmHardError() itself, and WmGetDesktop() (desktop.c);
+ *   - CdStartVideoUpdate(), CdEndVideoUpdate(), CdRemoveMouse() and CdDrawMouse(), with all of mouse.c in ClipDraw (they
+ *     take video_lock, a spinlock, too, so they couldn't fault anyway);
+ *   - the graphics driver's fill_rect() and draw_string(), which are in another module (VESA.SYS, VGA12H.SYS...);
+ *   - the kernel's message box and colour functions.
+ * (It draws with no fonts or device contexts, for the same reason: there may be no memory to make them with.)
+ */
 indirect int WmHardError(int herrno) {
     KeAcquireScheduler();
     KeReleaseIrqPrevent();      /* scheduler takes this - need to release it to get mouse */

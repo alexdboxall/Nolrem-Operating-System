@@ -1228,7 +1228,7 @@ int CdIterateRegion(
     int init_rv
 );
 
-indirect static int CdGetRegionBoundsCallback(struct rect r, void* ctxt, int rv, bool* cancel) {
+indirect static pageable int CdGetRegionBoundsCallback(struct rect r, void* ctxt, int rv, bool* cancel) {
     // We treat `w` as x2 and `h` as y2.
     struct rect* bound_rect = ctxt;
     if (r.y < bound_rect->y) {
@@ -1247,7 +1247,7 @@ indirect static int CdGetRegionBoundsCallback(struct rect r, void* ctxt, int rv,
     return rv;
 }
 
-export struct rect CdGetRegionBounds(struct region rgn) {
+export pageable struct rect CdGetRegionBounds(struct region rgn) {
     /* Bad regions have no bounds, same as empty ones. */
     if (CdIsRegionBad(rgn) || CdIsRegionEmpty(rgn)) {
         struct rect empty = {0};
@@ -1277,7 +1277,7 @@ struct region CdEmptyRegion(void) {
     return rgn;
 }
 
-export int CdTranslateRegion(struct region* rgn, int offx, int offy) {
+export pageable int CdTranslateRegion(struct region* rgn, int offx, int offy) {
     if (rgn == NULL) {
         return EINVAL;
     }

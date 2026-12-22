@@ -5,6 +5,11 @@
 struct x86_regs;
 typedef struct x86_regs* irqcontext_t;
 
+#define ARCH_NRML_CASE_MAX_PAGES_TO_PROGRESS_INSTR		4
+
+/* Handled specially for unaligned REP MOVS/CMPS 	*/
+#define ARCH_WORST_CASE_MAX_PAGES_TO_PROGRESS_INSTR		6
+
 #define ARCH_KRNL_PHYSICAL_BASE		0x00010000
 
 #define ARCH_USER_AREA_BASE         0x08000000

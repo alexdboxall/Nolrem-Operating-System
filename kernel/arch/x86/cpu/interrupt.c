@@ -73,12 +73,16 @@ static void x86HandleInterruptProper(struct x86_regs* r) {
         /* Bit 3 is a reserved bit set in a table entry. The one for an instruction fetch (with NX) is bit 4. */
         if (r->err_code & 16) reason |= PF_FETCH;
 
+        uint64_t progress_hash = x86GetPageFaultProgressHash(r, cr2);
+
         KeLogPrintf("Page fault: EIP 0x%X\n", r->eip);
         KeLogPrintf("            CR2 0x%X\n", cr2);
         KeLogPrintf("         REASON 0x%X\n", reason);
+        KeLogPrintf("     PROGRESS-L 0x%X\n", (uint32_t) (progress_hash >> 0));
+        KeLogPrintf("     PROGRESS-H 0x%X\n", (uint32_t) (progress_hash >> 32));
 
         PROF(pf_b, cr2, reason);
-        KeHandlePageFault(cr2, reason);
+        KeHandlePageFault(cr2, reason, progress_hash);
         PROF(pf_e, cr2, reason);
         return;
     }

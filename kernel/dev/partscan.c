@@ -46,8 +46,8 @@
 #define GPT_ATTR_LEGACY_BOOT    (1ull << 2)
 
 /* CRC-32 (reflected, polynomial 0xEDB88320), a nibble at a time so there's no big table. */
-export uint32_t KeCrc32(uint32_t crc, const void* data, size_t length) {
-    static const uint32_t table[16] = {
+export pageable uint32_t KeCrc32(uint32_t crc, const void* data, size_t length) {
+    static const uint32_t pageablerodata table[16] = {
         0x00000000, 0x1DB71064, 0x3B6E20C8, 0x26D930AC, 0x76DC4190, 0x6B6B51F4, 0x4DB26158, 0x5005713C,
         0xEDB88320, 0xF00F9344, 0xD6D6A3E8, 0xCB61B38C, 0x9B64C2B0, 0x86D3D2D4, 0xA00AE278, 0xBDBDF21C,
     };
@@ -76,7 +76,7 @@ struct mbr_entry {
     uint32_t sectors;
 };
 
-static bool IsExtendedType(uint8_t type) {
+static pageable bool IsExtendedType(uint8_t type) {
     return type == MBR_TYPE_EXTENDED_CHS || type == MBR_TYPE_EXTENDED_LBA || type == MBR_TYPE_EXTENDED_LINUX;
 }
 
@@ -89,7 +89,7 @@ static bool IsExtendedType(uint8_t type) {
 *   - the entries don't overlap (except that the protective entry of a hybrid MBR is allowed to)
 *   - there's at least one entry
 */
-static bool MbrParse(const uint8_t* sector, struct mbr_entry* entries, bool* has_protective) {
+static pageable bool MbrParse(const uint8_t* sector, struct mbr_entry* entries, bool* has_protective) {
     bool any = false;
     *has_protective = false;
 
@@ -141,7 +141,7 @@ static bool MbrParse(const uint8_t* sector, struct mbr_entry* entries, bool* has
     return true;
 }
 
-static void AddMbrPartition(struct part_info* out, int* count, int max, const struct mbr_entry* e,
+static pageable void AddMbrPartition(struct part_info* out, int* count, int max, const struct mbr_entry* e,
                             uint64_t first, bool logical, uint64_t total_sectors) {
     if (*count >= max) {
         return;
@@ -162,7 +162,7 @@ static void AddMbrPartition(struct part_info* out, int* count, int max, const st
 /*
 * The logical drives of an extended partition: each EBR says where its drive is, and where the next EBR is.
 */
-static int WalkExtended(part_read_fn read, void* context, uint64_t total_sectors,
+static pageable int WalkExtended(part_read_fn read, void* context, uint64_t total_sectors,
                         uint64_t ext_start, uint64_t ext_sectors, uint8_t* sector,
                         struct part_info* out, int* count, int max) {
     uint64_t ext_end = ext_start + ext_sectors;
@@ -206,7 +206,7 @@ static int WalkExtended(part_read_fn read, void* context, uint64_t total_sectors
     return 0;
 }
 
-static int ScanMbr(part_read_fn read, void* context, uint64_t total_sectors,
+static pageable int ScanMbr(part_read_fn read, void* context, uint64_t total_sectors,
                    const struct mbr_entry* entries, uint8_t* sector, struct part_info* out, int max, int* count) {
     for (int i = 0; i < MBR_ENTRIES; ++i) {
         const struct mbr_entry* e = &entries[i];
@@ -237,7 +237,7 @@ static int ScanMbr(part_read_fn read, void* context, uint64_t total_sectors,
 */
 
 /* Reads and checks a GPT header from sector 'lba', and then its entries. Returns 0 only if they are all good. */
-static int GptRead(part_read_fn read, void* context, uint32_t sector_size, uint64_t total_sectors, uint64_t lba,
+static pageable int GptRead(part_read_fn read, void* context, uint32_t sector_size, uint64_t total_sectors, uint64_t lba,
                    uint8_t* sector, uint8_t** entries_out, uint32_t* count_out, uint32_t* size_out,
                    uint64_t* first_usable, uint64_t* last_usable) {
     if (total_sectors != 0 && lba >= total_sectors) {
@@ -318,7 +318,7 @@ static int GptRead(part_read_fn read, void* context, uint32_t sector_size, uint6
     return 0;
 }
 
-static bool GuidIsZero(const uint8_t* g) {
+static pageable bool GuidIsZero(const uint8_t* g) {
     for (int i = 0; i < 16; ++i) {
         if (g[i] != 0) {
             return false;
@@ -328,7 +328,7 @@ static bool GuidIsZero(const uint8_t* g) {
 }
 
 /* Returns 0 if a good GPT was found (and its partitions put in the list), EINVAL if not, or an error that matters. */
-static int ScanGpt(part_read_fn read, void* context, uint32_t sector_size, uint64_t total_sectors,
+static pageable int ScanGpt(part_read_fn read, void* context, uint32_t sector_size, uint64_t total_sectors,
                    uint8_t* sector, struct part_info* out, int max, int* count) {
     uint8_t* entries = NULL;
     uint32_t entry_count = 0, entry_size = 0;
@@ -377,7 +377,7 @@ static int ScanGpt(part_read_fn read, void* context, uint32_t sector_size, uint6
 * ---------------------------------------------------------------------------
 */
 
-int KeScanPartitionTable(
+pageable int KeScanPartitionTable(
     part_read_fn read, void* context, uint32_t sector_size, uint64_t total_sectors,
     struct part_info* out, int max, int* count, enum part_scheme* scheme
 ) {

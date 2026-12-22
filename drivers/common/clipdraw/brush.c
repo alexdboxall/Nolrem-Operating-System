@@ -56,11 +56,11 @@ export pageable struct brush* CdCreatePatternedBrush(colour_t primary, colour_t 
     return CdCreateBrush(primary, secondary, standard_brush_patterns[pattern], (uint8_t) pattern);
 }
 
-export struct brush* CdCreateSolidBrush(colour_t argb) {
+export pageable struct brush* CdCreateSolidBrush(colour_t argb) {
     return CdCreatePatternedBrush(argb, argb, BRUSH_PATTERN_SOLID);
 }
 
-export struct brush* CdCreateCustomBrush(colour_t primary, colour_t secondary, uint8_t* pattern) {
+export pageable struct brush* CdCreateCustomBrush(colour_t primary, colour_t secondary, uint8_t* pattern) {
     return CdCreateBrush(primary, secondary, pattern, BRUSH_PATTERN_CUSTOM);
 }
 
@@ -146,7 +146,7 @@ export struct brush* CdGetStockBrush(int type) {
     }
 }
 
-export struct user_obj_ref* CdGetStockBrushHandle(int type) {
+export pageable struct user_obj_ref* CdGetStockBrushHandle(int type) {
     if (type >= 0 && type < NUM_STOCK_BRUSHES) {
         return stock_brush_handles[type];
     } else {
@@ -166,7 +166,7 @@ export pageable struct user_obj_ref* CdFindStockBrushHandle(struct brush* br) {
     return NULL;
 }
 
-export bool CdIsStockBrush(struct brush* br) {
+export pageable bool CdIsStockBrush(struct brush* br) {
     if (br == NULL) {
         return false;
     }

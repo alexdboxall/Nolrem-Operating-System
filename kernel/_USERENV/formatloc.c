@@ -164,7 +164,7 @@ static pageableuserexec bool GroupBoundary(Str g, size_t p) {
     if (g.n == 0) {
         return false;
     }
-    for (;;) {
+    while (true) {
         unsigned char b = (unsigned char) g.p[i];
         if (b == 0 || b == LOCALE_UNSPEC || b == 0xFF) {
             return false;

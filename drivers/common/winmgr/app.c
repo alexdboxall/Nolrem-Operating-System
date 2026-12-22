@@ -255,7 +255,7 @@ bool WmIsAppHung(struct app* app, bool lock) {
  * still held afterwards, though it is let go of while painting).
  */
 static int WmAppTryGetMessage(struct app* app, struct msg* msg_out) {
-    for (;;) {
+    while (true) {
         int res = KeGetMessage(app->mbox, msg_out, TIMEOUT_INSTANT);
         if (res != 0 || msg_out->type != WM_CHECK_SYNTH) {
             return res;
@@ -309,7 +309,7 @@ export int WmAppGetMessage(struct app* app, struct msg* msg_out, bool peek) {
         return res;
     }
 
-    for (;;) {
+    while (true) {
         uint64_t now = KeGetTimeSinceBoot();
         uint64_t timeout = TIMEOUT_INFINITE;
 

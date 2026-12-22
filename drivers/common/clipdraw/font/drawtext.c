@@ -226,7 +226,7 @@ static int CdTextDrawBand(struct text_job* j, const char* str, int bx, int by, i
     bool have_carry = false;
     j->have_window = false;
 
-    for (;;) {
+    while (true) {
         bool more = pos.n < taken;
         int gx = 0;
         struct glyph_data gd;

@@ -192,7 +192,7 @@ export void KeProfFlush(bool all) {
      * going on to print those too would never end.
      */
     bool include_partial = all;
-    for (;;) {
+    while (true) {
         KeAcquireSpinlock(&lock);
         int h = ClaimHalf(include_partial);
         include_partial = false;

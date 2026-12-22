@@ -149,7 +149,7 @@ static struct virt_page** KeGetVirtualPageSlot(struct vas* vas, size_t virt, boo
     return &table2[level_3];
 }
 
-struct virt_page* KeGetVirtualPageFromVirt(struct vas* vas, size_t virt) {
+export struct virt_page* KeGetVirtualPageFromVirt(struct vas* vas, size_t virt) {
     struct virt_page** slot = KeGetVirtualPageSlot(vas, virt, false);
     return slot == NULL ? NULL : *slot;
 }
@@ -1260,7 +1260,7 @@ static struct vas_chain* KeUnregisterVasAsPhysUser(struct phys_page* pp, struct 
 static void KeReleaseVirtPage(struct vas* vas, size_t virt) {
     int retries = 0;
 
-    for (;;) {
+    while (true) {
         if (++retries > VMM_MAX_FAULT_RETRIES) {
             KePanic(PANIC_VMM_LIVELOCK);
         }
@@ -1399,7 +1399,7 @@ static void KeReleaseVirtPage(struct vas* vas, size_t virt) {
 static int KeWireVirtPage(struct vas* vas, size_t virt) {
     int retries = 0;
 
-    for (;;) {
+    while (true) {
         if (++retries > VMM_MAX_FAULT_RETRIES) {
             KePanic(PANIC_VMM_LIVELOCK);
         }

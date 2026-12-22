@@ -215,6 +215,7 @@ struct phys_page* KeDiscardPage(void);
 
 void KeMarkPageableSegmentsDiscardable(void);
 
+struct virt_page* KeGetVirtualPageFromVirt(struct vas* vas, size_t virt);
 
 void* KeAllocVmmHeap(size_t bytes);
 void KeFreeVmmHeap(void* ptr);

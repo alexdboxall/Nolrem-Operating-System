@@ -65,7 +65,7 @@ static pageable uint32_t x86EstimateCpuKhz(void) {
 
     uint32_t trips = 1u << 10;
     uint64_t elapsed;
-    for (;;) {
+    while (true) {
         uint64_t start = x86GetPitCounter();
         x86DelayLoop(trips);
         elapsed = x86GetPitCounter() - start;

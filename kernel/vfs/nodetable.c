@@ -235,7 +235,7 @@ export void KePurgeOldVnodes(void) {
     scan.after_dev = 0;
     scan.after_id = 0;
  
-    for (;;) {
+    while (true) {
         scan.count = 0;
  
         KeAcquireSpinlock(&lock);

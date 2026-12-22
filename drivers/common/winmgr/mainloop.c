@@ -523,7 +523,6 @@ indirect export _Noreturn void WmMainloop(void) {
 
     //KeCreateThread(KeGetKernelVas(), TestDiskRead, NULL);
 
-    size_t prev_kb_free = 0;
     while (true) {
         extern bool anything_happened;
         /* On an error 'msg' still holds the previous message, which must not be handled twice. */
@@ -539,27 +538,6 @@ indirect export _Noreturn void WmMainloop(void) {
         if (anything_happened) {
             anything_happened = false;      
             WmRepaintIfNeeded(WmGetDesktop());
-        }
-        {
-            size_t kb_free = KeGetFreeMemory() / 1024;
-            char str[16];
-            strcpy(str, "---- KB free");
-            str[3] = ((kb_free / 1) % 10) + '0';
-            str[2] = ((kb_free / 10) % 10) + '0';
-            str[1] = ((kb_free / 100) % 10) + '0';
-            str[0] = ((kb_free / 1000) % 10) + '0';
-
-            if (prev_kb_free != kb_free) {
-                prev_kb_free = kb_free;
-                struct region rgn = CdCreateRectRegion(0, 0, 200, 20);
-                WmInvalidateRegion(WmGetDesktop(), rgn, true);
-                CdFreeRegion(rgn);
-                WmRepaintIfNeeded(WmGetDesktop());    
-            }
-            struct graphics_driver* drv = KeGetKernelGraphicsDriver();
-            if (drv->draw_string != NULL) {
-                drv->draw_string(drv, 0, 0, 12, BlackColour(), str, false, false);
-            }
         }
     }
 

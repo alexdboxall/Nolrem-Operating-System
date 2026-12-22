@@ -57,7 +57,7 @@ static volatile int g_suspected;
 #define SpinUntil(cond)                                                     \
     do {                                                                    \
         long _spins = 0;                                                    \
-        for (;;) {                                                          \
+        while (true) {                                                          \
             if (cond) break;                                                \
             if (++_spins > SPIN_LIMIT) {                                    \
                 KeLogPrintf("sem timeout test: TIMED OUT waiting for: %s\n", #cond); \
@@ -122,7 +122,7 @@ indirect static void WorkerEntry(void* ctx) {
     KeBeginNewThread();
     struct worker* wk = ctx;
     wk->up = 1;
-    for (;;) {                   /* never returns: no thread termination yet */
+    while (true) {                   /* never returns: no thread termination yet */
         struct waiter* w;
         while ((w = wk->job) == NULL) KeSchedule();
         wk->job = NULL;

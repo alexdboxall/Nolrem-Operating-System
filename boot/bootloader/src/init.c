@@ -152,19 +152,34 @@ static bool DisplayBootScreen(void) {
     return false;
 }
 
+/*
+ * The kernel file is read in at 0x50000, and then each piece is copied to where it goes (which is lower down, from 0x10000),
+ * and the bss after it is cleared. A kernel with enough in it (the debug one, with the tests) reaches up to 0x50000 as it is
+ * cleared, and so it clears the file's own header, where the entry point and the list of pieces are. So everything that
+ * is wanted from the header is taken from it first.
+ */
+#define MAX_PROGRAM_HEADERS     8
+
 static size_t LoadProgramHeaders(size_t base) {
 	struct Elf32_Ehdr* elf = (struct Elf32_Ehdr*) base;
-	struct Elf32_Phdr* progHeaders = (struct Elf32_Phdr*) (base + elf->e_phoff);
+	struct Elf32_Phdr progHeaders[MAX_PROGRAM_HEADERS];
+	size_t entry = elf->e_entry;
+	uint16_t count = elf->e_phnum;
 
-	for (uint16_t i = 0; i < elf->e_phnum; ++i) {
-		size_t addr = (progHeaders + i)->p_vaddr;
-		size_t fileOffset = (progHeaders + i)->p_offset;
-		size_t size = (progHeaders + i)->p_filesz;
+	if (count > MAX_PROGRAM_HEADERS) {
+		Fail("the kernel has too many program headers", NULL);
+	}
+	xmemcpy(progHeaders, (void*) (base + elf->e_phoff), count * sizeof(struct Elf32_Phdr));
 
-		if ((progHeaders + i)->p_type == PHT_LOAD) {
+	for (uint16_t i = 0; i < count; ++i) {
+		size_t addr = progHeaders[i].p_vaddr;
+		size_t fileOffset = progHeaders[i].p_offset;
+		size_t size = progHeaders[i].p_filesz;
+
+		if (progHeaders[i].p_type == PHT_LOAD) {
 			void* filePos = (void*) (base + fileOffset);
 
-			uint32_t additionalNullBytes = (progHeaders + i)->p_memsz - (progHeaders + i)->p_filesz;
+			uint32_t additionalNullBytes = progHeaders[i].p_memsz - progHeaders[i].p_filesz;
 
             DiagnosticPrintf("Loading here: 0x%X - 0x%X \n  ", addr & 0xFFFFFFF, (addr & 0xFFFFFFF) + size);
 			xmemcpy(addr & 0xFFFFFFF, filePos, size);
@@ -176,7 +191,7 @@ static size_t LoadProgramHeaders(size_t base) {
 		}
 	}
 
-    return elf->e_entry;
+    return entry;
 }
 
 void ENTRY_POINT InitBootloader(struct firmware_info* fw) {

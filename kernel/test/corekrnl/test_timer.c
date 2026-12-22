@@ -44,7 +44,7 @@ static void Settle(void) {
 indirect static void WorkerEntry(void* ctx) {
     KeBeginNewThread();
     struct tworker* w = ctx;
-    for (;;) {
+    while (true) {
         while (!w->job) KeSchedule();
         w->started = 1;
         switch (w->mode) {

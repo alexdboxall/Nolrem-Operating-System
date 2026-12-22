@@ -41,6 +41,9 @@ struct phys_page;
 size_t KeAllocPhys(void);
 size_t KeAllocPhysContiguous(size_t min_addr, size_t max_addr, size_t num_bytes,
                                     size_t start_alignment, size_t no_cross_boundary);
+
+/* Gives back a block from KeAllocPhysContiguous(), with the same number of bytes that it was asked for. */
+void KeDerefPhysContiguous(size_t phys, size_t num_bytes);
 void KeRefPhys(size_t phys);
 void KeDerefPhys(size_t phys);
 
@@ -50,7 +53,9 @@ size_t KeAllocZeroedPhys(void);
 /* Offers a zeroed frame (that the caller holds the only reference to) to the pool of ready ones. True if taken. */
 bool KeProvideZeroedPhys(size_t phys);
 
+/* The entry for the frame that starts at this physical address, or for this frame number (the address / PAGE_SIZE). */
 struct phys_page* KeGetPhysPage(size_t addr);
+struct phys_page* KeGetPhysPageFromIndex(size_t index);
 size_t KeGetPhysAddr(struct phys_page* pp);
 struct phys_page* KeGetFirstPhysPage(void);
 struct phys_page* KeGetNextPhysPage(struct phys_page* pp);

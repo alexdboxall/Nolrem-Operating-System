@@ -5,6 +5,8 @@
 struct x86_regs;
 typedef struct x86_regs* irqcontext_t;
 
+#define ARCH_KRNL_PHYSICAL_BASE		0x00010000
+
 #define ARCH_USER_AREA_BASE         0x08000000
 #define ARCH_USER_AREA_LIMIT        0xC0000000
 

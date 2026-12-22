@@ -60,7 +60,7 @@
     do {                                                                     \
         int _spins = 0;                                                      \
         (ok_out) = 0;                                                        \
-        for (;;) {                                                           \
+        while (true) {                                                           \
             if (cond) {                                                      \
                 (ok_out) = 1;                                                \
                 break;                                                       \
@@ -218,7 +218,7 @@ static void ExpectEmpty(struct msgbox* box, size_t size) {
 /* Retry loops for the test thread, so it never blocks in the kernel itself. */
 static void GetWait(struct msgbox* box, uint8_t* out) {
     int spins = 0;
-    for (;;) {
+    while (true) {
         int r = KeGetMessage(box, out, TIMEOUT_INSTANT);
         if (r == 0) {
             return;
@@ -234,7 +234,7 @@ static void GetWait(struct msgbox* box, uint8_t* out) {
 
 static void PostWait(struct msgbox* box, size_t size, uint32_t seed) {
     int spins = 0;
-    for (;;) {
+    while (true) {
         int r = PostSeed(box, size, seed, TIMEOUT_INSTANT);
         if (r == 0) {
             return;
@@ -447,7 +447,7 @@ indirect static void WorkerEntry(void* ctx) {
     CHECK(wk >= g_pool && wk < g_pool + POOL_SIZE);   /* the context argument arrived intact */
     wk->started = 1;
 
-    for (;;) {
+    while (true) {
         struct tjob* j;
         while ((j = wk->job) == NULL) {
             YIELD();

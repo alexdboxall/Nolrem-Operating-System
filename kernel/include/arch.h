@@ -35,6 +35,7 @@ void ArchInit2(void);   // after VFS, VMM, scheduler, etc. active
 //      #define ARCH_KRNL_MAPPING_BASE
 //      #define ARCH_KRNL_BOOT_MAPPED_BYTES
 //      #define ARCH_KRNL_FRAME_TABLE_LIMIT
+//      #define ARCH_KRNL_PHYSICAL_BASE
 //      #define ARCH_MAX_CPUS
 //      typedef ... platform_cpu_data_t 
 /*
@@ -276,3 +277,16 @@ bool ArchIsPerformanceCounterFastToRead(void);
 /* Returns number of bits of randomness if success. Or 0 if fail. 
  * The random bits ought be the lower bits. */
 int ArchTryGetHardwareRNG(uint64_t* out_if_success);
+
+
+/* 
+ * Returns true if this page should be marked as reserved during the first stage
+ * of phys init, e.g. things like the bootloader tables should be marked as 
+ * reserved.
+ * 
+ * At KeReinitPhys, these pages are available again.
+ */
+bool ArchIsPhysicalPageReservedInBootStage1(size_t addr);
+
+/* The same as above, but lets you enumerate them. Returns 0 past the bounds.*/
+size_t ArchEnumerateBootStage1ReservedPhys(int index);

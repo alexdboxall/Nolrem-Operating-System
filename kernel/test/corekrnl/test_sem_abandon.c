@@ -54,7 +54,7 @@ static int PoolStarted(void);
 #define SpinUntil(cond)                                                      \
     do {                                                                     \
         long _spins = 0;                                                     \
-        for (;;) {                                                           \
+        while (true) {                                                           \
             if (cond) {                                                      \
                 break;                                                       \
             }                                                                \
@@ -169,7 +169,7 @@ indirect static void WorkerEntry(void* ctx) {
     TRACE("  worker %d: past KeBeginNewThread, entering idle loop\n", idx);
 
     /* Never returns: there's no thread termination yet. */
-    for (;;) {
+    while (true) {
         struct waiter* w;
         while ((w = wk->job) == NULL) {
             if (wk->idle_logs < 2) {

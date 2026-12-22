@@ -8,6 +8,7 @@
 #include <scheduler.h>
 #include <arch.h>
 #include <assert.h>
+#include <panic.h>
 
 /* At or below this number of physical pages, we start discarding. */
 #define LOW_MEM_THRESHOLD   16
@@ -68,20 +69,28 @@ static uint64_t sys_installed_bytes;
 static struct boot_memory_entry sys_ram_map[SYS_RAM_MAP_MAX];
 static size_t sys_ram_map_count;
 
+struct phys_page* KeGetPhysPageFromIndex(size_t index) {
+    return sys_pp_table + index;
+}
+
 struct phys_page* KeGetPhysPage(size_t addr) {
-    return sys_pp_table + (addr / PAGE_SIZE);
+    return KeGetPhysPageFromIndex(addr / PAGE_SIZE);
+}
+
+static size_t KeGetPhysIndex(struct phys_page* pp) {
+    return (size_t) (pp - sys_pp_table);
 }
 
 size_t KeGetPhysAddr(struct phys_page* pp) {
-    return ((size_t) (pp - sys_pp_table)) * PAGE_SIZE;
+    return KeGetPhysIndex(pp) * PAGE_SIZE;
 }
 
 struct phys_page* KeGetFirstPhysPage(void) {
-    return sys_pp_table;
+    return KeGetPhysPageFromIndex(0);
 }
 
 struct phys_page* KeGetNextPhysPage(struct phys_page* pp) {
-    struct phys_page* last_valid = sys_pp_table + atomic_load(&sys_pp_count) - 1;
+    struct phys_page* last_valid = KeGetPhysPageFromIndex(atomic_load(&sys_pp_count) - 1);
     if (pp == last_valid) {
         return NULL;
     } else {
@@ -154,6 +163,7 @@ export bool KeIsOutOfMemory(void) {
 static void KeLowerAllocHint(size_t frame) {
     size_t hint = atomic_load(&sys_alloc_hint);
     while (frame < hint && !atomic_compare_exchange_weak(&sys_alloc_hint, &hint, frame)) {
+        ;
     }
 }
 
@@ -186,7 +196,7 @@ static bool KeTryAcquirePhys(struct phys_page* pp) {
 /* The lowest free frame at or after 'first' and before 'end' (taking it), or 0. */
 static size_t KeTryAcquirePhysBetween(size_t first, size_t end) {
     for (size_t i = first; i < end; ++i) {
-        if (KeTryAcquirePhys(&sys_pp_table[i])) {
+        if (KeTryAcquirePhys(KeGetPhysPageFromIndex(i))) {
             KeNoteFramesTaken(1);
             return i;
         }
@@ -222,7 +232,7 @@ static size_t KeAllocPhysFrom(size_t first_frame) {
     } else {
         KeLowerAllocHint(frame);        /* the hint was too high */
     }
-    return KeGetPhysAddr(&sys_pp_table[frame]);
+    return KeGetPhysAddr(KeGetPhysPageFromIndex(frame));
 }
 
 export size_t KeAllocPhys(void) {
@@ -239,20 +249,27 @@ export size_t KeAllocPhys(void) {
  */
 static size_t KeTentativelyCheckRangeFree(size_t first, size_t end) {
     for (size_t i = first; i < end; ++i) {
-        if (!sys_pp_table[i].exists || atomic_load(&sys_pp_table[i].refs) != 0) {
+        if (!KeGetPhysPageFromIndex(i)->exists || atomic_load(&KeGetPhysPageFromIndex(i)->refs) != 0) {
             return i;
         }
     }
     return end;
 }
 
-export size_t KeAllocPhysContiguous(size_t min_addr, size_t max_addr, size_t num_bytes,
-                                    size_t start_alignment, size_t no_cross_boundary) {
-    /* Alignments are for hardware, and so are powers of two. (1 is no requirement, as everything is aligned to that.) */
-    bool alignment_ok = (start_alignment == 0 || (start_alignment & (start_alignment - 1)) == 0) && (no_cross_boundary & (no_cross_boundary - 1)) == 0;
-    if (!alignment_ok || num_bytes == 0 || num_bytes > SIZE_MAX - (PAGE_SIZE - 1)) {
+export size_t KeAllocPhysContiguous(
+    size_t min_addr, 
+    size_t max_addr, 
+    size_t num_bytes,
+    size_t start_alignment, 
+    size_t no_cross_boundary
+) {
+    /* Check that they're powers of 2 (or zero). */
+    bool alignment_ok = (start_alignment   & (start_alignment   - 1)) == 0;
+    bool crossbnds_ok = (no_cross_boundary & (no_cross_boundary - 1)) == 0;
+    if (!alignment_ok || !crossbnds_ok || num_bytes == 0 || num_bytes > SIZE_MAX - (PAGE_SIZE - 1)) {
         return 0;
     }
+
     size_t frames_needed = (num_bytes + PAGE_SIZE - 1) / PAGE_SIZE;
     size_t bytes = frames_needed * PAGE_SIZE;       /* the length that has to be clear, which can't wrap: it's frames */
     if (frames_needed > atomic_load(&sys_pp_count)) {
@@ -282,7 +299,7 @@ export size_t KeAllocPhysContiguous(size_t min_addr, size_t max_addr, size_t num
     uint64_t start = MAX((uint64_t) first_addr, (uint64_t) hint_addr);
     bool tried_below_hint = start == first_addr;
 
-    for (;;) {
+    while (true) {
         /* Walk through the places that a block could start. */
         while (start + bytes <= end_addr) {
             /* Alignment, and (if the block would cross a boundary) the next place that doesn't. */
@@ -305,7 +322,7 @@ export size_t KeAllocPhysContiguous(size_t min_addr, size_t max_addr, size_t num
 
             /* It looks free: try to take it all. If someone gets in the way, give back what we got and look on. */
             size_t taken = 0;
-            while (taken < frames_needed && KeTryAcquirePhys(&sys_pp_table[first_frame + taken])) {
+            while (taken < frames_needed && KeTryAcquirePhys(KeGetPhysPageFromIndex(first_frame + taken))) {
                 ++taken;
             }
             if (taken == frames_needed) {
@@ -314,7 +331,7 @@ export size_t KeAllocPhysContiguous(size_t min_addr, size_t max_addr, size_t num
             }
             for (size_t i = 0; i < taken; ++i) {
                 /* Not yet counted as taken from the free pool, so no count to give back. */
-                atomic_store(&sys_pp_table[first_frame + i].refs, 0);
+                atomic_store(&KeGetPhysPageFromIndex(first_frame + i)->refs, 0);
             }
             KeLowerAllocHint(first_frame);
             start = (uint64_t) (first_frame + taken + 1) * PAGE_SIZE;
@@ -354,7 +371,7 @@ export void KeDerefPhys(size_t phys) {
     struct phys_page* pp = KeGetPhysPage(phys);
 
     uint16_t old = atomic_load(&pp->refs);
-    for (;;) {
+    while (true) {
         assert(old != 0);               /* double free */
         if (old == 0) {
             return;
@@ -373,7 +390,7 @@ export void KeDerefPhys(size_t phys) {
          */
         atomic_fetch_add(&sys_free_pp, 1);
         if (atomic_compare_exchange_weak(&pp->refs, &old, 0)) {
-            KeLowerAllocHint((size_t) (pp - sys_pp_table));
+            KeLowerAllocHint(KeGetPhysIndex(pp));
             return;
         }
         atomic_fetch_sub(&sys_free_pp, 1);
@@ -412,10 +429,16 @@ static bool KeValidateAndConvertRange(const struct boot_memory_entry* e, uint64_
  */
 static bool KeIsPhysUnusable(size_t frame) {
     size_t addr = frame * PAGE_SIZE;
-    // TODO: FIX: NON-PORTABLE
-    return (addr >= 0x10000 && addr < sys_kernel_end_phys)
-        || (addr >= sys_table_start_phys && addr < sys_table_end_phys)
-        || addr == 0x0000 || addr == 0xA000 || addr == 0xC000;
+    
+    /*
+     * All these areas can't be handed out as RAM - don't want to stomp over the
+     * kernel or the table of phys memory itself.
+     */
+    bool kernel_area = addr >= ARCH_KRNL_PHYSICAL_BASE && addr < sys_kernel_end_phys;
+    bool phys_tab_area = addr >= sys_table_start_phys && addr < sys_table_end_phys;
+    bool nullptr_area = addr == 0x0;
+    bool special_area = ArchIsPhysicalPageReservedInBootStage1(addr);
+    return kernel_area || phys_tab_area || special_area || nullptr_area;
 }
 
 /*
@@ -435,7 +458,7 @@ static void KeMarkPhysRangeAsUsable(size_t from, size_t to) {
             ++sys_total_pp;
             if (!KeIsPhysUnusable((size_t) j)) {
                 ++sys_free_pp;
-                sys_pp_table[j].exists = true;
+                KeGetPhysPageFromIndex(j)->exists = true;
             }
         }
     }
@@ -444,6 +467,25 @@ static void KeMarkPhysRangeAsUsable(size_t from, size_t to) {
 static void KeLogPhysTotals(void) {
     KeLogPrintf("Total RAM: %dKB\n", (int) (sys_total_pp * (PAGE_SIZE / 1024)));
     KeLogPrintf("Free  RAM: %dKB\n", (int) (sys_free_pp  * (PAGE_SIZE / 1024)));
+}
+
+/*
+ * How many bytes of RAM, that the boot code has mapped (so that we can use it before the VMM is up), there are from
+ * 'addr' up to the end of the RAM range it is in, or the end of what was mapped. Zero if 'addr' isn't in RAM.
+ */
+static size_t KeBootRamRoomAt(size_t addr) {
+    uint64_t limit = ARCH_KRNL_BOOT_MAPPED_BYTES;
+    for (size_t i = 0; i < sys_ram_map_count; ++i) {
+        const struct boot_memory_entry* e = &sys_ram_map[i];
+        if (BOOTRAM_GET_TYPE(e->info) != BOOTRAM_TYPE_AVAILABLE) {
+            continue;
+        }
+        uint64_t end = e->length > UINT64_MAX - e->address ? UINT64_MAX : e->address + e->length;
+        if (addr >= e->address && addr < end && addr < limit) {
+            return (size_t) (MIN(end, limit) - addr) & ~(size_t) (PAGE_SIZE - 1);
+        }
+    }
+    return 0;
 }
 
 pageable void KeInitPhys(struct boot_memory_entry* table, size_t count) {
@@ -472,46 +514,59 @@ pageable void KeInitPhys(struct boot_memory_entry* table, size_t count) {
 
     /*
      * Before there is a VMM, all that can be touched is what the boot code mapped, which is the first
-     * ARCH_KRNL_BOOT_MAPPED_BYTES. The table goes after the kernel, and can have as many entries as fit in
-     * what is left: that is only so many frames, and KeReinitPhys() does the rest when it is able to map more.
+     * ARCH_KRNL_BOOT_MAPPED_BYTES. The table goes in RAM that is really there, and can have as many entries as fit
+     * in what is left of it: that is only so many frames, and KeReinitPhys() does the rest when it is able to map
+     * more.
      *
-     * It must not go through the hole in memory from 0xA0000 to 0xFFFFF, which is the video memory and the BIOS's ROMs
-     * and not RAM: whatever is written there is lost, or ends up on the screen (and the log, which is written
-     * to the text screen, is not the only thing that does that). The kernel is small and is at 0x10000, so the
-     * table can't be put straight after it (it needs more than the room there as soon as there is a little RAM), and
-     * so it starts at the 1MB mark, where the RAM above the hole starts.
+     * There are two places it can go. One is straight after the kernel, but that is only the RAM below the hole
+     * from 0xA0000 to 0xFFFFF (the video memory and the BIOS's ROMs, which is not RAM: whatever is written there is
+     * lost, or ends up on the screen), so there is not much room. The other is the 1MB mark, where the RAM above the
+     * hole starts, and there is plenty of room there - if there is any RAM there. A machine with only the 640KB
+     * has none, so we can't just assume it. Use whichever has more room (the one at 1MB, if they're equal).
      */
 
     // TODO: FIX: NON-PORTABLE
     extern size_t _kernel_end;
-    size_t kernel_end = (((size_t) &_kernel_end) - ARCH_KRNL_MAPPING_BASE + 0xFFF) & ~(size_t) 0xFFF;
-    size_t table_start = MAX(kernel_end, (size_t) 0x100000);
-    size_t max_pp = (ARCH_KRNL_BOOT_MAPPED_BYTES - table_start) / sizeof(struct phys_page);
+    size_t kernel_end = (((size_t) &_kernel_end) - ARCH_KRNL_MAPPING_BASE + PAGE_SIZE - 1) & ~(size_t) (PAGE_SIZE - 1);
+    size_t room_low = KeBootRamRoomAt(kernel_end);
+    size_t room_high = KeBootRamRoomAt(0x100000);
+    size_t table_start = room_high >= room_low ? (size_t) 0x100000 : kernel_end;
+    size_t room = table_start == 0x100000 ? room_high : room_low;
+    size_t max_pp = room / sizeof(struct phys_page);
+    if (max_pp == 0) {
+        KePanic(PANIC_OUT_OF_MEMORY);
+    }
 
     sys_pp_table = (struct phys_page*) (ARCH_KRNL_MAPPING_BASE + table_start);
     size_t initial_count = MIN(sys_pp_wanted, max_pp);
+    if (initial_count < sys_pp_wanted && table_start + room < ARCH_KRNL_BOOT_MAPPED_BYTES) {
+        /* The RAM the table is in stops before the end of what is mapped, so the rest of the table can't carry on from it. */
+        KeLogPrintf("(some RAM can't be tracked) ");
+        sys_pp_wanted = initial_count;
+    }
     atomic_store(&sys_pp_count, initial_count);
 
     size_t table_bytes = (initial_count * sizeof(struct phys_page) + PAGE_SIZE - 1) & ~(size_t) (PAGE_SIZE - 1);
-    sys_pp_mapped_end = (size_t) sys_pp_table + table_bytes;
+    sys_pp_mapped_end = (size_t) KeGetFirstPhysPage() + table_bytes;
     sys_kernel_end_phys = kernel_end;
     sys_table_start_phys = table_start;
     sys_table_end_phys = table_start + table_bytes;
 
     for (size_t i = 0; i < initial_count; ++i) {
-        memset(&sys_pp_table[i], 0, sizeof(struct phys_page));
-        KeInitSpinlock(&sys_pp_table[i].lock);
+        memset(KeGetPhysPageFromIndex(i), 0, sizeof(struct phys_page));
+        KeInitSpinlock(&KeGetPhysPageFromIndex(i)->lock);
     }
     KeMarkPhysRangeAsUsable(0, initial_count);
 
-    /* Now we've used the RAM data table at 0xC000, we can use that now too. 
-     * We're also the last thing to use the kernel boot table, so that can be
-     * reclaimed as well.
+    /* 
+     * Reclaim any memory that was reserved in stage 1, but available again now.
      */
-    // TODO: FIX: NON-PORTABLE
-    sys_free_pp += 2;
-    sys_pp_table[0xA000 / PAGE_SIZE].exists = true;
-    sys_pp_table[0xC000 / PAGE_SIZE].exists = true;
+    int i = 0;
+    size_t addr;
+    while ((addr = ArchEnumerateBootStage1ReservedPhys(i++)) != 0) {
+        sys_free_pp++;
+        KeGetPhysPage(addr)->exists = true;
+    }
 
     if (initial_count < sys_pp_wanted) {
         KeLogPrintf("(%dKB of RAM so far)\n", (int) (sys_total_pp * (PAGE_SIZE / 1024)));
@@ -539,7 +594,7 @@ pageable void KeReinitPhys(void) {
         return;
     }
 
-    size_t table_base = (size_t) sys_pp_table;
+    size_t table_base = (size_t) KeGetFirstPhysPage();
     size_t max_by_space = (ARCH_KRNL_FRAME_TABLE_LIMIT - table_base) / sizeof(struct phys_page);
     if (want > max_by_space) {
         KeLogPrintf("The frame table is out of room for the RAM (%d frames, room for %d)\n", (int) want, (int) max_by_space);
@@ -574,8 +629,8 @@ pageable void KeReinitPhys(void) {
     }
 
     for (size_t i = have; i < reach; ++i) {
-        memset(&sys_pp_table[i], 0, sizeof(struct phys_page));
-        KeInitSpinlock(&sys_pp_table[i].lock);
+        memset(KeGetPhysPageFromIndex(i), 0, sizeof(struct phys_page));
+        KeInitSpinlock(&KeGetPhysPageFromIndex(i)->lock);
     }
     KeMarkPhysRangeAsUsable(have, reach);
     atomic_store(&sys_pp_count, reach);
@@ -596,7 +651,6 @@ pageable void KeReinitPhys(void) {
  * it was made.
  */
 #ifndef NDEBUG
-// TODO: FIX: NON-PORTABLE
 bool KeVerifyPhysTable(void) {
     bool ok = true;
     size_t count = atomic_load(&sys_pp_count);
@@ -625,16 +679,19 @@ bool KeVerifyPhysTable(void) {
         }
         expected_total += is_ram;
         bool should_exist = is_ram && !KeIsPhysUnusable(j);
-        /* These two were kept back during the first stage, and were given back at the end of it. */
-        // TODO: FIX: NON-PORTABLE
-        if (is_ram && (j == 0xA000 / PAGE_SIZE || j == 0xC000 / PAGE_SIZE)) {
+
+        /*
+         * Pages that were reserved in boot stage 1 should be put back in now
+         * that stage 2 has been done too.
+         */
+        if (is_ram && ArchIsPhysicalPageReservedInBootStage1(j)) {
             should_exist = true;
         }
         expected_exist += should_exist;
-        actual_exist += sys_pp_table[j].exists;
-        if (sys_pp_table[j].exists != should_exist && ok) {
+        actual_exist += KeGetPhysPageFromIndex(j)->exists;
+        if (KeGetPhysPageFromIndex(j)->exists != should_exist && ok) {
             KeLogPrintf("Frame 0x%X is %s in the frame table, but %s RAM\n", (unsigned) (j * PAGE_SIZE),
-                        sys_pp_table[j].exists ? "usable" : "not usable", should_exist ? "should be" : "isn't");
+                        KeGetPhysPageFromIndex(j)->exists ? "usable" : "not usable", should_exist ? "should be" : "isn't");
             ok = false;
         }
     }

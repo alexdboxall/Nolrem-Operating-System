@@ -30,11 +30,12 @@
  */
 static int KeEnsureStackFrom(struct thread* thr, size_t sp, size_t bytes) {
     if (thr == NULL || !thr->kstack_managed) {
-        return EINVAL;
+        /* These are the boot stacks, not an 'assertion error', so return 0. */
+        return 0;
     }
     size_t base = thr->kernel_stack_base;
     if (sp <= base || sp > base + thr->kernel_stack_size) {
-        return EINVAL;         /* not on its own stack, so there is nothing we can say about what is below */
+        return 0;         /* not on its own stack, so there is nothing we can say about what is below */
     }
     size_t needed = bytes + KSTACK_SLACK;
     if (bytes > thr->kernel_stack_size || sp - base < needed) {

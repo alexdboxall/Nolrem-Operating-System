@@ -4,6 +4,7 @@
 #include <thread.h>
 #include <scheduler.h>
 #include <vmm.h>
+#include <errno.h>
 
 /*
  * Starting ACPICA up, in the order that it wants (this is the order in its documentation, and in what Linux does):
@@ -127,11 +128,13 @@ pageable void AcpicaPowerOff(void) {
     KeLogPrintf("acpi: AcpiEnterSleepState failed: %s\n", AcpiFormatException(status));
 }
 
-indirect export pageable void InitDriver(void) {
+indirect export pageable int InitDriver(void) {
     if (!AcpicaStartWorker()) {
-        return;
+        return ENOMEM;
     }
     if (KeCreateThreadEx(KeGetKernelVas(), AcpicaInitThread, NULL, ACPICA_STACK_SIZE) == NULL) {
         KeLogPrintf("acpi: couldn't start the initialisation thread\n");
+        return ENOMEM;
     }
+    return 0;
 }

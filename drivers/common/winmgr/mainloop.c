@@ -5,6 +5,7 @@
 #include <msgbox.h>
 #include <vfs.h>
 #include <timer.h>
+#include <module.h>
 #include <errno.h>
 #include <cpu.h>
 #include <string.h>
@@ -493,12 +494,16 @@ static void WmBackgroundBootThread(void*) {
     /* ACPI.SYS */
     struct module_instance* acpi = KeLoadResidentModule("drv0:/SYSTEM/ACPI.SYS");
     (void) acpi;
-    //((void (*)(void)) KeFindResidentModuleSymbol(acpi, "ACPI.SYS", "InitDriver"))();
+    int res = ((int (*)(void)) KeFindResidentModuleSymbol(acpi, "ACPI.SYS", "InitDriver"))();
+    if (res != 0) {
+        KeCloseModule(KeGetKernelVas(), acpi);
+    }
 
     // TODO: terminate this thread.
-
     while (true) {
-        KeSleepMilli(10000);
+        KeAcquireScheduler();
+        KeBlockThread();
+        KeReleaseScheduler();
     }
 }
 

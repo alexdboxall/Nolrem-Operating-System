@@ -42,6 +42,7 @@ size_t KeAllocKernelStack(size_t bytes) {
     }
     int res = KeMapKernelStackPage(base + bytes - PAGE_SIZE);
     if (res != 0) {
+        KeFreeVirt(base, bytes);
         return 0;
     }
     return base;

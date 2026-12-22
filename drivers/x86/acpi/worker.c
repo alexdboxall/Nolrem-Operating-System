@@ -280,6 +280,8 @@ bool AcpicaStartWorker(void) {
     struct thread* thr = KeCreateThreadEx(KeGetKernelVas(), AcpicaWorkerEntry, &worker_status, ACPICA_STACK_SIZE);
     if (thr == NULL) {
         KeLogPrintf("acpi: couldn't start the worker thread\n");
+        KeDerefObject(wake);
+        KeDerefObject(init_mtx);
         return false;
     }
 

@@ -105,7 +105,7 @@ static inline unsigned DcHash(const struct dc_dev* dev, uint64_t blockno) {
  */
 static size_t DcBudget(void) {
     if (KeIsOutOfMemory()) {
-        return 0;
+        return DISKCACHE_GUARANTEED_BYTES;      /* not none: see DISKCACHE_GUARANTEED_BYTES */
     }
     if (KeIsMemoryLow()) {
         return DISKCACHE_LOW_BYTES;
@@ -348,7 +348,18 @@ static void DcInsertRun(struct dc_dev* dev, uint32_t gen, uint64_t first, uint64
             }
         }
         if (nb == NULL) {
+            /*
+             * The first of the cache is not for the heap to say no to, when memory is short: it is the part that is
+             * guaranteed (and that DcBudget() and DcReclaim() leave alone), so it is allocated as the paging path does.
+             */
+            bool guaranteed = cache_bytes + bsize <= DISKCACHE_GUARANTEED_BYTES;
+            if (guaranteed) {
+                KeEnterMemoryBypass();
+            }
             nb = AllocHeap(sizeof(struct dc_block) + bsize);
+            if (guaranteed) {
+                KeLeaveMemoryBypass();
+            }
             if (nb == NULL) {
                 break;
             }
@@ -642,7 +653,7 @@ indirect static void DcReclaim(void) {
     }
     size_t keep;
     if (KeIsOutOfMemory()) {
-        keep = 0;
+        keep = DISKCACHE_GUARANTEED_BYTES;
     } else if (KeIsMemoryLow()) {
         keep = DISKCACHE_LOW_BYTES;
     } else if (KeIsMemoryRunningLow()) {

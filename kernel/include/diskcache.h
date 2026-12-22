@@ -35,7 +35,7 @@
  *   running low      at most DISKCACHE_RUNNING_LOW_BYTES
  *   low              at most DISKCACHE_LOW_BYTES (a couple of pages of the most
  *                    recently used data)
- *   out of memory    nothing
+ *   out of memory    only DISKCACHE_GUARANTEED_BYTES
  * The cache never grows past this, and a memory reclaim callback (registered by
  * KeInitDiskCache) shrinks it to this when the system asks for memory back.
  *
@@ -54,6 +54,14 @@
 #define DISKCACHE_MAX_BYTES             (512 * 1024)
 #define DISKCACHE_RUNNING_LOW_BYTES     (32 * 1024)
 #define DISKCACHE_LOW_BYTES             (8 * 1024)      /* two pages */
+
+/*
+ * What the cache keeps whatever the memory situation (a block or two): a read of a page of a file needs the blocks that the
+ * filesystem looks at to find it (a FAT sector, a directory entry) again for the next one, and without any, each
+ * page that is read has to go to the disk for them all again. They are allocated as part of reading a page in
+ * when it is the page that is being read (see AIO_FLAG_ON_CRITICAL_PAGING_PATH), and are not given back when memory is short.
+ */
+#define DISKCACHE_GUARANTEED_BYTES      (4 * 1024)
 
 struct vnode;
 

@@ -10,6 +10,7 @@
 #include <msgbox.h>
 #include <aio.h>
 #include <vnode.h>
+#include <phys.h>
 
 /* 
  Create (KeCreateIO) -> Queue -> Done (disk side calls KeSignalDoneIO) -> Complete (after KeWaitIO called)
@@ -21,8 +22,28 @@ export void KeSignalDoneIO(struct aio* aio, int result_code) {
     KeReleaseMutex(&aio->mtx);
 }
 
+/* What a request made now is for: see AIO_FLAG_ON_CRITICAL_PAGING_PATH. */
+static int KeCurrentIoFlags(void) {
+    return KeIsMemoryBypassActive() ? AIO_FLAG_ON_CRITICAL_PAGING_PATH : 0;
+}
+
+export bool KeBeginServingIO(const struct aio* aio) {
+    if (aio == NULL || !(aio->flags & AIO_FLAG_ON_CRITICAL_PAGING_PATH)) {
+        return false;
+    }
+    KeEnterMemoryBypass();
+    return true;
+}
+
+export void KeEndServingIO(bool began) {
+    if (began) {
+        KeLeaveMemoryBypass();
+    }
+}
+
 export int KeCreateTruncateIO(struct aio* aio, void* node_or_file, off_t pos, void(*callback)(void*), void* callback_ctxt) {
     KeInitStaticMutex(&aio->mtx);
+    aio->flags = KeCurrentIoFlags();
     int res = KeAcquireMutex(&aio->mtx, TIMEOUT_INSTANT);
     (void) res; assert(res == 0);
     aio->operation = AIO_OP_TRUNCATE;
@@ -38,6 +59,7 @@ export int KeCreateTruncateIO(struct aio* aio, void* node_or_file, off_t pos, vo
 
 export int KeCreateIO(struct aio* aio, void* node_or_file, struct transfer tr, void(*callback)(void*), void* callback_ctxt) {
     KeInitStaticMutex(&aio->mtx);
+    aio->flags = KeCurrentIoFlags();
     int res = KeAcquireMutex(&aio->mtx, TIMEOUT_INSTANT);
     (void) res; assert(res == 0);
     aio->transfer = tr;

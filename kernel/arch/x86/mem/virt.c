@@ -264,7 +264,7 @@ static void x86SetPte(struct vas* vas, size_t virt, uint64_t entry) {
 
     if (!(x86ReadPde(virt) & PAGE_PRESENT)) {
         /* Time to map a new table. */
-        size_t phys = KeAllocPhys();
+        size_t phys = KeAllocPhysBypass();      /* a page table is wanted by the fault that maps the page: see phys.h */
         if (phys == 0) {
             /* Mapping frame 0 as the page table would corrupt whatever lives there. */
             KePanic(PANIC_OUT_OF_MEMORY);

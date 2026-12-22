@@ -2,6 +2,7 @@
 #include <harderror.h>
 #include <log.h>
 #include <stdatomic.h>
+#include <phys.h>
 
 static _Atomic(ke_hard_error_handler_t) hard_error_handler = NULL;
 
@@ -15,5 +16,10 @@ export int KeHardError(int herrno) {
         KeLogPrintf("Hard error %d, and nothing is able to report it.\n", herrno);
         return herrno != 0 ? herrno : -1;
     }
-    return handler(herrno);
+
+    /* Telling the user needs memory too (a window, a bitmap), from the frames that are kept for it. */
+    KeEnterMemoryEmergency();
+    int res = handler(herrno);
+    KeLeaveMemoryEmergency();
+    return res;
 }

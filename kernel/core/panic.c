@@ -3,6 +3,7 @@
 #include <arch.h>
 #include <kgfx.h>
 #include <panic.h>
+#include <phys.h>
 
 char* panic_msgs[] = {
     "Cannot allocate without faulting",
@@ -26,6 +27,7 @@ char* panic_msgs[] = {
 };
 
 static _Noreturn void KePanicEx(int panic_reason, const char* msg1, const char* msg2) {
+    KeNoteSystemPanicking();            /* nothing is going to be kept back for anything else from here */
     KeLogPrintf("\x01PANIC - ");
     KeLogPrintf("%d\n", panic_reason);
     KeLogPrintf("%s", msg1);

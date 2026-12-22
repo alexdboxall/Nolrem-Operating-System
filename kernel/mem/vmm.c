@@ -68,7 +68,7 @@ indirect void* VmmSpecialHeapGetMemory(size_t* bytes) {
         }
         size_t pages = (*bytes + PAGE_SIZE - 1) / PAGE_SIZE;
         for (size_t i = 0; i < pages; ++i) {
-            size_t frame = KeAllocPhys();
+            size_t frame = KeAllocPhysBypass();     /* what the fault handler allocates from: see KeAllocPhysBypass() */
             if (frame == 0) {
                 /* We are on the fault path, so there is nothing to wait for or fail back to. Mapping frame 0 instead
                  * would corrupt whatever lives there. */
@@ -993,7 +993,6 @@ static void KeUnloadOriginFromFrame(struct page_origin* origin, size_t frame) {
  * It does nothing when there is nothing it can discard (what the count behind KeGetFreeMemoryIfDiscarded() says), as finding
  * that out otherwise means a walk of the whole frame table.
  */
-#define DIRECT_RECLAIM_PAGES            2       /* for each frame faulted in while memory is running low: more than it takes */
 #define DIRECT_RECLAIM_PAGES_FAILED     32      /* when there was no frame at all */
 #define DIRECT_RECLAIM_MAX_ROUNDS       8       /* so that two threads taking each other's frames can't go on for ever */
 
@@ -1164,6 +1163,15 @@ retry:
 
     struct page_origin* origin = vp->origin;
     KeRefObject(origin);                      /* keep it alive across the unlock */
+
+    /*
+     * Whether the page is one that may be brought in from the memory that is kept back for that (see KeAllocPhysBypass()):
+     * a page of a file that is mapped read only, which can never be anything but clean, so the frame that it takes is one that
+     * the discarder can give back again. A page that can be written (.data, .bss, a stack, a heap) takes its frame from what
+     * everything else does, as it keeps it, and a faulting thread that is serving such a read is still all bypass: that is
+     * the thread's own state, see KeEnterMemoryBypass().
+     */
+    bool bypass_page_in = origin->is_file && !vp->write;
     KeUnlockVas(vas);
 
     /*
@@ -1214,19 +1222,15 @@ retry:
     if (phys == 0) {
         KeAcquireMutex(&origin->mtx, TIMEOUT_INFINITE);
         if (origin->phys == 0) {
-            /* About to take a frame, so first make sure that there is room (see KeDirectReclaim()). */
-
-            // TODO: change threshold. 
-            if (KeIsMemoryRunningLow()) {
-                KeDirectReclaim(DIRECT_RECLAIM_PAGES);
-            }
-
+            /*
+             * The allocation makes room for itself when it has to (it discards a few pages when the free count is at the floor,
+             * and takes from the part that is kept back if this is a page that is allowed to), see KeAllocPhys().
+             */
             size_t frame;
             retry_enomem2:
 
-            /* TODO: allow bypassing iff the page being brought in is discardable */
             if (origin->is_file) {
-                frame = KeAllocPhys();
+                frame = bypass_page_in ? KeAllocPhysBypass() : KeAllocPhys();
             } else {
                 frame = KeAllocZeroedPhys();
             }
@@ -1255,7 +1259,13 @@ retry:
              */
             if (origin->is_file) {
             retry_enomem1:
+                if (bypass_page_in) {
+                    KeEnterMemoryBypass();      /* the I/O for it (and whatever it makes a thread do) is part of it */
+                }
                 int res = KeLoadOriginIntoFrame(origin, frame);
+                if (bypass_page_in) {
+                    KeLeaveMemoryBypass();
+                }
                 if (res != 0) {
                     /* It isn't always memory: a disk that can't be read (EIO) comes out here as well. */
                     if (res == ENOMEM && ++reclaim_rounds <= DIRECT_RECLAIM_MAX_ROUNDS && KeDirectReclaim(DIRECT_RECLAIM_PAGES_FAILED) > 0) {

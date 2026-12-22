@@ -9,12 +9,44 @@
 #include <arch.h>
 #include <assert.h>
 #include <panic.h>
+#include <thread.h>
+#include <cpu.h>
 
-/* At or below this number of physical pages, we start discarding. */
-#define LOW_MEM_THRESHOLD   16
+/*
+ * How much of the free pool each kind of allocation is allowed to take. An allocation is refused (or has to make room
+ * first) if it would leave fewer frames than its floor, so the frames between two floors are kept for the kind of
+ * allocation that is allowed below the higher one.
+ *
+ *   free frames
+ *     above LOW_MEM_THRESHOLD        anyone
+ *     LOW_MEM_THRESHOLD .. CRITICAL  the 'bypass' class: what has to work for memory to be given back (the page fault
+ *                                    handler, the page tables and its own heap, and all of the I/O that is reading a
+ *                                    page in, in whatever thread it is done). It is a clean, file backed page that is
+ *                                    being brought in, so every frame that it takes is one that can be discarded again.
+ *     CRITICAL .. ABSOLUTE_RESERVE   the 'emergency' class: the hard error, which has to be able to tell the user
+ *     ABSOLUTE_RESERVE and below     nobody (but a panic, which has given up on everything else)
+ *
+ * Everything else (a kernel stack growing, a heap, a page of .bss) is 'normal', and when it is at the floor it first
+ * tries to discard something, and if that gets it a frame it goes on, and otherwise it is refused.
+ */
+#define LOW_MEM_THRESHOLD       20
+#define CRITICAL_THRESHOLD      8
+#define ABSOLUTE_RESERVE        3
 
-/* At or below this number of physical pages, we start stop servicing the user. */
-#define CRITICAL_THRESHOLD  12
+/* At or below this many free frames, caches start to be given back (it doesn't stop anything). */
+#define RUNNING_LOW_THRESHOLD   32
+
+/*
+ * An allocation that has to discard to get its frame discards this many, so that the next one has a frame to take
+ * without a discard of its own (and not the walk of the frame table that goes with one).
+ */
+#define ALLOC_RECLAIM_BATCH     2
+
+enum {
+    KE_MEM_NORMAL = 0,
+    KE_MEM_BYPASS = 1,
+    KE_MEM_EMERGENCY = 2,
+};
 
 static struct phys_page* sys_pp_table;
 static _Atomic size_t sys_total_pp;
@@ -143,15 +175,20 @@ export size_t KeGetFreeMemoryIfDiscarded(void) {
 }
 
 export bool KeIsMemoryRunningLow(void) {
-    return sys_free_pp <= LOW_MEM_THRESHOLD * 2;
+    return sys_free_pp <= RUNNING_LOW_THRESHOLD;
 }
 
 export bool KeIsMemoryLow(void) {
     return sys_free_pp <= LOW_MEM_THRESHOLD;
 }
 
+/*
+ * Whether a normal allocation could not be given a frame, even after the discarding that it would do: the free frames
+ * and the ones that could be discarded together are under the floor. (At the floor with something to discard is
+ * low, not out.) Anything that is allowed to use the bypass class is not out of memory until much later.
+ */
 export bool KeIsOutOfMemory(void) {
-    return sys_free_pp <= CRITICAL_THRESHOLD;
+    return sys_free_pp + sys_discardable_pp < LOW_MEM_THRESHOLD;
 }
 
 /*
@@ -173,15 +210,29 @@ static void KeRaiseAllocHint(size_t from_hint, size_t frame) {
     atomic_compare_exchange_strong(&sys_alloc_hint, &expected, frame);
 }
 
-/* To be called with the count of frames just taken from the free pool: the part that the allocators have in common. */
+/*
+ * To be called with the count of frames just taken from the free pool: the part that the allocators have in common.
+ *
+ * Asks for memory back when the count goes under the floor. Allocations in the bypass class go on taking frames from
+ * under it, so this is not asked each time (that would fill the message queue, and there is nothing more for anyone to do
+ * for the second frame than for the first): only when the count crosses the floor, and now and then after that.
+ */
+static _Atomic uint32_t low_memory_messages_skipped;
+
 static void KeNoteFramesTaken(size_t n) {
     size_t free_before = atomic_fetch_sub(&sys_free_pp, n);
-    if (free_before < n || free_before - n < LOW_MEM_THRESHOLD) {       /* (for one frame: the count it had was at or under) */
-        KeLogPrintf("Sending low memory...\n");
-        KePostMessageIrq((struct msg) {
-            .type = SYSMSG_LOWMEMORY
-        });
+    size_t free_after = free_before >= n ? free_before - n : 0;
+    if (free_after >= LOW_MEM_THRESHOLD) {
+        return;
     }
+    bool crossed = free_before >= LOW_MEM_THRESHOLD || free_before < n;
+    if (!crossed && (atomic_fetch_add(&low_memory_messages_skipped, 1) & 15) != 15) {
+        return;
+    }
+    KeLogPrintf("Sending low memory...\n");
+    KePostMessageIrq((struct msg) {
+        .type = SYSMSG_LOWMEMORY
+    });
 }
 
 /* Takes the frame if it is free (that is, it is RAM, and nobody has it). True if it's now ours, with a reference. */
@@ -235,12 +286,133 @@ static size_t KeAllocPhysFrom(size_t first_frame) {
     return KeGetPhysAddr(KeGetPhysPageFromIndex(frame));
 }
 
-export size_t KeAllocPhys(void) {
+/*
+ * Who is asking, for the floor. The class of the allocation is the higher of what the caller says and what its thread
+ * is currently doing (see KeEnterMemoryBypass()): a thread that is serving a page being read in is all bypass, whatever
+ * it asks for, as what it asks for (a heap block for the request, a page of its own stack) is part of reading the page.
+ */
+static int KeThreadMemoryClass(void) {
+    struct thread* thr = KeGetCurrentThread();
+    if (thr == NULL) {
+        return KE_MEM_NORMAL;
+    }
+    if (thr->mem_emergency != 0) {
+        return KE_MEM_EMERGENCY;
+    }
+    return thr->mem_bypass != 0 ? KE_MEM_BYPASS : KE_MEM_NORMAL;
+}
+
+static size_t KeFloorOfClass(int cls) {
+    switch (cls) {
+    case KE_MEM_BYPASS:     return CRITICAL_THRESHOLD;
+    case KE_MEM_EMERGENCY:  return ABSOLUTE_RESERVE;
+    default:                return LOW_MEM_THRESHOLD;
+    }
+}
+
+static _Atomic bool sys_panicking;
+
+/* A panic is the one thing that is allowed everything that is left, as it is the last thing that will be done. */
+export void KeNoteSystemPanicking(void) {
+    atomic_store(&sys_panicking, true);
+}
+
+export void KeEnterMemoryBypass(void) {
+    struct thread* thr = KeGetCurrentThread();
+    if (thr != NULL && thr->mem_bypass != UINT8_MAX) {
+        ++thr->mem_bypass;
+    }
+}
+
+export void KeLeaveMemoryBypass(void) {
+    struct thread* thr = KeGetCurrentThread();
+    if (thr != NULL && thr->mem_bypass != 0 && thr->mem_bypass != UINT8_MAX) {
+        --thr->mem_bypass;
+    }
+}
+
+export bool KeIsMemoryBypassActive(void) {
+    return KeThreadMemoryClass() != KE_MEM_NORMAL;
+}
+
+export void KeEnterMemoryEmergency(void) {
+    struct thread* thr = KeGetCurrentThread();
+    if (thr != NULL && thr->mem_emergency != UINT8_MAX) {
+        ++thr->mem_emergency;
+    }
+}
+
+export void KeLeaveMemoryEmergency(void) {
+    struct thread* thr = KeGetCurrentThread();
+    if (thr != NULL && thr->mem_emergency != 0 && thr->mem_emergency != UINT8_MAX) {
+        --thr->mem_emergency;
+    }
+}
+
+/*
+ * Whether this can wait for, and take, a page back from the VMM: it is in the thread that it is, with nothing that
+ * stops it blocking (a spinlock, or the IRQs off for any other reason, which includes being in an interrupt). What the
+ * discarding needs is only spinlocks, but not one that this holds, and an unmap_func is allowed to rely on being run
+ * from somewhere that could block.
+ */
+static bool KeCanDiscardHere(void) {
+    if (!KeIsSchedulingInitialised() || KeGetCurrentThread() == NULL || !ArchAreInterruptsEnabled()) {
+        return false;
+    }
+    return KeGetCpu()->irq_disable_counter == 0;
+}
+
+/* Discards a few pages, to put the free count back over the floor (and the next allocation or two over it). */
+static void KeReclaimForAllocation(void) {
+    size_t target = LOW_MEM_THRESHOLD + ALLOC_RECLAIM_BATCH;
+    for (size_t discarded = 0; discarded < ALLOC_RECLAIM_BATCH + 2; ++discarded) {
+        if (atomic_load(&sys_free_pp) >= target || atomic_load(&sys_discardable_pp) == 0 || KeDiscardPage() == NULL) {
+            break;
+        }
+    }
+}
+
+/*
+ * Whether a frame may be taken now, by something of this class. At or under the floor of the normal class, a caller that
+ * can wait first gives some back; if that doesn't get the count over its own floor, there is no frame for it.
+ *
+ * It is not a promise (another CPU can take the frame, which this can't help, but the floors have a margin of
+ * frames for it), and it is not asked of the part of boot before the scheduler is up, when there is nothing to
+ * discard and nothing that could be told 'no'.
+ */
+static bool KePermitAllocation(int cls) {
+    if (!KeIsSchedulingInitialised() || atomic_load(&sys_panicking)) {
+        return true;
+    }
+    int thread_cls = KeThreadMemoryClass();
+    if (thread_cls > cls) {
+        cls = thread_cls;
+    }
+    if (atomic_load(&sys_free_pp) <= LOW_MEM_THRESHOLD && KeCanDiscardHere()) {
+        KeReclaimForAllocation();
+    }
+    return atomic_load(&sys_free_pp) > KeFloorOfClass(cls);
+}
+
+static size_t KeAllocPhysClass(int cls) {
+    if (!KePermitAllocation(cls)) {
+        return 0;
+    }
     size_t phys = KeAllocPhysFrom(0);
     if (phys == 0) {
         KeLogPrintf("Could not alloc phys!\n");
     }
     return phys;
+}
+
+/* For anything that is not the bypass or emergency class (see the top of this file). Can discard first, and can fail. */
+export size_t KeAllocPhys(void) {
+    return KeAllocPhysClass(KE_MEM_NORMAL);
+}
+
+/* The same, for what is allowed down to CRITICAL_THRESHOLD: see the top of this file for what that is. */
+export size_t KeAllocPhysBypass(void) {
+    return KeAllocPhysClass(KE_MEM_BYPASS);
 }
 
 /*
@@ -735,7 +907,11 @@ bool KeVerifyPhysTable(void) {
 static size_t zeroed_phys_buffer[ZEROED_PHYS_BUFFER_COUNT];
 static _Atomic uint8_t please_provide_zeroed_phys = 0;
 
-size_t KeAllocZeroedPhys(void) {
+static size_t KeAllocZeroedPhysClass(int cls) {
+    /* The ones kept ready are frames that are already out of the pool, so the floor has to be asked about first too. */
+    if (!KePermitAllocation(cls)) {
+        return 0;
+    }
     for (int i = 0; i < ZEROED_PHYS_BUFFER_COUNT; ++i) {
         size_t frame = atomic_load(&zeroed_phys_buffer[i]);
         if (frame != 0) {
@@ -748,12 +924,21 @@ size_t KeAllocZeroedPhys(void) {
     }
 
     please_provide_zeroed_phys = ZEROED_PHYS_BUFFER_COUNT;
-    size_t frame = KeAllocPhys();
+    size_t frame = KeAllocPhysFrom(0);
     if (frame == 0) {
+        KeLogPrintf("Could not alloc phys!\n");
         return 0;       /* out of memory: there is no frame to zero (frame 0 is not a frame we own) */
     }
     KeZeroPhysPage(frame);
     return frame;
+}
+
+size_t KeAllocZeroedPhys(void) {
+    return KeAllocZeroedPhysClass(KE_MEM_NORMAL);
+}
+
+export size_t KeAllocZeroedPhysBypass(void) {
+    return KeAllocZeroedPhysClass(KE_MEM_BYPASS);
 }
 
 bool KeProvideZeroedPhys(size_t phys) {

@@ -495,6 +495,7 @@ static void WmBackgroundBootThread(void*) {
     struct module_instance* acpi = KeLoadResidentModule("drv0:/SYSTEM/ACPI.SYS");
     (void) acpi;
     int res = ((int (*)(void)) KeFindResidentModuleSymbol(acpi, "ACPI.SYS", "InitDriver"))();
+    KeLogPrintf("ACPI.SYS initdriver returned with %d\n", res);
     if (res != 0) {
         KeCloseModule(KeGetKernelVas(), acpi);
     }

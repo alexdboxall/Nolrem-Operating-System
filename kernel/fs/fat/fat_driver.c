@@ -46,6 +46,9 @@ indirect static void FatDriverThread(void* _fat) {
             continue;
         }
 
+        /* If this is part of reading a page in, so is what the thread allocates for it (see AIO_FLAG_ON_CRITICAL_PAGING_PATH). */
+        bool serving = KeBeginServingIO(req.aio);
+
         int status;
         PROF(fatreq_b, req.aio->transfer.offset, req.aio->transfer.length_remaining);
         if (req.directory) {
@@ -75,6 +78,7 @@ indirect static void FatDriverThread(void* _fat) {
             }
         }
         PROF(fatreq_e, 0, status);
+        KeEndServingIO(serving);
         KeSignalDoneIO(req.aio, status);
     }
 }

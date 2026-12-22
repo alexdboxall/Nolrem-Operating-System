@@ -739,8 +739,10 @@ indirect void FloppyDriverThread(void* _flp) {
         if (have_request) {
             next_timeout = MS_TO_NS(MOTOR_IDLE_MS);
             PROF(flpio_b, aio->transfer.offset / SECTOR_SIZE, aio->transfer.length_remaining / SECTOR_SIZE);
+            bool serving = KeBeginServingIO(aio);       /* (see AIO_FLAG_ON_CRITICAL_PAGING_PATH) */
             int res = FloppyIo((struct floppy_data*) aio->node->data, &aio->transfer);
             PROF(flpio_e, 0, res);
+            KeEndServingIO(serving);
             KeSignalDoneIO(aio, res);
 
         } else {

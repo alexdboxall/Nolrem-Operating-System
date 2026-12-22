@@ -52,7 +52,10 @@ indirect static void RoThread(void* context) {
         if (KeGetMessage(vol->msgbox, &req, TIMEOUT_INFINITE) != 0) {
             continue;
         }
-        KeSignalDoneIO(req.aio, RoHandleRequest(&req));
+        bool serving = KeBeginServingIO(req.aio);       /* (see AIO_FLAG_ON_CRITICAL_PAGING_PATH) */
+        int status = RoHandleRequest(&req);
+        KeEndServingIO(serving);
+        KeSignalDoneIO(req.aio, status);
     }
 }
 

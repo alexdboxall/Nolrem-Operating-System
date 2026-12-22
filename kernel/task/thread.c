@@ -100,8 +100,15 @@ static size_t KeTrimStackFrom(struct thread* thr, size_t sp) {
     return freed;
 }
 
+/*
+ * For the stack of what is run to bring a page in (the fault handler, and what it calls for the I/O, a reload or a
+ * decompression): the pages come from the part of the free pool that is kept for that, and when even those are not
+ * there is nothing to do but stop, as the fault can't be failed.
+ */
 void KeEnsureKernelStackCritical(size_t bytes) {
+    KeEnterMemoryBypass();
     int res = KeEnsureStackFrom(KeGetCurrentThread(), (size_t) __builtin_frame_address(0), bytes);
+    KeLeaveMemoryBypass();
     if (res != 0) {
         KePanic(PANIC_OUT_OF_MEMORY);
     }
@@ -188,7 +195,8 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
     thr->pf_depth = 0;
     thr->num_pf_pins = 0;
     thr->pf_instr = 0;
-    thr->block_forbidden_depth = 0; /* TODO: set to >1 ? e.g. like IRQ counter? */
+    thr->mem_bypass = 0;
+    thr->mem_emergency = 0;
     thr->last_time_scheduled = 0;
     thr->next_waiting_timer = NULL;
     thr->next_waiting_sem = NULL;

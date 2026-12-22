@@ -27,7 +27,7 @@ struct phys_page;
  * go straight to this).
  *
  *  - KeAllocPhys():  returns the address of a free frame with one reference (the caller's), or 0 if there
- *                    is none. The contents are NOT cleared.
+ *                    is none to spare (see 'The floor', below). The contents are NOT cleared.
  *  - KeRefPhys():    adds a reference to a frame that is currently allocated.
  *  - KeDerefPhys():  drops one. The frame goes back to the free pool when the last one goes.
  *
@@ -49,6 +49,40 @@ void KeDerefPhys(size_t phys);
 
 /* Like KeAllocPhys(), but the frame is zeroed. A few are kept ready, so this is usually quick. */
 size_t KeAllocZeroedPhys(void);
+
+/*
+ * The floor.
+ *
+ * KeAllocPhys() and KeAllocZeroedPhys() are for everything that can be told 'no': they won't take the frames that are kept
+ * for what has to work for memory to be given back. Once there are LOW_MEM_THRESHOLD (phys.c) frames free or fewer, the
+ * allocation first discards a few pages (if it is in a thread that can wait, and not holding a spinlock: otherwise it
+ * only looks at the count), and if that leaves the count above the floor it takes a frame, and if not it returns 0. The
+ * caller must be ready for that: a thread, a mutex or a stack that can't be made is a failure to return, not a panic.
+ *
+ * The 'bypass' class is allowed below that, down to CRITICAL_THRESHOLD, and is for what is done to read a clean page of a
+ * file back in: the fault handler's own frame for the page, the page tables and the heap that the VMM keeps for itself, and
+ * everything that the I/O for the read allocates, wherever it is done. Only that, as a frame that it takes is back in the
+ * pool whenever its page is discarded. Below that is the 'emergency' class, for the hard error that tells the user (see
+ * KeHardError()), and the last few frames of all are not given out, but to a panic.
+ *
+ *  - KeAllocPhysBypass(), KeAllocZeroedPhysBypass(): the same, for the bypass class.
+ *  - KeEnterMemoryBypass(), KeLeaveMemoryBypass(): for the current thread, makes everything that it allocates (frames, and
+ *      so heap, stack pages, and the faults that take them) the bypass class until the matching Leave. They nest. This is
+ *      for a thread that is working on a read of a page, and so the worker threads of a filesystem or a disk start it
+ *      when a request has AIO_FLAG_ON_CRITICAL_PAGING_PATH (aio.h), and end it when they are done with the request.
+ *  - KeEnterMemoryEmergency(), KeLeaveMemoryEmergency(): the same for the emergency class.
+ *  - KeIsMemoryBypassActive(): whether the current thread is in either.
+ */
+size_t KeAllocPhysBypass(void);
+size_t KeAllocZeroedPhysBypass(void);
+void KeEnterMemoryBypass(void);
+void KeLeaveMemoryBypass(void);
+void KeEnterMemoryEmergency(void);
+void KeLeaveMemoryEmergency(void);
+bool KeIsMemoryBypassActive(void);
+
+/* A panic is about to be shown: from now on any frame that is left may be taken. */
+void KeNoteSystemPanicking(void);
 
 /* Offers a zeroed frame (that the caller holds the only reference to) to the pool of ready ones. True if taken. */
 bool KeProvideZeroedPhys(size_t phys);
@@ -99,5 +133,5 @@ void KeUpdateDiscardableCount(struct phys_page* pp);
 bool KeVerifyPhysTable(void);
 
 bool KeIsMemoryRunningLow(void);      /* start thinking about tossing caches */
-bool KeIsMemoryLow(void);             /* discarding now, toss everything possible */
-bool KeIsOutOfMemory(void);         /* stop servicing any user allocs */
+bool KeIsMemoryLow(void);             /* at the floor: discarding now, toss everything possible */
+bool KeIsOutOfMemory(void);         /* stop servicing any user allocs: the free frames and the ones that could be discarded are under the floor */

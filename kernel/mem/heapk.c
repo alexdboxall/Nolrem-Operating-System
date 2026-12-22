@@ -21,7 +21,8 @@ export void* KeAllocHeap(size_t bytes) {
         return NULL;
     }
     KeAcquireSpinlock(&heap_lock);
-    if (KeIsOutOfMemory() && KeIsSchedulingInitialised()) {
+    /* (What is serving the reading in of a page can't be told no: see KeEnterMemoryBypass().) */
+    if (KeIsOutOfMemory() && KeIsSchedulingInitialised() && !KeIsMemoryBypassActive()) {
         KeReleaseSpinlock(&heap_lock);
         return NULL;
     }

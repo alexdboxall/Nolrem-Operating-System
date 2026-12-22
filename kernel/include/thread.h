@@ -59,9 +59,13 @@ struct thread {
     uint32_t irq_disable_counter;
     uint64_t last_time_scheduled;
     int last_error;
-    uint16_t block_forbidden_depth;     /* if 0, we can block (i.e. discard) safely */ 
-                                        /* TODO: set this! (spinlocks, irqs? up/down)*/
-                                        /* TODO: set/initialise*/
+
+    /*
+     * Which part of the free pool the thread's allocations may take: see KeEnterMemoryBypass() (phys.h). The counts nest.
+     * (Whether it can wait to discard something is not kept here, it is what the CPU's irq_disable_counter says.)
+     */
+    uint8_t mem_bypass;
+    uint8_t mem_emergency;
     /*
      * A 'managed' kernel stack is one from KeAllocKernelStack(): its address range is all reserved, but only
      * [kstack_committed_low, top) has memory behind it. See KeEnsureKernelStack().

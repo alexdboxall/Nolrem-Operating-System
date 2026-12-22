@@ -4,6 +4,7 @@ DRIVER_NAME = ACPI.SYS
 CC = /Users/alex/Desktop/TOS/toolchain/output/bin/i386-elf-gcc
 AS = nasm
 STRIP = /Users/alex/Desktop/TOS/toolchain/output/bin/i386-elf-strip
+OBJCOPY = /Users/alex/Desktop/TOS/toolchain/output/bin/i386-elf-objcopy
 FAKE_CROSS_COMPILER = -m32 -march=i486 -I"." -I"../../../source/include" -I"../../../source" -I"../../../../common"
 
 # -fvisibility=internal: only what is marked 'export' can be found by anyone else (that is InitDriver()).
@@ -18,6 +19,22 @@ CSOURCES = $(filter-out test/%, $(wildcard *.c) $(wildcard */*.c) $(wildcard */*
 COBJECTS = $(patsubst %.c, %.o, $(CSOURCES))
 ASMOBJECTS = $(patsubst %.s, %.oo, $(wildcard *.s) $(wildcard */*.s) $(wildcard */*/*.s) $(wildcard */*/*/*.s))
 
+# Nearly all of ACPICA is run on the worker thread or on one that waits for it, never from an interrupt handler or with
+# interrupts off or a spinlock held (os.c and worker.c have the details), so a page of it can be read in when it is needed,
+# and all of it is marked pageable: .text goes to .pageable, and the read only data (and the strings) to .pageablerodata,
+# which is where driver.ld collects what is not locked in memory. It is done to the object files of ACPICA, and not with the
+# macro in its source, so that it needs no changes to what is ACPICA's, and an update of it needs none either. The glue (the
+# files in this directory) uses the macros, as the rest of the system does, and what is in it that has to stay in memory
+# (what runs from the interrupt, and what the first part of a thread is) does not have it.
+PAGEABLE_RENAMES = --rename-section .text=.pageable \
+	--rename-section .text.unlikely=.pageable \
+	--rename-section .rodata=.pageablerodata \
+	--rename-section .rodata.str1.1=.pageablerodata.str1.1 \
+	--rename-section .rodata.str1.4=.pageablerodata.str1.4 \
+	--rename-section .rodata.cst4=.pageablerodata.cst4 \
+	--rename-section .rodata.cst8=.pageablerodata.cst8 \
+	--rename-section .rodata.cst16=.pageablerodata.cst16
+
 build: $(COBJECTS) $(ASMOBJECTS)
 	$(CC) -T ../../../source/machine/driver.ld -o $(DRIVER_NAME) $^ $(LINK_FLAGS) $(LINKER_STRIP)
 	objdump -dRrwC -Mintel $(DRIVER_NAME) >> disassembly.txt
@@ -29,6 +46,7 @@ build: $(COBJECTS) $(ASMOBJECTS)
 %.o: %.c
 	$(CC) $(CPPDEFINES) $(COMPILE_FLAGS) $^ -o $@
 	rm $^
+	$(if $(findstring acpica/,$@),$(OBJCOPY) $(PAGEABLE_RENAMES) $@)
 
 %.oo: %.s
 	$(AS) -felf32 $^ -o $@

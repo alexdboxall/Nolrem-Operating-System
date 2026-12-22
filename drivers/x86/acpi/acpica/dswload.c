@@ -261,6 +261,7 @@ AcpiDsInitCallbacks (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiDsLoad1BeginOp (
     ACPI_WALK_STATE         *WalkState,
     ACPI_PARSE_OBJECT       **OutOp)
@@ -560,6 +561,7 @@ AcpiDsLoad1BeginOp (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiDsLoad1EndOp (
     ACPI_WALK_STATE         *WalkState)
 {

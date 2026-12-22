@@ -1,900 +1,507 @@
-/* 
- * Simulate Werror in this file. The rest of ACPICA gives warnings, so it's 
+/*
+ * Simulate Werror in this file. The rest of ACPICA gives warnings, so it's
  * not given in the makefile.
  */
 #pragma GCC diagnostic error "-Wall"
 #pragma GCC diagnostic error "-Wextra"
 
+/*
+ * os.c: the OS Services Layer, which is everything that ACPICA needs from the system it is running on. It has nothing
+ * to do with finding the buttons or evaluating methods, which are in init.c and events.c.
+ *
+ * Things that are different here from what you might expect:
+ *
+ *  - ACPICA's "spinlocks" are mutexes (see AcpiOsCreateLock()). Nothing in here is ever called with interrupts off, as
+ *    ACPICA is never entered from a real interrupt handler: the SCI and the deferred work are run by the worker thread
+ *    (worker.c). So no lock needs to be a lock that keeps interrupts disabled, and nothing that ACPICA touches while it
+ *    has one has to stay in memory.
+ *
+ *  - All of ACPICA that is running does so on a thread that has had its kernel stack made big enough (glue.h).
+ */
+
 #include <log.h>
-#include <fcntl.h>
-#include <vfs.h>
 #include <string.h>
 #include <common.h>
-#include <interrupt.h>
 #include <heap.h>
 #include <vmm.h>
 #include <phys.h>
 #include <thread.h>
-#include <scheduler.h>
-#include <cpu.h>
-#include <spinlock.h>
 #include <sem.h>
 #include <mutex.h>
 #include <timer.h>
-#include <panic.h>
-#include <sys/stat.h>
+#include <errno.h>
+#include <arch.h>
 #include <machine/x86.h>
 
-/*
- * TODO: some bad news ... 
- * "The one who holds a spinlock must be locked into virtual memory" (otherwise code at IRQL_SCHEDULER+ i.e. the critical section
- * could be paged out...).
- * 
- * 
- * Holding mutexes should be fine, but spinlocks are a big no no. How often does ACPICA use spinlocks? Is it controlled
- * by AML? Can it get away with a less strong locking mechanism??
- * 
- * Or, the ACPICA spec seems to think a single threaded mode is okay and means spinlocks et. al. can just be no-ops.
- * How would that work?
- */
+#include "glue.h"
 
-#include "acpi.h"
+/* ---- starting and stopping ---- */
 
-ACPI_STATUS AcpiOsInitialize()
+static struct mutex pci_mutex;
+
+pageable ACPI_STATUS AcpiOsInitialize(void)
 {
-    KeLogPrintf("AcpiOsInitialize\n");
+    KeInitStaticMutex(&pci_mutex);
     return AE_OK;
 }
 
-ACPI_STATUS AcpiOsTerminate()
+pageable ACPI_STATUS AcpiOsTerminate(void)
 {
-    KeLogPrintf("AcpiOsTerminate\n");
     return AE_OK;
 }
 
-ACPI_PHYSICAL_ADDRESS AcpiOsGetRootPointer()
+pageable ACPI_PHYSICAL_ADDRESS AcpiOsGetRootPointer(void)
 {
-    KeLogPrintf("AcpiOsGetRootPointer\n");
-    ACPI_PHYSICAL_ADDRESS Ret = 0;
-    AcpiFindRootPointer(&Ret);
-    return Ret;
+    ACPI_PHYSICAL_ADDRESS root = 0;
+    if (ACPI_FAILURE(AcpiFindRootPointer(&root))) {
+        return 0;
+    }
+    return root;
 }
 
-ACPI_STATUS AcpiOsPredefinedOverride(const ACPI_PREDEFINED_NAMES* PredefinedObject, ACPI_STRING* NewValue)
-{    
-    KeLogPrintf("AcpiOsPredefinedOverride\n");
+/* ---- overrides: we have none ---- */
 
-    if (!PredefinedObject || !NewValue) {
+pageable ACPI_STATUS AcpiOsPredefinedOverride(const ACPI_PREDEFINED_NAMES* PredefinedObject, ACPI_STRING* NewValue)
+{
+    if (PredefinedObject == NULL || NewValue == NULL) {
         return AE_BAD_PARAMETER;
     }
-
     *NewValue = NULL;
     return AE_OK;
 }
 
-ACPI_STATUS AcpiOsTableOverride(ACPI_TABLE_HEADER* ExistingTable, ACPI_TABLE_HEADER** NewTable)
+pageable ACPI_STATUS AcpiOsTableOverride(ACPI_TABLE_HEADER* ExistingTable, ACPI_TABLE_HEADER** NewTable)
 {
-    KeLogPrintf("AcpiOsTableOverride\n");
-
+    if (ExistingTable == NULL || NewTable == NULL) {
+        return AE_BAD_PARAMETER;
+    }
     *NewTable = NULL;
     return AE_OK;
 }
 
-ACPI_STATUS AcpiOsPhysicalTableOverride(ACPI_TABLE_HEADER* ExistingTable, ACPI_PHYSICAL_ADDRESS* NewAddress, UINT32* NewTableLength)
+pageable ACPI_STATUS AcpiOsPhysicalTableOverride(ACPI_TABLE_HEADER* ExistingTable, ACPI_PHYSICAL_ADDRESS* NewAddress, UINT32* NewTableLength)
 {
-    KeLogPrintf("AcpiOsPhysicalTableOverride\n");
-
+    if (ExistingTable == NULL || NewAddress == NULL || NewTableLength == NULL) {
+        return AE_BAD_PARAMETER;
+    }
     *NewAddress = 0;
+    *NewTableLength = 0;
     return AE_OK;
 }
 
-ACPI_STATUS AcpiOsReadPort(ACPI_IO_ADDRESS Address, UINT32* Value, UINT32 Width)
-{
-    KeLogPrintf("AcpiOsReadPort\n");
+/* ---- I/O ports ---- */
 
-    if (Width == 8) *Value = inb(Address);
-    else if (Width == 16) *Value = inw(Address);
-    else if (Width == 32) *Value = inl(Address);
+pageable ACPI_STATUS AcpiOsReadPort(ACPI_IO_ADDRESS Address, UINT32* Value, UINT32 Width)
+{
+    if (Address > 0xFFFF) {
+        return AE_BAD_ADDRESS;
+    }
+    uint16_t port = (uint16_t) Address;
+
+    if (Width == 8) *Value = inb(port);
+    else if (Width == 16) *Value = inw(port);
+    else if (Width == 32) *Value = inl(port);
     else return AE_BAD_PARAMETER;
     return AE_OK;
 }
 
-ACPI_STATUS AcpiOsWritePort(ACPI_IO_ADDRESS Address, UINT32 Value, UINT32 Width)
+pageable ACPI_STATUS AcpiOsWritePort(ACPI_IO_ADDRESS Address, UINT32 Value, UINT32 Width)
 {
-    KeLogPrintf("AcpiOsWritePort\n");
+    if (Address > 0xFFFF) {
+        return AE_BAD_ADDRESS;
+    }
+    uint16_t port = (uint16_t) Address;
 
-    if (Width == 8) outb(Address, (uint8_t) Value);
-    else if (Width == 16) outw(Address, (uint16_t) Value);
-    else if (Width == 32) outl(Address, Value);
+    if (Width == 8) outb(port, (uint8_t) Value);
+    else if (Width == 16) outw(port, (uint16_t) Value);
+    else if (Width == 32) outl(port, Value);
     else return AE_BAD_PARAMETER;
     return AE_OK;
 }
 
-UINT64 AcpiOsGetTimer(void)
-{
-    KeLogPrintf("AcpiOsGetTimer\n");
+/* ---- time ---- */
 
-    /* returns it in 100 nanosecond units */
+pageable UINT64 AcpiOsGetTimer(void)
+{
+    /* In 100 nanosecond units. */
     return KeGetTimeSinceBoot() / 100;
 }
 
-void AcpiOsWaitEventsComplete(void)
+pageable void AcpiOsStall(UINT32 Microseconds)
 {
-    KeLogPrintf("acpi: AcpiOsWaitEventsComplete\n");
-    KePanic(PANIC_NOT_IMPLEMENTED);
-}
-
-//https://github.com/no92/vineyard/blob/dev/kernel/driver/acpi/osl/pci.c
-ACPI_STATUS AcpiOsReadPciConfiguration(ACPI_PCI_ID* PciId, UINT32 Register, UINT64* Value, UINT32 Width)
-{
-    KeLogPrintf("AcpiOsReadPciConfiguration\n");
-
-    uint32_t regAligned = Register & ~0x03U;
-    uint32_t offset = Register & 0x03U;
-    uint32_t addr = (uint32_t) ((uint32_t) (PciId->Bus << 16) | (uint32_t) (PciId->Device << 11) | (uint32_t) (PciId->Function << 8) | ((uint32_t) 0x80000000) | regAligned);
-
-    outl(0xCF8, addr);
-
-    uint32_t ret = inl(0xCFC);
-
-    void* res = (char*) &ret + offset;
-    size_t count = Width >> 3;
-    *Value = 0;
-
-    memcpy(Value, res, count);
-
-    return AE_OK;
-}
-
-ACPI_STATUS AcpiOsWritePciConfiguration(ACPI_PCI_ID* PciId, UINT32 Register, UINT64 Value, UINT32 Width)
-{
-    KeLogPrintf("AcpiOsWritePciConfiguration\n");
-
-    uint32_t addr = (uint32_t) ((uint32_t) (PciId->Bus << 16) | (uint32_t) (PciId->Device << 11) | (uint32_t) (PciId->Function << 8) | ((uint32_t) 0x80000000));
-    addr += Register;
-
-    outl(0xCF8, addr);
-
-    switch (Width) {
-    case 8:
-        outb(0xCFC, Value & 0xFF);
-        break;
-    case 16:
-        outw(0xCFC, Value & 0xFFFF);
-        break;
-    case 32:
-        outl(0xCFC, Value & 0xFFFFFFFF);
-        break;
-    default:
-        KeLogPrintf("acpi: AcpiOsWritePciConfiguration bad width!\n");
-        KePanic(PANIC_DRIVER_FAULT);
-        break;
-    }
-
-    return AE_OK;
-
-}
-
-ACPI_STATUS AcpiOsSignal(UINT32 Function, void* Info)
-{
-    KeLogPrintf("AcpiOsSignal\n");
-
-    switch (Function) {
-    case ACPI_SIGNAL_FATAL:
-        KeLogPrintf("acpi: AML fatal opcode\n");
-        KePanic(PANIC_DRIVER_FAULT);
-        break;
-    case ACPI_SIGNAL_BREAKPOINT:
-        KeLogPrintf("acpi: AML breakpoint\n");
-        KePanic(PANIC_DRIVER_FAULT);
-        break;
-    default:
-        KeLogPrintf("acpi: AcpiOsSignal\n");
-        KePanic(PANIC_DRIVER_FAULT);
-        return AE_BAD_PARAMETER;
-    }
-
-    return AE_OK;
-}
-
-ACPI_STATUS AcpiOsReadMemory(ACPI_PHYSICAL_ADDRESS Address, UINT64* Value, UINT32 Width)
-{
-    KeLogPrintf("acpi: TODO: read memory...");
-    if (Width == 8) {
-        uint8_t* a = (uint8_t*) (size_t) Address;
-        *Value = *a;
-    }
-    else if (Width == 16) {
-        uint16_t* a = (uint16_t*) (size_t) Address;
-        *Value = *a;
-    }
-    else if (Width == 32) {
-        uint32_t* a = (uint32_t*) (size_t) Address;
-        *Value = *a;
-    }
-    else if (Width == 64) {
-        uint64_t* a = (uint64_t*) (size_t) Address;
-        *Value = *a;
-    }
-    else return AE_BAD_PARAMETER;
-    return AE_OK;
-}
-
-ACPI_STATUS AcpiOsEnterSleep(UINT8 SleepState, UINT32 RegaValue, UINT32 RegbValue)
-{
-    KeLogPrintf("AcpiOsEnterSleep\n");
-    return AE_OK;
-}
-
-ACPI_STATUS AcpiOsWriteMemory(ACPI_PHYSICAL_ADDRESS Address, UINT64 Value, UINT32 Width)
-{
-    KeLogPrintf("acpi: TODO: write memory...");
-
-    if (Width == 8) {
-        uint8_t* a = (uint8_t*) (size_t) Address;
-        *a = Value;
-    }
-    else if (Width == 16) {
-        uint16_t* a = (uint16_t*) (size_t) Address;
-        *a = Value;
-    }
-    else if (Width == 32) {
-        uint32_t* a = (uint32_t*) (size_t) Address;
-        *a = Value;
-    }
-    else if (Width == 64) {
-        uint64_t* a = (uint64_t*) (size_t) Address;
-        *a = Value;
-    }
-    else return AE_BAD_PARAMETER;
-    return AE_OK;
-}
-
-void* AcpiOsMapMemory(ACPI_PHYSICAL_ADDRESS PhysicalAddress, ACPI_SIZE Length)
-{	
-    KeLogPrintf("AcpiOsMapMemory 0x%X 0x%X\n", (uint32_t) PhysicalAddress, (uint32_t) Length);
-    
-    int extra = (PhysicalAddress & (PAGE_SIZE - 1));
-    size_t virt = (size_t) KeAllocFixedMemory(PhysicalAddress & ~(PAGE_SIZE - 1), Length + extra, VP_WRITE);
-    //size_t virt = MapVirt(PhysicalAddress & ~(PAGE_SIZE - 1), 0, Length + extra, VM_READ | VM_WRITE | VM_LOCK | VM_MAP_HARDWARE, NULL, 0);
-    KeLogPrintf("Got virt: 0x%X\nReturning: 0x%X\n", virt, virt | (PhysicalAddress & (PAGE_SIZE - 1)));
-    return (void*) (size_t) (virt | (PhysicalAddress & (PAGE_SIZE - 1)));
-}
-
-void AcpiOsUnmapMemory(void* where, ACPI_SIZE length)
-{
-    KeLogPrintf("AcpiOsUnmapMemory\n");
-    KeFreeMemory(where, length);
-    //UnmapVirt(((size_t) where) & ~(PAGE_SIZE - 1), length);
-}
-
-ACPI_STATUS AcpiOsGetPhysicalAddress(void* LogicalAddress, ACPI_PHYSICAL_ADDRESS* PhysicalAddress)
-{
-    KeLogPrintf("AcpiOsGetPhysicalAddress\n");
-
     /*
-     * Shouldn't (?) have race conditions, as ACPI.SYS made the mappings anyway,
-     * no one else will be taking them away. 
+     * A busy wait, as it has to be shorter than a thread switch is. The time since boot only moves when the timer
+     * interrupt does, so it is too coarse to use for this: the performance counter is (and ACPICA asks for 100us at most).
      */
-    struct virt_page* vp = KeGetVirtualPageFromVirt(KeGetCurrentVas(), (size_t) LogicalAddress);
-    if (vp == NULL) {
-        return AE_NO_MEMORY;
+    uint64_t frequency = ArchGetPerformanceCounterFrequency();
+    if (frequency == 0) {
+        uint64_t end = KeGetTimeSinceBoot() + (uint64_t) Microseconds * 1000 + 1;
+        while (KeGetTimeSinceBoot() < end) {
+            ;
+        }
+        return;
     }
-    *PhysicalAddress = vp->phys;
-    return AE_OK;
-}
 
-void* AcpiOsAllocate(ACPI_SIZE Size)
-{
-    return AllocHeap(Size);
-}
-
-void AcpiOsFree(void* Memory)
-{
-    FreeHeap(Memory);
-}
-
-BOOLEAN AcpiOsReadable(void* Memory, ACPI_SIZE Length)
-{
-    KeLogPrintf("AcpiOsReadable 0x%X\n", Memory);
-    return true;
-}
-
-BOOLEAN AcpiOsWritable(void* Memory, ACPI_SIZE Length)
-{
-    KeLogPrintf("AcpiOsWritable 0x%X\n", Memory);
-    return true;
-}
-
-ACPI_THREAD_ID AcpiOsGetThreadId()
-{
-    KeLogPrintf("AcpiOsGetThreadId\n");
-    // TODO: @@@
-    return 1;
-    //return GetCurrentThread()->
-    //return GetThread()->thread_id;
-}
-
-ACPI_STATUS AcpiOsExecute(ACPI_EXECUTE_TYPE Type, ACPI_OSD_EXEC_CALLBACK Function, void* Context)
-{
-    KeLogPrintf("AcpiOsExecute %d\n", Type);
-
-    KeCreateThread(KeGetKernelVas(), Function, Context);
-    return AE_OK;
-}
-
-void AcpiOsSleep(UINT64 Milliseconds)
-{
-    KeLogPrintf("AcpiOsSleep\n");
-    KeSleepMilli(Milliseconds);
-}
-
-void AcpiOsStall(UINT32 Microseconds)
-{
-    KeLogPrintf("AcpiOsStall\n");
-
-    uint64_t end = KeGetTimeSinceBoot() + Microseconds * 1000 + 1;
-    while (KeGetTimeSinceBoot() < end) {
+    uint64_t start = ArchGetPerformanceCounter();
+    uint64_t ticks = (uint64_t) Microseconds * frequency / 1000000 + 1;
+    while (ArchGetPerformanceCounter() - start < ticks) {
         ;
     }
 }
 
-ACPI_STATUS AcpiOsCreateSemaphore(UINT32 MaxUnits, UINT32 InitialUnits, ACPI_SEMAPHORE* OutHandle)
+pageable void AcpiOsSleep(UINT64 Milliseconds)
 {
-    struct sem* sem = KeCreateSem(MaxUnits, MaxUnits - InitialUnits);    
-    *OutHandle = (void*) sem;
-    return AE_OK;
+    KeSleepMilli(Milliseconds);
 }
 
-ACPI_STATUS AcpiOsDeleteSemaphore(ACPI_SEMAPHORE Handle)
-{
-    KeDerefObject((struct sem*) Handle);
-    return AE_OK;
-}
+/* ---- PCI configuration space (mechanism 1, which is all there is on anything that has the ports below) ---- */
 
-ACPI_STATUS AcpiOsWaitSemaphore(ACPI_SEMAPHORE Handle, UINT32 Units, UINT16 Timeout)
+static pageable ACPI_STATUS PciCheckAddress(const ACPI_PCI_ID* id, UINT32 reg, UINT32 width)
 {
-    if (Units > 1) {
-        KeLogPrintf("AcpiOsWaitSemaphore units > 1\n");
+    if (id == NULL || (width != 8 && width != 16 && width != 32 && width != 64)) {
+        return AE_BAD_PARAMETER;
+    }
+    if (id->Segment != 0) {
         return AE_SUPPORT;
     }
-    
-    if (Timeout == 0xFFFF) {
-        KeAcquireSem((struct sem*) Handle, TIMEOUT_INFINITE);
-        return AE_OK;
+    if (id->Bus > 255 || id->Device > 31 || id->Function > 7 || reg + width / 8 > 256) {
+        return AE_BAD_PARAMETER;
+    }
+    return AE_OK;
+}
+
+static pageable uint32_t PciConfigAddress(const ACPI_PCI_ID* id, UINT32 reg)
+{
+    return 0x80000000U | ((uint32_t) id->Bus << 16) | ((uint32_t) id->Device << 11) | ((uint32_t) id->Function << 8) | (reg & ~3U);
+}
+
+pageable ACPI_STATUS AcpiOsReadPciConfiguration(ACPI_PCI_ID* PciId, UINT32 Register, UINT64* Value, UINT32 Width)
+{
+    ACPI_STATUS status = PciCheckAddress(PciId, Register, Width);
+    if (ACPI_FAILURE(status)) {
+        return status;
     }
 
-    int res = KeAcquireSem((struct sem*) Handle, MS_TO_NS(Timeout));
+    /* The address register and the data register are a pair, so only one thing can be using them at a time. */
+    KeAcquireMutex(&pci_mutex, TIMEOUT_INFINITE);
+    if (Width == 32 && (Register & 3) == 0) {
+        outl(0xCF8, PciConfigAddress(PciId, Register));
+        *Value = inl(0xCFC);
+
+    } else {
+        /* Anything else is done a byte at a time, as the data register is for the 4 bytes starting at the aligned address. */
+        uint64_t result = 0;
+        for (UINT32 i = 0; i < Width / 8; ++i) {
+            UINT32 reg = Register + i;
+            outl(0xCF8, PciConfigAddress(PciId, reg));
+            result |= (uint64_t) inb((uint16_t) (0xCFC + (reg & 3))) << (8 * i);
+        }
+        *Value = result;
+    }
+    KeReleaseMutex(&pci_mutex);
+
+    return AE_OK;
+}
+
+pageable ACPI_STATUS AcpiOsWritePciConfiguration(ACPI_PCI_ID* PciId, UINT32 Register, UINT64 Value, UINT32 Width)
+{
+    ACPI_STATUS status = PciCheckAddress(PciId, Register, Width);
+    if (ACPI_FAILURE(status)) {
+        return status;
+    }
+
+    KeAcquireMutex(&pci_mutex, TIMEOUT_INFINITE);
+    if (Width == 32 && (Register & 3) == 0) {
+        outl(0xCF8, PciConfigAddress(PciId, Register));
+        outl(0xCFC, (uint32_t) Value);
+
+    } else {
+        for (UINT32 i = 0; i < Width / 8; ++i) {
+            UINT32 reg = Register + i;
+            outl(0xCF8, PciConfigAddress(PciId, reg));
+            outb((uint16_t) (0xCFC + (reg & 3)), (uint8_t) (Value >> (8 * i)));
+        }
+    }
+    KeReleaseMutex(&pci_mutex);
+
+    return AE_OK;
+}
+
+/* ---- AML's Fatal() and Breakpoint ---- */
+
+pageable ACPI_STATUS AcpiOsSignal(UINT32 Function, void* Info)
+{
+    /*
+     * The firmware is allowed to say that it has hit something fatal, but that is about its own methods and not about
+     * us: there's no reason to take the system down for it, so just say.
+     */
+    switch (Function) {
+    case ACPI_SIGNAL_FATAL: {
+        ACPI_SIGNAL_FATAL_INFO* fatal = Info;
+        if (fatal != NULL) {
+            KeLogPrintf("acpi: AML Fatal(): type 0x%X, code 0x%X, argument 0x%X\n", fatal->Type, fatal->Code, fatal->Argument);
+        } else {
+            KeLogPrintf("acpi: AML Fatal()\n");
+        }
+        return AE_OK;
+    }
+    case ACPI_SIGNAL_BREAKPOINT:
+        KeLogPrintf("acpi: AML Breakpoint: %s\n", Info != NULL ? (const char*) Info : "");
+        return AE_OK;
+    default:
+        return AE_BAD_PARAMETER;
+    }
+}
+
+/* ---- memory ---- */
+
+pageable void* AcpiOsMapMemory(ACPI_PHYSICAL_ADDRESS PhysicalAddress, ACPI_SIZE Length)
+{
+    if (Length == 0 || PhysicalAddress > SIZE_MAX || Length > SIZE_MAX - PAGE_SIZE || (size_t) PhysicalAddress > SIZE_MAX - Length) {
+        /* The kernel's addresses are 32 bits. Anything above 4GB can't be given a virtual address that we can use. */
+        return NULL;
+    }
+
+    size_t offset = (size_t) PhysicalAddress & (PAGE_SIZE - 1);
+    void* base = KeAllocFixedMemory((size_t) PhysicalAddress - offset, Length + offset, VP_WRITE);
+    if (base == NULL) {
+        return NULL;
+    }
+    return (uint8_t*) base + offset;
+}
+
+pageable void AcpiOsUnmapMemory(void* where, ACPI_SIZE length)
+{
+    /* What was mapped is the pages around it, and it is those that are given back. */
+    size_t offset = (size_t) where & (PAGE_SIZE - 1);
+    KeFreeMemory((uint8_t*) where - offset, length + offset);
+}
+
+/*
+ * Memory (not I/O) for what ACPICA reads and writes by physical address (the address of a register in a Generic Address
+ * Structure). It's mapped for the one access and then unmapped: it's rare, and not worth keeping a mapping for.
+ */
+static pageable ACPI_STATUS AccessPhysicalMemory(ACPI_PHYSICAL_ADDRESS address, UINT64* value, UINT32 width, bool write)
+{
+    if (width != 8 && width != 16 && width != 32 && width != 64) {
+        return AE_BAD_PARAMETER;
+    }
+
+    void* p = AcpiOsMapMemory(address, width / 8);
+    if (p == NULL) {
+        return AE_NO_MEMORY;
+    }
+
+    void* high = (void*) ((size_t) p + 4);   /* (only used for 64 bits) */
+
+    if (write) {
+        switch (width) {
+        case 8:  *(volatile uint8_t*) p = (uint8_t) *value; break;
+        case 16: *(volatile uint16_t*) p = (uint16_t) *value; break;
+        case 32: *(volatile uint32_t*) p = (uint32_t) *value; break;
+        default:
+            *(volatile uint32_t*) p = (uint32_t) *value;
+            *(volatile uint32_t*) high = (uint32_t) (*value >> 32);
+            break;
+        }
+    } else {
+        switch (width) {
+        case 8:  *value = *(volatile uint8_t*) p; break;
+        case 16: *value = *(volatile uint16_t*) p; break;
+        case 32: *value = *(volatile uint32_t*) p; break;
+        default:
+            *value = *(volatile uint32_t*) p;
+            *value |= (uint64_t) *(volatile uint32_t*) high << 32;
+            break;
+        }
+    }
+
+    AcpiOsUnmapMemory(p, width / 8);
+    return AE_OK;
+}
+
+pageable ACPI_STATUS AcpiOsReadMemory(ACPI_PHYSICAL_ADDRESS Address, UINT64* Value, UINT32 Width)
+{
+    return AccessPhysicalMemory(Address, Value, Width, false);
+}
+
+pageable ACPI_STATUS AcpiOsWriteMemory(ACPI_PHYSICAL_ADDRESS Address, UINT64 Value, UINT32 Width)
+{
+    return AccessPhysicalMemory(Address, &Value, Width, true);
+}
+
+pageable void* AcpiOsAllocate(ACPI_SIZE Size)
+{
+    return AllocHeap(Size);
+}
+
+pageable void AcpiOsFree(void* Memory)
+{
+    FreeHeap(Memory);
+}
+
+/* ---- threads and deferred work ---- */
+
+pageable ACPI_THREAD_ID AcpiOsGetThreadId(void)
+{
+    /*
+     * It has to be different for every thread, and not 0: ACPICA uses it to tell whose an AML Mutex is, and so to decide
+     * whether the thread asking for it already has it.
+     */
+    return (ACPI_THREAD_ID) (size_t) KeGetCurrentThread();
+}
+
+pageable ACPI_STATUS AcpiOsExecute(ACPI_EXECUTE_TYPE Type, ACPI_OSD_EXEC_CALLBACK Function, void* Context)
+{
+    (void) Type;
+    if (Function == NULL) {
+        return AE_BAD_PARAMETER;
+    }
+    return AcpicaQueueWork(Function, Context) ? AE_OK : AE_NO_MEMORY;
+}
+
+pageable void AcpiOsWaitEventsComplete(void)
+{
+    AcpicaWaitUntilIdle();
+}
+
+/* ---- semaphores ---- */
+
+/*
+ * A kernel semaphore's count is how many units are taken (0 is all available), not how many are free, so that is
+ * what 'initial' is below. ACPICA's "unlimited" is 0xFFFFFFFF.
+ */
+pageable ACPI_STATUS AcpiOsCreateSemaphore(UINT32 MaxUnits, UINT32 InitialUnits, ACPI_SEMAPHORE* OutHandle)
+{
+    if (OutHandle == NULL || MaxUnits == 0 || InitialUnits > MaxUnits) {
+        return AE_BAD_PARAMETER;
+    }
+
+    int max = MaxUnits > 0x7FFFFFFF ? 0x7FFFFFFF : (int) MaxUnits;
+    int initial = InitialUnits > 0x7FFFFFFF ? 0x7FFFFFFF : (int) InitialUnits;
+    struct sem* sem = KeCreateSem(max, max - initial);
+    if (sem == NULL) {
+        return AE_NO_MEMORY;
+    }
+    *OutHandle = sem;
+    return AE_OK;
+}
+
+pageable ACPI_STATUS AcpiOsDeleteSemaphore(ACPI_SEMAPHORE Handle)
+{
+    if (Handle == NULL) {
+        return AE_BAD_PARAMETER;
+    }
+    KeDerefObject(Handle);
+    return AE_OK;
+}
+
+pageable ACPI_STATUS AcpiOsWaitSemaphore(ACPI_SEMAPHORE Handle, UINT32 Units, UINT16 Timeout)
+{
+    if (Handle == NULL || Units != 1) {
+        /* ACPICA only ever takes one. */
+        return AE_BAD_PARAMETER;
+    }
+
+    /* 0 is "don't wait" (which the kernel's TIMEOUT_INSTANT is too), and 0xFFFF is "for as long as it takes". */
+    int64_t timeout = Timeout == ACPI_WAIT_FOREVER ? TIMEOUT_INFINITE : (int64_t) MS_TO_NS(Timeout);
+    int res = KeAcquireSem(Handle, timeout);
     if (res == 0) {
         return AE_OK;
-    } else {
-        return AE_TIME;
     }
+    return (res == EAGAIN || res == ETIMEDOUT) ? AE_TIME : AE_ERROR;
 }
 
-ACPI_STATUS AcpiOsSignalSemaphore(ACPI_SEMAPHORE Handle, UINT32 Units)
+pageable ACPI_STATUS AcpiOsSignalSemaphore(ACPI_SEMAPHORE Handle, UINT32 Units)
 {
-    if (Units > 1) {
-        KeLogPrintf("AcpiOsSignalSemaphore units > 1\n");
-        return AE_SUPPORT;
+    if (Handle == NULL || Units != 1) {
+        return AE_BAD_PARAMETER;
     }
 
-    KeReleaseSem((struct sem*) Handle);
+    /* The checked one doesn't let the count go past what the semaphore was made with. */
+    return KeReleaseSemChecked(Handle) == 0 ? AE_OK : AE_LIMIT;
+}
+
+/* ---- "spinlocks" ---- */
+
+/*
+ * These are the things that ACPICA calls spinlocks, and they're mutexes, for the reason that is at the top of the file.
+ * A real spinlock would keep interrupts off for as long as it's held, and ACPICA does things (touch memory that can be
+ * paged out, wait for hardware, call back into us) with them held.
+ *
+ * The flags that are given back are for a lock that saves the interrupt state, and there's none here.
+ */
+pageable ACPI_STATUS AcpiOsCreateLock(ACPI_SPINLOCK* OutHandle)
+{
+    if (OutHandle == NULL) {
+        return AE_BAD_PARAMETER;
+    }
+    struct mutex* mutex = KeCreateMutex();
+    if (mutex == NULL) {
+        return AE_NO_MEMORY;
+    }
+    *OutHandle = mutex;
     return AE_OK;
 }
 
-ACPI_STATUS AcpiOsCreateLock(ACPI_SPINLOCK* OutHandle)
+pageable void AcpiOsDeleteLock(ACPI_SPINLOCK Handle)
 {
-    KeLogPrintf("AcpiOsCreateLock\n");
-
-    void* lock_ = AllocHeap(sizeof(struct spinlock));
-    struct spinlock* lock = lock_;
-    KeInitSpinlock(lock);
-
-    *OutHandle = (ACPI_SPINLOCK*) lock_;
-
-    return AE_OK;
+    if (Handle != NULL) {
+        KeDerefObject(Handle);
+    }
 }
 
-void AcpiOsDeleteLock(ACPI_HANDLE Handle)
+pageable ACPI_CPU_FLAGS AcpiOsAcquireLock(ACPI_SPINLOCK Handle)
 {
-    FreeHeap(Handle);
-}
-
-ACPI_CPU_FLAGS AcpiOsAcquireLock(ACPI_SPINLOCK Handle)
-{
-    KeLogPrintf("AcpiOsAcquireLock\n");
-    //AcquireSpinlock((struct spinlock*) Handle);
+    KeAcquireMutex(Handle, TIMEOUT_INFINITE);
     return 0;
 }
 
-void AcpiOsReleaseLock(ACPI_SPINLOCK Handle, ACPI_CPU_FLAGS Flags)
+pageable void AcpiOsReleaseLock(ACPI_SPINLOCK Handle, ACPI_CPU_FLAGS Flags)
 {
-    //ReleaseSpinlock((struct spinlock*) Handle);
-    KeLogPrintf("AcpiOsReleaseLock\n");
+    (void) Flags;
+    KeReleaseMutex(Handle);
 }
 
-struct acpica_interrupt_handler {
-    ACPI_OSD_HANDLER handler;
-    void* context;
-    bool valid;
-};
+/* ---- interrupts ---- */
 
-static struct acpica_interrupt_handler acpica_interrupt_handlers[32];
-
-static int HandleAcpicaInterrupt(int num) {
-    if (num >= 32) {
-        return 1;
-    }
-
-    if (acpica_interrupt_handlers[num].valid) {
-        KeLogPrintf("running an acpica interrupt handler! (IRQ %d)\n", num);
-        UINT32 res = acpica_interrupt_handlers[num].handler(acpica_interrupt_handlers[num].context);
-        if (res == ACPI_INTERRUPT_HANDLED) {
-            return 0;
-        } else {
-            return 1;
-        }
-
-    } else {
-        return 1;
-    }
-}
-
-static int acpica_caught_irq = -1;
-
-static void AcpicaInterruptCatcher(struct x86_regs* regs) {
-    /*
-     * We can't actually run the handler right now, as we're in IRQL_DRIVER or above.
-     * And ACPICA has no concept of IRQL, so it could do whatever. Instead, we'll just set a flag,
-     * and the mainloop of the ACPICA thread can poll for it (every 200ms). 
-     */
-    int num = regs->int_no - PIC_IRQ_BASE;
-    if (acpica_caught_irq == -1) {
-        acpica_caught_irq = num;
-    } else {
-        KeLogPrintf("second acpica interrupt caught before first one done\n");
-        KePanic(PANIC_DRIVER_FAULT);
-    }
-} 
-
-ACPI_STATUS AcpiOsInstallInterruptHandler(UINT32 InterruptLevel, ACPI_OSD_HANDLER Handler, void* Context)
+pageable ACPI_STATUS AcpiOsInstallInterruptHandler(UINT32 InterruptLevel, ACPI_OSD_HANDLER Handler, void* Context)
 {
-    KeLogPrintf("AcpiOsInstallInterruptHandler\n");
-
-    if (InterruptLevel >= 32 || Handler == NULL) {
-        return AE_BAD_PARAMETER;
-    }
-
-    if (acpica_interrupt_handlers[InterruptLevel].valid) {
-        return AE_ALREADY_EXISTS;
-    }
-
-    KeLogPrintf("ACPICA is installing an interrupt handler for IRQ %d\n", InterruptLevel);
-
-    acpica_interrupt_handlers[InterruptLevel].handler = Handler;
-    acpica_interrupt_handlers[InterruptLevel].context = Context;
-    acpica_interrupt_handlers[InterruptLevel].valid = true;
-
-    KeRegisterInterruptHandler(InterruptLevel, AcpicaInterruptCatcher);
-
-    return AE_OK;
+    return AcpicaAddSciHandler(InterruptLevel, Handler, Context);
 }
 
-ACPI_STATUS AcpiOsRemoveInterruptHandler(UINT32 InterruptNumber, ACPI_OSD_HANDLER Handler)
+pageable ACPI_STATUS AcpiOsRemoveInterruptHandler(UINT32 InterruptNumber, ACPI_OSD_HANDLER Handler)
 {
-    KeLogPrintf("AcpiOsRemoveInterruptHandler\n");
-
-    if (InterruptNumber >= 32 || Handler == NULL) {
-        return AE_BAD_PARAMETER;
-    }
-
-    if (!acpica_interrupt_handlers[InterruptNumber].valid) {
-        return AE_NOT_EXIST;
-    }
-
-    if (acpica_interrupt_handlers[InterruptNumber].handler != Handler) {
-        return AE_BAD_PARAMETER;
-    }
-
-    acpica_interrupt_handlers[InterruptNumber].valid = false;
-    return AE_OK;
+    return AcpicaRemoveSciHandler(InterruptNumber, Handler);
 }
 
-void AcpiOsVprintf(const char* format, va_list list)
+/* ---- messages ---- */
+
+pageable void AcpiOsVprintf(const char* format, va_list args)
 {
-    if (format != NULL) {
-        KeLogPrintf("AcpiOsVprintf: %s\n", format);
+    if (format == NULL) {
+        return;
     }
+    char buffer[256];
+    AcpicaVsnprintf(buffer, sizeof(buffer), format, args);
+    KeLogPrintf("%s", buffer);
 }
 
-void AcpiOsPrintf(const char* format, ...)
+pageable void AcpiOsPrintf(const char* format, ...)
 {
-    if (format != NULL) {
-        KeLogPrintf("AcpiOsPrintf: %s\n", format);
-    }
+    va_list args;
+    va_start(args, format);
+    AcpiOsVprintf(format, args);
+    va_end(args);
 }
 
-void AcpicaSleep(void) {
-	AcpiEnterSleepStatePrep(2);
-	AcpiEnterSleepState(2);
+/* ---- sleeping ---- */
 
-	//the computer sleeps here (execution stops here until awoken)
-
-	AcpiLeaveSleepStatePrep(2);
-	AcpiLeaveSleepState(2);
-}
-
-void AcpicaShutdown(void) {
-    ACPI_STATUS a = AcpiEnterSleepStatePrep(5);
-	if (a != AE_OK) {
-		return;
-	}
-	asm volatile ("cli");
-	a = AcpiEnterSleepState(5);
-}
-
-static ACPI_STATUS AcpicaPowerButtonHandler(void*) {
-    //ArchSetPowerState(ARCH_POWER_STATE_SHUTDOWN);
-    return AE_OK;
-}
-
-static void AcpicaPowerNotifyHandler(void*, unsigned int, void*) {
-    //ArchSetPowerState(ARCH_POWER_STATE_SHUTDOWN);
-
-}
-
-static void AcpicaLidNotifyHandler(void*, unsigned int, void*) {
-    KeLogPrintf("AcpicaLidNotifyHandler\n");
-}
-
-static void AcpicaSleepNotifyHandler(void*, unsigned int, void*) {
-    //ArchSetPowerState(ARCH_POWER_STATE_SLEEP);
-}
-
-static void AcpicaGlobalEventHandler(unsigned int type, ACPI_HANDLE device, unsigned int number, void* context) {
-    KeLogPrintf("AcpicaGlobalEventHandler\n");
-    
-	if (type == ACPI_EVENT_TYPE_FIXED && number == ACPI_EVENT_POWER_BUTTON) {
-		//ArchSetPowerState(ARCH_POWER_STATE_SLEEP);
-	}
-	if (type == ACPI_EVENT_TYPE_FIXED && number == ACPI_EVENT_SLEEP_BUTTON) {
-	    //ArchSetPowerState(ARCH_POWER_STATE_SHUTDOWN);
-	}
-}
-
-ACPI_STATUS RegisterAcpicaObject(ACPI_HANDLE parent, ACPI_HANDLE obj, ACPI_DEVICE_INFO* info) {
-    (void) parent;
-    (void) obj;
-    (void) info;
-
-    ACPI_STATUS res;
-
-    if (info == NULL) {
-        return AE_OK;
-    }
-
-    KeLogPrintf("found an ACPI object...\n");
-
-    if (info->Type == ACPI_TYPE_DEVICE) {
-        const char* hid = (info->Valid & ACPI_VALID_HID) ? info->HardwareId.String : NULL;
-    
-        if (hid != NULL) {
-            int hid_length = info->HardwareId.Length;
-
-            if (!strncmp(hid, "PNP0C0C", hid_length)) {
-                res = AcpiInstallNotifyHandler(obj, ACPI_ALL_NOTIFY, AcpicaPowerNotifyHandler, NULL);
-                if (res != AE_OK) {
-                    KeLogPrintf("FAILURE AcpiInstallNotifyHandler(PNP0C0C)");
-                    if (res == AE_NO_MEMORY) {
-                        return AE_NO_MEMORY;
-                    }
-                }
-            }
-
-            if (!strncmp(hid, "PNP0C0D", hid_length)) {
-                res = AcpiInstallNotifyHandler(obj, ACPI_ALL_NOTIFY, AcpicaLidNotifyHandler, NULL);
-                if (res != AE_OK) {
-                    KeLogPrintf("FAILURE AcpicaLidNotifyHandler(PNP0C0D)");
-                    if (res == AE_NO_MEMORY) {
-                        return AE_NO_MEMORY;
-                    }
-                }
-            }
-
-            if (!strncmp(hid, "PNP0C0E", hid_length)) {
-                res = AcpiInstallNotifyHandler(obj, ACPI_ALL_NOTIFY, AcpicaSleepNotifyHandler, NULL);
-                if (res != AE_OK) {
-                    KeLogPrintf("FAILURE AcpicaLidNotifyHandler(PNP0C0E)");
-                    if (res == AE_NO_MEMORY) {
-                        return AE_NO_MEMORY;
-                    }
-                }
-            }
-        }
-    }
-
-    return AE_OK;
-}
-
-// *********************************************************************************************
-//
-// From here:
-// https://github.com/vvaltchev/tilck/blob/master/modules/acpi/acpi_module.c#L392
-//
-// *********************************************************************************************
-
-ACPI_STATUS AcpicaWalkSingleObject(ACPI_HANDLE parent, ACPI_HANDLE obj) {
-    ACPI_DEVICE_INFO* info;
-    ACPI_STATUS res = AcpiGetObjectInfo(obj, &info);
-
-    if (ACPI_FAILURE(res)) {
-        return res;
-    }
-
-    res = RegisterAcpicaObject(parent, obj, info);
-
-    ACPI_FREE(info);
-
-    if (res == AE_NO_MEMORY) {
-        return res;
-    }
-
-    return AE_OK;
-}
-
-ACPI_STATUS AcpicaWalkNamespace(void)
+pageable ACPI_STATUS AcpiOsEnterSleep(UINT8 SleepState, UINT32 RegaValue, UINT32 RegbValue)
 {
-    ACPI_HANDLE parent = NULL;
-    ACPI_HANDLE child = NULL;
-    ACPI_STATUS res;
-
-    while (true) {
-        res = AcpiGetNextObject(ACPI_TYPE_ANY, parent, child, &child);
-
-        if (ACPI_FAILURE(res)) {
-            /*
-             * No more children. If this is root, we must stop. Otherwise, go back upwards.
-             */
-            if (parent == NULL) {
-                break;
-            }
-
-            child = parent;
-            AcpiGetParent(parent, &parent);
-            continue;
-        }
-
-        res = AcpicaWalkSingleObject(parent, child);
-        if (ACPI_FAILURE(res)) {
-            return res;
-        }
-
-        res = AcpiGetNextObject(ACPI_TYPE_ANY, child, NULL, NULL);
-        if (ACPI_SUCCESS(res)) {
-            parent = child;
-            child = NULL;
-        }
-    }
-
+    /* This is a chance for the OS to do something (or stop it) just before ACPICA writes the registers. We've nothing. */
+    (void) SleepState;
+    (void) RegaValue;
+    (void) RegbValue;
     return AE_OK;
-}
-
-// *********************************************************************************************
-//  END 
-// *********************************************************************************************
-
-
-/*
- * "He who acquires a spinlock must be locked"
- */
-static void PollIrqs() {
-    struct spinlock irq_caught_lock;
-    KeInitSpinlock(&irq_caught_lock);
-
-    /*
-     * Poll for any IRQs that have been raised, and execute the ACPICA handler if needed.
-     * We do this as we can't run the handlers from the IRQ context for IRQL reasons.
-     */
-    while (true) {
-        KeAcquireSpinlock(&irq_caught_lock);
-        if (acpica_caught_irq != -1) {
-            int irq = acpica_caught_irq;
-            acpica_caught_irq = -1;
-            KeReleaseSpinlock(&irq_caught_lock);
-            HandleAcpicaInterrupt(irq);
-
-        } else {
-            KeReleaseSpinlock(&irq_caught_lock);
-        }
-
-        KeSleepMilli(200);
-    }
-}
-
-void AcpicaThread(void*) {
-    KeLogPrintf("ACPI.SYS loaded\n");
-    KeBeginNewThread();
-
-    AcpiDbgLevel = (ACPI_NORMAL_DEFAULT | ACPI_LV_EVENTS) & ~ACPI_LV_REPAIR;
-    AcpiGbl_DisableAutoRepair = true;
-
-    for (int i = 0; i < 32; ++i) {
-        acpica_interrupt_handlers[i].valid = false;
-    }
-
-    ACPI_STATUS a = AcpiInitializeSubsystem();
-    if (ACPI_FAILURE(a)) {
-        KeLogPrintf("FAILURE AcpiInitializeSubsystem");
-        return;
-    }
-
-	a = AcpiInitializeTables(NULL, 16, true);
-    if (ACPI_FAILURE(a)) {
-        KeLogPrintf("FAILURE AcpiInitializeTables");
-        return;
-    }
-
-	a = AcpiLoadTables();
-    if (ACPI_FAILURE(a)) {
-        KeLogPrintf("FAILURE AcpiLoadTables");
-        return;
-    }
-
-    InitCenturyRegister();
-
-    // For some PCs, may need to add this to get power button to work, 
-    // according to https://forum.osdev.org/viewtopic.php?f=1&t=33640
-    // The handler itself (`acpi_ec_handler`) can just return AE_OK.
-    // status = AcpiInstallAddressSpaceHandler(ACPI_ROOT_OBJECT, ACPI_ADR_SPACE_EC, &acpi_ec_handler, NULL, NULL)
-
-	a = AcpiEnableSubsystem(ACPI_FULL_INITIALIZATION);
-    if (ACPI_FAILURE(a)) {
-        KeLogPrintf("FAILURE AcpiEnableSubsystem");
-        return;
-    }
-
-    a = AcpiInstallAddressSpaceHandler(ACPI_ROOT_OBJECT,
-									   ACPI_ADR_SPACE_SYSTEM_MEMORY, ACPI_DEFAULT_HANDLER, NULL, NULL);
-
-	a = AcpiInstallAddressSpaceHandler(ACPI_ROOT_OBJECT,
-									   ACPI_ADR_SPACE_SYSTEM_IO, ACPI_DEFAULT_HANDLER, NULL, NULL);
-
-	a = AcpiInstallAddressSpaceHandler(ACPI_ROOT_OBJECT,
-									   ACPI_ADR_SPACE_PCI_CONFIG, ACPI_DEFAULT_HANDLER, NULL, NULL);
-
-	a = AcpiInitializeObjects(ACPI_FULL_INITIALIZATION);
-    if (ACPI_FAILURE(a)) {
-        KeLogPrintf("FAILURE AcpiInitializeObjects");
-        return;
-    }
-
-    a = AcpiInstallFixedEventHandler(ACPI_EVENT_POWER_BUTTON, AcpicaPowerButtonHandler, NULL);
-    if (a != AE_OK) {
-        KeLogPrintf("FAILURE AcpiInstallFixedEventHandler(ACPI_EVENT_POWER_BUTTON)");
-    }
-
-    /*a = AcpicaWalkNamespace();
-    if (a != AE_OK) {
-        KeLogPrintf("FAILURE AcpicaWalkNamespace");
-        return;
-    }*/
-
-    a = AcpiInstallGlobalEventHandler(AcpicaGlobalEventHandler, NULL);
-	if (a != AE_OK) {
-        KeLogPrintf("FAILURE AcpiInstallGlobalEventHandler");
-        return;
-    }
-
-    a = AcpiUpdateAllGpes();
-    if (a != AE_OK) {
-        KeLogPrintf("FAILURE AcpiUpdateAllGpes");
-        return;
-    }
-
-    ACPI_BUFFER buffer;
-    ACPI_SYSTEM_INFO sysinfo;
-    buffer.Length = sizeof(ACPI_SYSTEM_INFO);
-    buffer.Pointer = &sysinfo;
-    a = AcpiGetSystemInfo(&buffer);
-    if (ACPI_FAILURE(a)) {
-        KeLogPrintf("FAILURE AcpiGetSystemInfo");
-    } else {
-        if (sysinfo.Flags == ACPI_SYS_MODE_ACPI) {
-            KeLogPrintf("This system supports ACPI mode.\n");
-        } else {
-            KeLogPrintf("This system does not support ACPI mode.\n");
-        }
-    }
-
-    bool using_apic = false;
-    ACPI_STATUS status;
-    ACPI_OBJECT_LIST params;
-    ACPI_OBJECT arg;
-
-    params.Count = 1;
-    params.Pointer = &arg;
-
-    arg.Type = ACPI_TYPE_INTEGER;
-    arg.Integer.Value = using_apic ? 1 : 0;
-
-    status = AcpiEvaluateObject(NULL, (ACPI_STRING) "\\_PIC", &params, NULL);
-    if (ACPI_FAILURE(status) && status != AE_NOT_FOUND) {
-        KeLogPrintf("status = 0x%X\n", status);
-        KeLogPrintf("ACPI failure AcpiEvaluateObject(\\_PIC)");
-
-    } else if (status == AE_NOT_FOUND) {
-        KeLogPrintf("\\_PIC method not found.\n");
-
-    } else {
-        KeLogPrintf("\\_PIC method success.\n");
-    }
-
-	a = AcpiWriteBitRegister(ACPI_BITREG_SCI_ENABLE, 1);
-    if (a != AE_OK) {
-        KeLogPrintf("FAILURE AcpiWriteBitRegister(ACPI_BITREG_SCI_ENABLE, 1)");
-        return;
-    }
-
-	a = AcpiWriteBitRegister(ACPI_BITREG_POWER_BUTTON_ENABLE, 1);
-    if (a != AE_OK) {
-        KeLogPrintf("FAILURE AcpiWriteBitRegister(ACPI_BITREG_POWER_BUTTON_ENABLE, 1)");
-        return;
-    }
-
-	a = AcpiWriteBitRegister(ACPI_BITREG_SLEEP_BUTTON_ENABLE, 1);
-    if (a != AE_OK) {
-        KeLogPrintf("FAILURE AcpiWriteBitRegister(ACPI_BITREG_SLEEP_BUTTON_ENABLE, 1)");
-        return;
-    }
-
-	a = AcpiEnableEvent(ACPI_EVENT_SLEEP_BUTTON, 0);
-    if (a != AE_OK) {
-        KeLogPrintf("FAILURE AcpiEnableEvent(ACPI_EVENT_SLEEP_BUTTON)");
-        return;
-    }
-
-	a = AcpiEnableEvent(ACPI_EVENT_POWER_BUTTON, 0);
-    if (a != AE_OK) {
-        KeLogPrintf("FAILURE AcpiEnableEvent(ACPI_EVENT_POWER_BUTTON)");
-        return;
-    }
-    
-    ACPI_EVENT_STATUS event_status;
-    a = AcpiGetEventStatus(ACPI_EVENT_POWER_BUTTON, &event_status);
-    if (a != AE_OK) {
-        KeLogPrintf("FAILURE AcpiGetEventStatus(ACPI_EVENT_POWER_BUTTON)");
-    } else {
-        if (event_status & ACPI_EVENT_FLAG_STATUS_SET) {
-            KeLogPrintf("Event ACPI_EVENT_POWER_BUTTON has occured.\n");
-        } else if (event_status & ACPI_EVENT_FLAG_ENABLED) {
-            KeLogPrintf("Event ACPI_EVENT_POWER_BUTTON is enabled.\n");
-        } else if (event_status & ACPI_EVENT_FLAG_HAS_HANDLER) {
-            KeLogPrintf("Event ACPI_EVENT_POWER_BUTTON has a handler.\n");
-        }
-    }
-
-    UINT32 retv;
-    a = AcpiReadBitRegister(ACPI_BITREG_SCI_ENABLE, &retv);
-    if (a != AE_OK) {
-        KeLogPrintf("FAILURE AcpiReadBitRegister(ACPI_BITREG_SCI_ENABLE)");
-    } else {
-        KeLogPrintf("Register ACPI_BITREG_SCI_ENABLE has value: 0x%X\n", retv);
-    }
-
-    a = AcpiReadBitRegister(ACPI_BITREG_POWER_BUTTON_ENABLE, &retv);
-    if (a != AE_OK) {
-        KeLogPrintf("FAILURE AcpiReadBitRegister(ACPI_BITREG_POWER_BUTTON_ENABLE)");
-    } else {
-        KeLogPrintf("Register ACPI_BITREG_POWER_BUTTON_ENABLE has value: 0x%X\n", retv);
-    }
-
-    KeLogPrintf("ACPI.SYS fully initialised\n");
-
-    InitSimpleBootFlag();
-    PollIrqs();
-}
-
-export void InitDriver(void) {
-    KeCreateThread(KeGetKernelVas(), AcpicaThread, NULL);
 }

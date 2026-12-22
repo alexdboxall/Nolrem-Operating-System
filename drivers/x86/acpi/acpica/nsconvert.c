@@ -461,6 +461,7 @@ AcpiNsConvertToBuffer (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiNsConvertToUnicode (
     ACPI_NAMESPACE_NODE     *Scope,
     ACPI_OPERAND_OBJECT     *OriginalObject,
@@ -536,6 +537,7 @@ AcpiNsConvertToUnicode (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiNsConvertToResource (
     ACPI_NAMESPACE_NODE     *Scope,
     ACPI_OPERAND_OBJECT     *OriginalObject,
@@ -622,6 +624,7 @@ AcpiNsConvertToResource (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiNsConvertToReference (
     ACPI_NAMESPACE_NODE     *Scope,
     ACPI_OPERAND_OBJECT     *OriginalObject,

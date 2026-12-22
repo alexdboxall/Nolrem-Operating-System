@@ -193,41 +193,49 @@ AcpiNsMatchComplexRepair (
     ACPI_NAMESPACE_NODE     *Node);
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiNsRepair_ALR (
     ACPI_EVALUATE_INFO      *Info,
     ACPI_OPERAND_OBJECT     **ReturnObjectPtr);
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiNsRepair_CID (
     ACPI_EVALUATE_INFO      *Info,
     ACPI_OPERAND_OBJECT     **ReturnObjectPtr);
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiNsRepair_CST (
     ACPI_EVALUATE_INFO      *Info,
     ACPI_OPERAND_OBJECT     **ReturnObjectPtr);
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiNsRepair_FDE (
     ACPI_EVALUATE_INFO      *Info,
     ACPI_OPERAND_OBJECT     **ReturnObjectPtr);
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiNsRepair_HID (
     ACPI_EVALUATE_INFO      *Info,
     ACPI_OPERAND_OBJECT     **ReturnObjectPtr);
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiNsRepair_PRT (
     ACPI_EVALUATE_INFO      *Info,
     ACPI_OPERAND_OBJECT     **ReturnObjectPtr);
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiNsRepair_PSS (
     ACPI_EVALUATE_INFO      *Info,
     ACPI_OPERAND_OBJECT     **ReturnObjectPtr);
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiNsRepair_TSS (
     ACPI_EVALUATE_INFO      *Info,
     ACPI_OPERAND_OBJECT     **ReturnObjectPtr);
@@ -397,6 +405,7 @@ AcpiNsMatchComplexRepair (
  *****************************************************************************/
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiNsRepair_ALR (
     ACPI_EVALUATE_INFO      *Info,
     ACPI_OPERAND_OBJECT     **ReturnObjectPtr)
@@ -430,6 +439,7 @@ AcpiNsRepair_ALR (
  *****************************************************************************/
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiNsRepair_FDE (
     ACPI_EVALUATE_INFO      *Info,
     ACPI_OPERAND_OBJECT     **ReturnObjectPtr)
@@ -526,6 +536,7 @@ AcpiNsRepair_FDE (
  *****************************************************************************/
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiNsRepair_CID (
     ACPI_EVALUATE_INFO      *Info,
     ACPI_OPERAND_OBJECT     **ReturnObjectPtr)
@@ -601,6 +612,7 @@ AcpiNsRepair_CID (
  *****************************************************************************/
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiNsRepair_CST (
     ACPI_EVALUATE_INFO      *Info,
     ACPI_OPERAND_OBJECT     **ReturnObjectPtr)
@@ -693,6 +705,7 @@ RemoveElement:
  *****************************************************************************/
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiNsRepair_HID (
     ACPI_EVALUATE_INFO      *Info,
     ACPI_OPERAND_OBJECT     **ReturnObjectPtr)
@@ -784,6 +797,7 @@ AcpiNsRepair_HID (
  *****************************************************************************/
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiNsRepair_PRT (
     ACPI_EVALUATE_INFO      *Info,
     ACPI_OPERAND_OBJECT     **ReturnObjectPtr)
@@ -858,6 +872,7 @@ AcpiNsRepair_PRT (
  *****************************************************************************/
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiNsRepair_PSS (
     ACPI_EVALUATE_INFO      *Info,
     ACPI_OPERAND_OBJECT     **ReturnObjectPtr)
@@ -930,6 +945,7 @@ AcpiNsRepair_PSS (
  *****************************************************************************/
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiNsRepair_TSS (
     ACPI_EVALUATE_INFO      *Info,
     ACPI_OPERAND_OBJECT     **ReturnObjectPtr)

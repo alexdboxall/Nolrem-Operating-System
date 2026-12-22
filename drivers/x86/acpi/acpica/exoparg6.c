@@ -338,6 +338,7 @@ AcpiExDoMatch (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiExOpcode_6A_0T_1R (
     ACPI_WALK_STATE         *WalkState)
 {

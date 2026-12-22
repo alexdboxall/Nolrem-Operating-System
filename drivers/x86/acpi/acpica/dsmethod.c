@@ -176,6 +176,7 @@
 /* Local prototypes */
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiDsDetectNamedOpcodes (
     ACPI_WALK_STATE         *WalkState,
     ACPI_PARSE_OBJECT       **OutOp);
@@ -282,6 +283,7 @@ AcpiDsAutoSerializeMethod (
  ******************************************************************************/
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiDsDetectNamedOpcodes (
     ACPI_WALK_STATE         *WalkState,
     ACPI_PARSE_OBJECT       **OutOp)

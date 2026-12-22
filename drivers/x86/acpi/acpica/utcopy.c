@@ -178,6 +178,7 @@ AcpiUtCopyIsimpleToEsimple (
     ACPI_SIZE               *BufferSpaceUsed);
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiUtCopyIelementToIelement (
     UINT8                   ObjectType,
     ACPI_OPERAND_OBJECT     *SourceObject,
@@ -206,6 +207,7 @@ AcpiUtCopySimpleObject (
     ACPI_OPERAND_OBJECT     *DestDesc);
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiUtCopyIelementToEelement (
     UINT8                   ObjectType,
     ACPI_OPERAND_OBJECT     *SourceObject,
@@ -378,6 +380,7 @@ AcpiUtCopyIsimpleToEsimple (
  ******************************************************************************/
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiUtCopyIelementToEelement (
     UINT8                   ObjectType,
     ACPI_OPERAND_OBJECT     *SourceObject,
@@ -989,6 +992,7 @@ AcpiUtCopySimpleObject (
  ******************************************************************************/
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiUtCopyIelementToIelement (
     UINT8                   ObjectType,
     ACPI_OPERAND_OBJECT     *SourceObject,

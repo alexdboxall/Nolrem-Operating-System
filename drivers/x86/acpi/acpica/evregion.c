@@ -179,6 +179,7 @@ AcpiEvOrphanEcRegMethod (
     ACPI_NAMESPACE_NODE     *EcDeviceNode);
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiEvRegRun (
     ACPI_HANDLE             ObjHandle,
     UINT32                  Level,
@@ -906,6 +907,7 @@ AcpiEvExecuteRegMethods (
  ******************************************************************************/
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiEvRegRun (
     ACPI_HANDLE             ObjHandle,
     UINT32                  Level,

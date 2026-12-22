@@ -172,6 +172,7 @@
 /* Local prototypes */
 
 static void ACPI_SYSTEM_XFACE
+ACPI_INDIRECT
 AcpiEvNotifyDispatch (
     void                    *Context);
 
@@ -328,6 +329,7 @@ AcpiEvQueueNotifyRequest (
  ******************************************************************************/
 
 static void ACPI_SYSTEM_XFACE
+ACPI_INDIRECT
 AcpiEvNotifyDispatch (
     void                    *Context)
 {

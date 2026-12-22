@@ -172,6 +172,7 @@
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiHwLegacySleep (
     UINT8                   SleepState)
 {
@@ -336,6 +337,7 @@ AcpiHwLegacySleep (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiHwLegacyWakePrep (
     UINT8                   SleepState)
 {
@@ -405,6 +407,7 @@ AcpiHwLegacyWakePrep (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiHwLegacyWake (
     UINT8                   SleepState)
 {

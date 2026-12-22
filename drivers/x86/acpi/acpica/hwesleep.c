@@ -217,6 +217,7 @@ AcpiHwExecuteSleepMethod (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiHwExtendedSleep (
     UINT8                   SleepState)
 {
@@ -309,6 +310,7 @@ AcpiHwExtendedSleep (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiHwExtendedWakePrep (
     UINT8                   SleepState)
 {
@@ -348,6 +350,7 @@ AcpiHwExtendedWakePrep (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiHwExtendedWake (
     UINT8                   SleepState)
 {

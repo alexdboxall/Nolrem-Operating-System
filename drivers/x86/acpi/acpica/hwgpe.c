@@ -172,6 +172,7 @@
 /* Local prototypes */
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiHwEnableWakeupGpeBlock (
     ACPI_GPE_XRUPT_INFO     *GpeXruptInfo,
     ACPI_GPE_BLOCK_INFO     *GpeBlock,
@@ -480,6 +481,7 @@ AcpiHwGpeEnableWrite (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiHwDisableGpeBlock (
     ACPI_GPE_XRUPT_INFO     *GpeXruptInfo,
     ACPI_GPE_BLOCK_INFO     *GpeBlock,
@@ -520,6 +522,7 @@ AcpiHwDisableGpeBlock (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiHwClearGpeBlock (
     ACPI_GPE_XRUPT_INFO     *GpeXruptInfo,
     ACPI_GPE_BLOCK_INFO     *GpeBlock,
@@ -561,6 +564,7 @@ AcpiHwClearGpeBlock (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiHwEnableRuntimeGpeBlock (
     ACPI_GPE_XRUPT_INFO     *GpeXruptInfo,
     ACPI_GPE_BLOCK_INFO     *GpeBlock,
@@ -614,6 +618,7 @@ AcpiHwEnableRuntimeGpeBlock (
  ******************************************************************************/
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiHwEnableWakeupGpeBlock (
     ACPI_GPE_XRUPT_INFO     *GpeXruptInfo,
     ACPI_GPE_BLOCK_INFO     *GpeBlock,

@@ -186,6 +186,7 @@
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiEvSystemMemoryRegionSetup (
     ACPI_HANDLE             Handle,
     UINT32                  Function,
@@ -252,6 +253,7 @@ AcpiEvSystemMemoryRegionSetup (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiEvIoSpaceRegionSetup (
     ACPI_HANDLE             Handle,
     UINT32                  Function,
@@ -292,6 +294,7 @@ AcpiEvIoSpaceRegionSetup (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiEvPciConfigRegionSetup (
     ACPI_HANDLE             Handle,
     UINT32                  Function,
@@ -563,6 +566,7 @@ AcpiEvIsPciRootBridge (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiEvPciBarRegionSetup (
     ACPI_HANDLE             Handle,
     UINT32                  Function,
@@ -594,6 +598,7 @@ AcpiEvPciBarRegionSetup (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiEvCmosRegionSetup (
     ACPI_HANDLE             Handle,
     UINT32                  Function,
@@ -623,6 +628,7 @@ AcpiEvCmosRegionSetup (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiEvDefaultRegionSetup (
     ACPI_HANDLE             Handle,
     UINT32                  Function,

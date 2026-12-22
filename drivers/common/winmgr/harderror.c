@@ -22,6 +22,9 @@
 #include <_WINMGR/winmgr_internal.h>
 
 indirect int WmHardError(int herrno) {
+    KeAcquireScheduler();
+    KeReleaseIrqPrevent();      /* scheduler takes this - need to release it to get mouse */
+
     struct msgbox* sysbox = KeGetSystemMessageBox();
     struct graphics_driver* drv = KeGetKernelGraphicsDriver();
     int sw = WmGetDesktop()->local_client_bound.w;

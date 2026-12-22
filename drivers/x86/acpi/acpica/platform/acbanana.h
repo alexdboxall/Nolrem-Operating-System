@@ -155,6 +155,13 @@
 /* Common (in-kernel/user-space) ACPICA configuration */
 
 #define ACPI_USE_DO_WHILE_0
+
+/*
+ * The same as 'indirect' in the kernel's common.h (room at the start of a function for the ENDBR32 that a CPU with indirect
+ * branch tracking wants at the target of an indirect call). It is on every function of ACPICA that has its address taken,
+ * and that is found with tools/check_indirect.py, which also says if one is missing after ACPICA has been updated.
+ */
+#define ACPI_INDIRECT __attribute__((patchable_function_entry(4)))
 #define ACPI_IGNORE_PACKAGE_RESOLUTION_ERRORS
 
 

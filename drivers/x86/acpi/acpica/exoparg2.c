@@ -211,6 +211,7 @@
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiExOpcode_2A_0T_0R (
     ACPI_WALK_STATE         *WalkState)
 {
@@ -285,6 +286,7 @@ AcpiExOpcode_2A_0T_0R (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiExOpcode_2A_2T_1R (
     ACPI_WALK_STATE         *WalkState)
 {
@@ -395,6 +397,7 @@ Cleanup:
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiExOpcode_2A_1T_1R (
     ACPI_WALK_STATE         *WalkState)
 {
@@ -656,6 +659,7 @@ Cleanup:
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiExOpcode_2A_0T_1R (
     ACPI_WALK_STATE         *WalkState)
 {

@@ -175,6 +175,7 @@
 /* Local prototypes */
 
 static UINT32 ACPI_SYSTEM_XFACE
+ACPI_INDIRECT
 AcpiEvSciXruptHandler (
     void                    *Context);
 
@@ -244,6 +245,7 @@ AcpiEvSciDispatch (
  ******************************************************************************/
 
 static UINT32 ACPI_SYSTEM_XFACE
+ACPI_INDIRECT
 AcpiEvSciXruptHandler (
     void                    *Context)
 {
@@ -293,6 +295,7 @@ AcpiEvSciXruptHandler (
  ******************************************************************************/
 
 UINT32 ACPI_SYSTEM_XFACE
+ACPI_INDIRECT
 AcpiEvGpeXruptHandler (
     void                    *Context)
 {

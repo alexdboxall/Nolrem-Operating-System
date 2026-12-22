@@ -586,6 +586,7 @@ AcpiUtGetInterface (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiUtOsiImplementation (
     ACPI_WALK_STATE         *WalkState)
 {

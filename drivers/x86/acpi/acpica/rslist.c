@@ -184,6 +184,7 @@
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiRsConvertAmlToResources (
     UINT8                   *Aml,
     UINT32                  Length,

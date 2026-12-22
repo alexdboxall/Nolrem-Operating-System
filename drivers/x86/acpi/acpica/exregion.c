@@ -188,6 +188,7 @@
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiExSystemMemorySpaceHandler (
     UINT32                  Function,
     ACPI_PHYSICAL_ADDRESS   Address,
@@ -439,6 +440,7 @@ AcpiExSystemMemorySpaceHandler (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiExSystemIoSpaceHandler (
     UINT32                  Function,
     ACPI_PHYSICAL_ADDRESS   Address,
@@ -504,6 +506,7 @@ AcpiExSystemIoSpaceHandler (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiExPciConfigSpaceHandler (
     UINT32                  Function,
     ACPI_PHYSICAL_ADDRESS   Address,
@@ -585,6 +588,7 @@ AcpiExPciConfigSpaceHandler (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiExCmosSpaceHandler (
     UINT32                  Function,
     ACPI_PHYSICAL_ADDRESS   Address,
@@ -622,6 +626,7 @@ AcpiExCmosSpaceHandler (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiExPciBarSpaceHandler (
     UINT32                  Function,
     ACPI_PHYSICAL_ADDRESS   Address,
@@ -659,6 +664,7 @@ AcpiExPciBarSpaceHandler (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiExDataTableSpaceHandler (
     UINT32                  Function,
     ACPI_PHYSICAL_ADDRESS   Address,

@@ -485,6 +485,7 @@ AcpiDsBuildInternalPackageObj (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiDsInitPackageElement (
     UINT8                   ObjectType,
     ACPI_OPERAND_OBJECT     *SourceObject,

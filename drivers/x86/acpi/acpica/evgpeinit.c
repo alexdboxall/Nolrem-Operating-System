@@ -443,6 +443,7 @@ AcpiEvUpdateGpes (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiEvMatchGpeMethod (
     ACPI_HANDLE             ObjHandle,
     UINT32                  Level,

@@ -847,6 +847,7 @@ ACPI_EXPORT_SYMBOL (AcpiWalkNamespace)
  ******************************************************************************/
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiNsGetDeviceCallback (
     ACPI_HANDLE             ObjHandle,
     UINT32                  NestingLevel,

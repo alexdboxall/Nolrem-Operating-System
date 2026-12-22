@@ -173,6 +173,7 @@
 /* Local prototypes */
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiEvInstallHandler (
     ACPI_HANDLE             ObjHandle,
     UINT32                  Level,
@@ -336,6 +337,7 @@ AcpiEvHasDefaultHandler (
  ******************************************************************************/
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiEvInstallHandler (
     ACPI_HANDLE             ObjHandle,
     UINT32                  Level,

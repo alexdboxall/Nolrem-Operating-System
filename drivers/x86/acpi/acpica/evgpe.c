@@ -173,10 +173,12 @@
 /* Local prototypes */
 
 static void ACPI_SYSTEM_XFACE
+ACPI_INDIRECT
 AcpiEvAsynchExecuteGpeMethod (
     void                    *Context);
 
 static void ACPI_SYSTEM_XFACE
+ACPI_INDIRECT
 AcpiEvAsynchEnableGpe (
     void                    *Context);
 
@@ -654,6 +656,7 @@ AcpiEvGpeDetect (
  ******************************************************************************/
 
 static void ACPI_SYSTEM_XFACE
+ACPI_INDIRECT
 AcpiEvAsynchExecuteGpeMethod (
     void                    *Context)
 {
@@ -757,6 +760,7 @@ ErrorExit:
  ******************************************************************************/
 
 static void ACPI_SYSTEM_XFACE
+ACPI_INDIRECT
 AcpiEvAsynchEnableGpe (
     void                    *Context)
 {

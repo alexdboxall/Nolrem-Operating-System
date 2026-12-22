@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include <machine/x86.h>
 
-static bool HasCorrectParity(uint8_t val) {
+static pageable bool HasCorrectParity(uint8_t val) {
     /*
      * The simple boot flag needs odd parity.
      */
@@ -19,7 +19,7 @@ static bool HasCorrectParity(uint8_t val) {
     return odd;
 }
 
-export void InitSimpleBootFlag(void) {
+indirect export pageable void InitSimpleBootFlag(void) {
     ACPI_TABLE_HEADER* sbf;
     ACPI_STATUS res = AcpiGetTable("BOOT", 1, &sbf);
     if (res == AE_OK) {

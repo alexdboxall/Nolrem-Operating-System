@@ -47,12 +47,16 @@ SECTIONS
 		LONG(0xCCCCCCCC)
 		*(.text .text.*)
 		*(.rodata .rodata.*)
+		/* The next segment is on a page of its own even when there is no .pageable (that section is then empty, which
+		   leaves what follows it, the hash and relocations, right after the end of this one: the loader would then see
+		   two segments in one page and refuse the module). The last page of this segment is whole pages in memory anyway. */
+		. = ALIGN(4096);
 	} :locked
 
 	.pageable BLOCK(4096) : ALIGN(4096)
 	{
 		*(.pageable)
-		*(.pageablerodata)
+		*(.pageablerodata .pageablerodata.*)
 		/* Code that usermode runs (pageableuserexec). In a module it is kernel-only memory like the rest. */
 		*(.pageablekuser)
 		*(.pageablekuserrodata)
@@ -101,5 +105,8 @@ SECTIONS
     {
         *(.comment)
         *(.note.GNU-stack)
+        /* Nothing unwinds the stack. A driver gets this from libgcc (e.g. the 64 bit division that ACPICA uses), and as the
+           script doesn't place it, the linker would put it after .text, in the same pages as .pageable. */
+        *(.eh_frame)
     }
 }

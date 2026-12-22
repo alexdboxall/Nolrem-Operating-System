@@ -483,6 +483,24 @@ indirect static int RamMonitorWindowProc(struct window* win, struct msg msg) {
     }
 }
 
+/* Let some additional setup work happen concurrently with message pumping. */
+static void WmBackgroundBootThread(void*) {
+    KeBeginNewThread();
+
+    extern struct module_instance* KeLoadResidentModule(const char* path);
+    extern size_t KeFindResidentModuleSymbol(struct module_instance* inst, const char* path, const char* name);
+
+    /* ACPI.SYS */
+    struct module_instance* acpi = KeLoadResidentModule("drv0:/SYSTEM/ACPI.SYS");
+    ((void (*)(void)) KeFindResidentModuleSymbol(acpi, "ACPI.SYS", "InitDriver"))();
+
+    // TODO: terminate this thread.
+
+    while (true) {
+        KeSleepMilli(10000);
+    }
+}
+
 indirect export _Noreturn void WmMainloop(void) {
     KeSetThreadPriority(KeGetCurrentThread(), PRIORITY_MAX);
 
@@ -521,7 +539,7 @@ indirect export _Noreturn void WmMainloop(void) {
         .type = WM_PAINT
     });
 
-    //KeCreateThread(KeGetKernelVas(), TestDiskRead, NULL);
+    KeCreateThread(KeGetKernelVas(), WmBackgroundBootThread, NULL);
 
     while (true) {
         extern bool anything_happened;

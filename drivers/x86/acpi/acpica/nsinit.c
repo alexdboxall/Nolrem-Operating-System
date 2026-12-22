@@ -173,6 +173,7 @@
 /* Local prototypes */
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiNsInitOneObject (
     ACPI_HANDLE             ObjHandle,
     UINT32                  Level,
@@ -180,6 +181,7 @@ AcpiNsInitOneObject (
     void                    **ReturnValue);
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiNsInitOneDevice (
     ACPI_HANDLE             ObjHandle,
     UINT32                  NestingLevel,
@@ -187,6 +189,7 @@ AcpiNsInitOneDevice (
     void                    **ReturnValue);
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiNsFindIniMethods (
     ACPI_HANDLE             ObjHandle,
     UINT32                  NestingLevel,
@@ -498,6 +501,7 @@ AcpiNsInitOnePackage (
  ******************************************************************************/
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiNsInitOneObject (
     ACPI_HANDLE             ObjHandle,
     UINT32                  Level,
@@ -638,6 +642,7 @@ AcpiNsInitOneObject (
  ******************************************************************************/
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiNsFindIniMethods (
     ACPI_HANDLE             ObjHandle,
     UINT32                  NestingLevel,
@@ -711,6 +716,7 @@ AcpiNsFindIniMethods (
  ******************************************************************************/
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiNsInitOneDevice (
     ACPI_HANDLE             ObjHandle,
     UINT32                  NestingLevel,

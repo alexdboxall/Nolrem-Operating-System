@@ -246,6 +246,7 @@ UnlockAndExit:
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiEvGetGpeDevice (
     ACPI_GPE_XRUPT_INFO     *GpeXruptInfo,
     ACPI_GPE_BLOCK_INFO     *GpeBlock,
@@ -455,6 +456,7 @@ AcpiEvDeleteGpeXrupt (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiEvDeleteGpeHandlers (
     ACPI_GPE_XRUPT_INFO     *GpeXruptInfo,
     ACPI_GPE_BLOCK_INFO     *GpeBlock,

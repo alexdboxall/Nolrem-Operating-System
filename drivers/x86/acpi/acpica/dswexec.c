@@ -348,6 +348,7 @@ Cleanup:
  ****************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiDsExecBeginOp (
     ACPI_WALK_STATE         *WalkState,
     ACPI_PARSE_OBJECT       **OutOp)
@@ -506,6 +507,7 @@ ErrorExit:
  ****************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiDsExecEndOp (
     ACPI_WALK_STATE         *WalkState)
 {

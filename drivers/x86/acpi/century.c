@@ -7,7 +7,7 @@
 
 extern int x86_rtc_century_register;
 
-export void InitCenturyRegister(void) {
+indirect export pageable void InitCenturyRegister(void) {
     uint8_t century_reg = AcpiGbl_FADT.Century;
     if (century_reg != 0) {
         KeLogPrintf("Century register is at CMOS: 0x%X\n", century_reg);

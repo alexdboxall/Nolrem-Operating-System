@@ -191,6 +191,7 @@
 /* Local prototypes */
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiRsMatchVendorResource (
     ACPI_RESOURCE           *Resource,
     void                    *Context);
@@ -651,6 +652,7 @@ ACPI_EXPORT_SYMBOL (AcpiGetVendorResource)
  ******************************************************************************/
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiRsMatchVendorResource (
     ACPI_RESOURCE           *Resource,
     void                    *Context)

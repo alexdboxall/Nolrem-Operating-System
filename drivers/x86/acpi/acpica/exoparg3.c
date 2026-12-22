@@ -208,6 +208,7 @@
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiExOpcode_3A_0T_0R (
     ACPI_WALK_STATE         *WalkState)
 {
@@ -290,6 +291,7 @@ Cleanup:
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiExOpcode_3A_1T_1R (
     ACPI_WALK_STATE         *WalkState)
 {

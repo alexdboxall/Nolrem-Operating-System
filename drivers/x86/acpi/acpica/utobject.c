@@ -181,6 +181,7 @@ AcpiUtGetPackageObjectSize (
     ACPI_SIZE               *ObjLength);
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiUtGetElementLength (
     UINT8                   ObjectType,
     ACPI_OPERAND_OBJECT     *SourceObject,
@@ -762,6 +763,7 @@ AcpiUtGetSimpleObjectSize (
  ******************************************************************************/
 
 static ACPI_STATUS
+ACPI_INDIRECT
 AcpiUtGetElementLength (
     UINT8                   ObjectType,
     ACPI_OPERAND_OBJECT     *SourceObject,

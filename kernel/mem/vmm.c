@@ -976,9 +976,37 @@ static void KeUnloadOriginFromFrame(struct page_origin* origin, size_t frame) {
     }
 }
 
+/*
+ * Direct reclaim: the faulting thread gives memory back itself, instead of waiting for the low memory message (which has to
+ * go through the system message box, and be picked up by whoever is draining it, and that is a thread that can be busy,
+ * or blocked, or not there at all).
+ *
+ * The fault handler is a safe place to discard pages. It is thread context, it has taken no spinlock of its own, and
+ * discarding doesn't wait for anything (KeDiscardPage() only takes spinlocks, and an unmap_func isn't allowed to
+ * block). The origin mutex that it holds is not one that the discarder takes, and it can't be the origin of the page that
+ * is taken, as that has no frame yet. Only the discarding is done here and not all of KeReclaimMemory(): the callbacks and
+ * the vnode purge take locks of the filesystem and others, and the thread that faults may be holding one of them (a fault
+ * can come from anything that touches pageable code or data), so those stay with the low memory message.
+ *
+ * It does nothing when there is nothing it can discard (what the count behind KeGetFreeMemoryIfDiscarded() says), as finding
+ * that out otherwise means a walk of the whole frame table.
+ */
+#define DIRECT_RECLAIM_PAGES            2       /* for each frame faulted in while memory is running low: more than it takes */
+#define DIRECT_RECLAIM_PAGES_FAILED     32      /* when there was no frame at all */
+#define DIRECT_RECLAIM_MAX_ROUNDS       8       /* so that two threads taking each other's frames can't go on for ever */
+
+static size_t KeDirectReclaim(size_t max_pages) {
+    size_t discarded = 0;
+    while (discarded < max_pages && KeGetFreeMemoryIfDiscarded() > KeGetFreeMemory() && KeDiscardPage() != NULL) {
+        ++discarded;
+    }
+    return discarded;
+}
+
 void KeHandlePageFault(size_t virt, int fault_flags) {
     struct vas* vas = KeGetCurrentVas();
     int retries = 0;
+    int reclaim_rounds = 0;
 
     /* Filling a page in can go through the filesystem, decompression or a relocation. */
     KeEnsureKernelStack(2048);
@@ -1053,12 +1081,20 @@ retry:
     if (phys == 0) {
         KeAcquireMutex(&origin->mtx, TIMEOUT_INFINITE);
         if (origin->phys == 0) {
+            /* About to take a frame, so first make sure that there is room (see KeDirectReclaim()). */
+            if (KeIsMemoryRunningLow()) {
+                KeDirectReclaim(DIRECT_RECLAIM_PAGES);
+            }
+
             size_t frame;
             retry_enomem2:
             if (origin->is_file) {
                 frame = KeAllocPhys();
             } else {
                 frame = KeAllocZeroedPhys();
+            }
+            if (frame == 0 && ++reclaim_rounds <= DIRECT_RECLAIM_MAX_ROUNDS && KeDirectReclaim(DIRECT_RECLAIM_PAGES_FAILED) > 0) {
+                goto retry_enomem2;
             }
             if (frame == 0) {
                 KeLogPrintf("THE FRAME IS ZERO!\n");
@@ -1085,6 +1121,9 @@ retry:
                 int res = KeLoadOriginIntoFrame(origin, frame);
                 if (res != 0) {
                     /* It isn't always memory: a disk that can't be read (EIO) comes out here as well. */
+                    if (res == ENOMEM && ++reclaim_rounds <= DIRECT_RECLAIM_MAX_ROUNDS && KeDirectReclaim(DIRECT_RECLAIM_PAGES_FAILED) > 0) {
+                        goto retry_enomem1;
+                    }
                     KeLogPrintf("Couldn't load page 0x%X from its file (error %d)\n", (unsigned) virt, res);
                     int load_error = res;
                     res = KeHardError(load_error);

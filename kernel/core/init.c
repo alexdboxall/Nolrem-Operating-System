@@ -49,7 +49,7 @@
 #define CLIPDRAW_PATH   "drv0:/SYSTEM/CLIPDRAW.SYS"
 #define WINMGR_PATH     "drv0:/SYSTEM/WINMGR.SYS"
 
-static pageable struct module_instance* KeLoadResidentModule(const char* path) {
+export pageable struct module_instance* KeLoadResidentModule(const char* path) {
     struct module_instance* inst;
     int res = KeOpenModule(KeGetKernelVas(), path, MODVER_ANY, 0, 0, &inst);
     if (res != 0) {
@@ -59,7 +59,7 @@ static pageable struct module_instance* KeLoadResidentModule(const char* path) {
     return inst;
 }
 
-static pageable size_t KeFindResidentModuleSymbol(struct module_instance* inst, const char* path, const char* name) {
+export pageable size_t KeFindResidentModuleSymbol(struct module_instance* inst, const char* path, const char* name) {
     size_t addr = KeResolveSymbol(inst, name);
     if (addr == 0) {
         KeLogPrintf("%s has no %s()\n", path, name);
@@ -79,6 +79,7 @@ export _Noreturn void KeInitKernelResidentPortion(void) {
     RunTestSuite();
 #endif
 
+    /* WINMGR.SYS */
     struct module_instance* winmgr = KeLoadResidentModule(WINMGR_PATH);
     ((void (*)(void)) KeFindResidentModuleSymbol(winmgr, WINMGR_PATH, "InitDriver"))();
     ((wm_mainloop_func_t) KeFindResidentModuleSymbol(winmgr, WINMGR_PATH, "WmMainloop"))();

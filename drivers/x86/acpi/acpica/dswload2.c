@@ -187,6 +187,7 @@
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiDsLoad2BeginOp (
     ACPI_WALK_STATE         *WalkState,
     ACPI_PARSE_OBJECT       **OutOp)
@@ -531,6 +532,7 @@ AcpiDsLoad2BeginOp (
  ******************************************************************************/
 
 ACPI_STATUS
+ACPI_INDIRECT
 AcpiDsLoad2EndOp (
     ACPI_WALK_STATE         *WalkState)
 {

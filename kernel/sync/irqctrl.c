@@ -4,7 +4,7 @@
 #include <panic.h>
 #include <log.h>
 
-void KeAcquireIrqPrevent(void) {
+export void KeAcquireIrqPrevent(void) {
     bool were_irqs_on = ArchAreInterruptsEnabled();
     ArchDisableInterrupts();
     struct cpu_data* cpu = KeGetCpu();
@@ -19,7 +19,7 @@ void KeAcquireIrqPrevent(void) {
 //#endif
 }
 
-void KeReleaseIrqPrevent(void) {
+export void KeReleaseIrqPrevent(void) {
     struct cpu_data* cpu = KeGetCpu();
 //#ifndef NDEBUG
     if (cpu->irq_disable_counter == 0) {

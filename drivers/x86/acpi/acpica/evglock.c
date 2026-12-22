@@ -173,6 +173,7 @@
 /* Local prototypes */
 
 static UINT32
+ACPI_INDIRECT
 AcpiEvGlobalLockHandler (
     void                    *Context);
 
@@ -284,6 +285,7 @@ AcpiEvRemoveGlobalLockHandler (
  ******************************************************************************/
 
 static UINT32
+ACPI_INDIRECT
 AcpiEvGlobalLockHandler (
     void                    *Context)
 {

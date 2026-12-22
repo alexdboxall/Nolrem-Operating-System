@@ -18,7 +18,7 @@ static void x86SelectAddress(uint8_t addr) {
     x86CmosDelay();
 }
 
-uint8_t x86ReadCmos(uint8_t reg) {
+export uint8_t x86ReadCmos(uint8_t reg) {
     KeAcquireSpinlock(&cmos_spinlock);
     x86SelectAddress(reg);
     uint8_t retv = inb(CMOS_DATA);
@@ -27,7 +27,7 @@ uint8_t x86ReadCmos(uint8_t reg) {
     return retv;
 } 
 
-void x86WriteCmos(uint8_t reg, uint8_t data) {
+export void x86WriteCmos(uint8_t reg, uint8_t data) {
     KeAcquireSpinlock(&cmos_spinlock);
     x86SelectAddress(reg);
     outb(CMOS_DATA, data);

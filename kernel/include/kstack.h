@@ -25,7 +25,7 @@ size_t KeAllocKernelStack(size_t bytes);
 void KeFreeKernelStack(size_t base, size_t bytes);
 
 /* Maps the page at 'virt' (page aligned) with a new zeroed frame. It must not be mapped already. */
-void KeMapKernelStackPage(size_t virt);
+int KeMapKernelStackPage(size_t virt);
 
 /* Unmaps and frees [from, to), both page aligned. Pages in it that aren't mapped are skipped. Returns how many were. */
 size_t KeUnmapKernelStackPages(size_t from, size_t to);

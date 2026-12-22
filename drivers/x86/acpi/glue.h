@@ -17,9 +17,9 @@
  * level, say) has to call AcpicaEnterStack() first.
  */
 #define ACPICA_STACK_SIZE       (64 * 1024)
-#define ACPICA_STACK_NEEDED     (32 * 1024)
+#define ACPICA_STACK_NEEDED     (24 * 1024)
 
-void AcpicaEnterStack(void);
+int AcpicaEnterStack(void);
 
 /*
  * worker.c: the thread that runs ACPICA's interrupt handler and the work that it asks to have deferred. The interrupt

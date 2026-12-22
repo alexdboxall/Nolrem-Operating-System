@@ -283,6 +283,16 @@ bool AcpicaStartWorker(void) {
         return false;
     }
 
+    /* Wait for worker to release it. */
+    res = KeAcquireMutex(init_mtx, TIMEOUT_INFINITE);
+    if (res != 0) {
+        /* 
+         * Not sure how this failed - we'll just leak `init_mtx` for simplicity.
+         */
+        KeDerefObject(wake);
+        return false;
+    }
+
     KeDerefObject(init_mtx);
     if (worker_status.res != 0) {
         KeLogPrintf("acpi: worker thread couldn't start properly\n");

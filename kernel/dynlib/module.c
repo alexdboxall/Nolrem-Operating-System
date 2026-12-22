@@ -43,6 +43,12 @@
  * it uses: a fault can't wait for code that is itself not there), is called from a cleanup function (which can be
  * called from anywhere), or holds `modlock`. That is a spinlock, so nothing that runs while it is held can fault.
  * Those are kept as functions of their own (no_inline) so that they stay out of the pageable ones that call them.
+ *
+ * The exception is the part of a load that reads the module's file (KeOpenModule() down to KeCreateModuleFromFile(), the
+ * relocation builder and the sorting of the symbols). It reads the file as memory, which is demand paged, so each of
+ * its reads can fault, and that can't fail. If its code were pageable too, a fault on either would be able to take
+ * the frame of the other when memory is short. Locked, all that the load needs is one frame for the page that it is
+ * reading (and a thread's pins, see KeHandlePageFault(), are for what a single instruction of it needs).
  */
 
 static struct module* module_list_head;
@@ -136,7 +142,7 @@ pageable void KeInitModule(void) {
 /* ---- Symbols ----------------------------------------------------------------- */
 
 /* Sorts by atom (a shell sort: no recursion, no allocation, and the tables can be a few thousand long). */
-static pageable void KeSortModuleSymbols(struct module_sym_entry* syms, int count) {
+static void KeSortModuleSymbols(struct module_sym_entry* syms, int count) {
     for (int gap = count / 2; gap > 0; gap /= 2) {
         for (int i = gap; i < count; ++i) {
             struct module_sym_entry tmp = syms[i];
@@ -199,12 +205,12 @@ struct module_reloc_raw {
     uint16_t fixup;
 };
 
-pageable void KeRelocBuilderInit(struct module_reloc_builder* b, size_t image_size) {
+void KeRelocBuilderInit(struct module_reloc_builder* b, size_t image_size) {
     memset(b, 0, sizeof(*b));
     b->image_size = image_size;
 }
 
-pageable int KeRelocBuilderReserve(struct module_reloc_builder* b, int count) {
+int KeRelocBuilderReserve(struct module_reloc_builder* b, int count) {
     if (count <= 0) {
         return 0;
     }
@@ -216,7 +222,7 @@ pageable int KeRelocBuilderReserve(struct module_reloc_builder* b, int count) {
     return 0;
 }
 
-pageable int KeRelocBuilderAdd(struct module_reloc_builder* b, size_t offset, uint8_t mode, uint8_t flags, size_t value) {
+int KeRelocBuilderAdd(struct module_reloc_builder* b, size_t offset, uint8_t mode, uint8_t flags, size_t value) {
     int res = 0;
     int index = -1;
     if (b->count >= b->capacity || offset >= b->image_size) {
@@ -274,7 +280,7 @@ pageable int KeRelocBuilderAdd(struct module_reloc_builder* b, size_t offset, ui
     return res;
 }
 
-pageable void KeRelocBuilderAbort(struct module_reloc_builder* b) {
+void KeRelocBuilderAbort(struct module_reloc_builder* b) {
     for (int i = 0; i < b->num_fixups; ++i) {
         if (b->fixups[i].flags & MODRELOC_IMPORT) {
             KeDerefModuleSymbolNameAtom((modsymatom_t) b->fixups[i].value);
@@ -300,7 +306,7 @@ static pageable void KeSortRawRelocations(struct module_reloc_raw* raw, int coun
     }
 }
 
-pageable int KeRelocBuilderFinish(struct module_reloc_builder* b, struct module* mod) {
+int KeRelocBuilderFinish(struct module_reloc_builder* b, struct module* mod) {
     if (b->count == 0) {
         KeRelocBuilderAbort(b);         /* (nothing is held but the room) */
         return 0;
@@ -562,7 +568,7 @@ indirect export int KeRelocatableReload(size_t frame, struct virt_loader* vr, st
 }
 
 static int KeRelocatableReloadInner(size_t frame, struct virt_loader* vr, struct page_origin* po) {
-    KeEnsureKernelStack(2048);
+    KeEnsureKernelStackCritical(2048);
     struct module_instance* inst = vr->context_p;
     if (inst == NULL || vr->context_s >= (size_t) inst->mod->num_segments || !po->is_file) {
         return EINVAL;
@@ -823,7 +829,7 @@ static pageable int KeAddImplicitKernelDependency(struct module* mod) {
  * (which the module has to have not hidden, to be found here). The entries in the file are as linked, which is how 
  * KeRelocatableReload() wants them.
  */
-static pageable int KeLoadModuleIndirectEntries(struct module* mod) {
+static int KeLoadModuleIndirectEntries(struct module* mod) {
     if (!ArchPatchesIndirectEntries()) {
         return 0;       /* nothing is done to the pads as the pages are loaded, so there is no need to know where they are */
     }
@@ -859,7 +865,7 @@ static pageable int KeLoadModuleIndirectEntries(struct module* mod) {
 /*
  * Reads a module in. It isn't on the list yet. Returns it with the one reference that is the caller's.
  */
-static pageable int KeCreateModuleFromFile(const char* path, struct module** out) {
+static int KeCreateModuleFromFile(const char* path, struct module** out) {
     struct file* file;
     int res = KeOpenFile(path, O_RDONLY, 0, &file);
     if (res != 0) {
@@ -1273,12 +1279,15 @@ static pageable int KeInstantiateModule(struct vas* vas, struct module* mod, int
 
 /* ---- The interface ---------------------------------------------------------------- */
 
-static pageable int KeOpenModuleInternal(struct vas* vas, const char* path, int ver_mode, uint16_t major, uint16_t minor,
+static int KeOpenModuleInternal(struct vas* vas, const char* path, int ver_mode, uint16_t major, uint16_t minor,
                                 int depth, struct module_instance** out) {
     if (vas == NULL || path == NULL || out == NULL) {
         return EINVAL;
     }
-    KeEnsureKernelStack(2048);
+    int res = KeEnsureKernelStack(2048);
+    if (res != 0) {
+        return res;
+    }
 
     struct module* mod = KeFindLoadedModuleByPath(path);
     if (mod == NULL) {
@@ -1291,7 +1300,7 @@ static pageable int KeOpenModuleInternal(struct vas* vas, const char* path, int 
         mod = KePublishModule(mod);
     }
 
-    int res = ENOENT;
+    res = ENOENT;
     if (KeIsMatchingModuleVersion(mod, ver_mode, major, minor)) {
         res = KeInstantiateModule(vas, mod, depth, out);
     }
@@ -1299,7 +1308,7 @@ static pageable int KeOpenModuleInternal(struct vas* vas, const char* path, int 
     return res;
 }
 
-export pageable int KeOpenModule(struct vas* vas, const char* path, int ver_mode, uint16_t major_request,
+export int KeOpenModule(struct vas* vas, const char* path, int ver_mode, uint16_t major_request,
                         uint16_t minor_request, struct module_instance** out) {
     return KeOpenModuleInternal(vas, path, ver_mode, major_request, minor_request, 0, out);
 }

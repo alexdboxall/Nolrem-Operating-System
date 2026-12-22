@@ -82,7 +82,7 @@ static void x86HandleInterruptProper(struct x86_regs* r) {
         KeLogPrintf("     PROGRESS-H 0x%X\n", (uint32_t) (progress_hash >> 32));
 
         PROF(pf_b, cr2, reason);
-        KeHandlePageFault(cr2, reason, progress_hash);
+        KeHandlePageFault(cr2, reason, progress_hash, r->eip);
         PROF(pf_e, cr2, reason);
         return;
     }

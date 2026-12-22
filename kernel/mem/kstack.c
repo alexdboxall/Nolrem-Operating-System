@@ -5,16 +5,17 @@
 #include <allocvirt.h>
 #include <panic.h>
 #include <assert.h>
+#include <errno.h>
 
-void KeMapKernelStackPage(size_t virt) {
+int KeMapKernelStackPage(size_t virt) {
     assert(virt % PAGE_SIZE == 0);
 
     size_t phys = KeAllocZeroedPhys();
     if (phys == 0) {
-        /* There is nowhere to go from here: a thread that can't have its stack can't run. */
-        KePanic(PANIC_OUT_OF_MEMORY);
+        return ENOMEM;
     }
     ArchMapKernelPageDirectly(phys, virt);
+    return 0;
 }
 
 size_t KeUnmapKernelStackPages(size_t from, size_t to) {
@@ -39,7 +40,10 @@ size_t KeAllocKernelStack(size_t bytes) {
     if (base == 0) {
         return 0;
     }
-    KeMapKernelStackPage(base + bytes - PAGE_SIZE);
+    int res = KeMapKernelStackPage(base + bytes - PAGE_SIZE);
+    if (res != 0) {
+        return 0;
+    }
     return base;
 }
 

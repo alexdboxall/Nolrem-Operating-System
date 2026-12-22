@@ -701,7 +701,6 @@ pageable void KeInitVmm(void) {
 
 
 /* Caller must hold pp->lock. */
-/* If strcuture here changes, should update KeCheckForAnyDiscardProtection too. */
 void KeCallOnVirtualUsers(struct phys_page* pp, void(*func)(struct phys_page*, struct virt_page*)) {
     if (pp->vp != NULL) {
         struct vas* vas = pp->vp->vas;      /* the pp's reference on the vp keeps it there */
@@ -788,13 +787,6 @@ static struct phys_page* clock_hand = NULL;
  * either find a victim or conclude there isn't one.
  */
 static struct phys_page* KeFindDiscardPage(void) {
-
-    /* TODO: look at the protected addresses in the thread
-     * also call out to arch to see if it's an address that needs special
-     * handling. x86 probably needs the x86HandleInterrupt to set some flag in
-     * some thread structure to tell it we're in that case beforehand, as we
-     * don't have the full CPU context here.
-     */
     struct phys_page* curr = clock_hand != NULL ? clock_hand : KeGetFirstPhysPage();
     int wraps = 0;
 
@@ -811,7 +803,7 @@ static struct phys_page* KeFindDiscardPage(void) {
 
         /* Cheap pre-filter under the lock, so we only unmap real candidates. */
         KeAcquireSpinlock(&pp->lock);
-        bool candidate = pp->wired == 0
+        bool candidate = pp->wired == 0 && pp->soft_pins == 0        /* (pinned by a thread: see KeHandlePageFault()) */
                       && pp->origin != NULL && pp->origin->is_file
                       && (pp->vp != NULL || pp->chain != NULL);
         KeReleaseSpinlock(&pp->lock);
@@ -820,13 +812,7 @@ static struct phys_page* KeFindDiscardPage(void) {
         }
 
         KeEnterPhysPageCriticalSection(pp);   /* harvests accessed/dirty */
-        /*bool has_protection = KeCheckForAnyDiscardProtection(pp);
-        if (has_protection) {
-            continue;
-        }*/
-
-        // TODO: somehow read the result.
-        bool usable = KeIsPageDiscardable(pp);
+        bool usable = KeIsPageDiscardable(pp) && pp->soft_pins == 0;      /* (it can have been pinned since the check above) */
 
         if (usable && !(pp->lru & LRU_REFERENCED)) {
             clock_hand = curr;
@@ -1019,15 +1005,110 @@ static size_t KeDirectReclaim(size_t max_pages) {
     return discarded;
 }
 
-void KeHandlePageFault(size_t virt, int fault_flags, uint64_t progress_hash) {
-    (void) progress_hash;
+/*
+ * Getting an instruction through.
+ *
+ * An x86 instruction that faults is not carried on from there but run again from the start, and it needs all of its
+ * pages at the same moment: its own bytes (which can be in two pages), and a memory operand (two, when it straddles
+ * a boundary), and a REP MOVS/CMPS has two of those, a source and a destination (ARCH_WORST_CASE_MAX_PAGES_TO_PROGRESS_INSTR).
+ * With little memory left, the fault for the next of those pages can take the frame of one that an earlier fault of the
+ * same instruction brought in, and the instruction (or two threads, each taking the other's) goes round for ever.
+ *
+ * So each thread pins the frames that it faults in while it retries the same instruction (`instr`, from the same
+ * EIP): pp->soft_pins, which KeFindDiscardPage() leaves alone. The pins go when the thread faults on another
+ * instruction, when it sleeps (anywhere but in the fault handler, which sleeps while it waits for its disk read) and
+ * when it ends. The frames that one instruction needs are then all there together when it has had its last fault.
+ * A thread has room for the worst case, and past that the oldest pin is dropped.
+ *
+ * Only the frame is marked, not the thread that did it, so the evictor needs no way to find the threads (it goes
+ * through the frames), and a frame that several threads pin is kept until all have let go.
+ */
 
+/* Takes pp->lock for itself. The pin count saturates, so one that is dropped may not have been counted: see phys_page. */
+static void KeUnpinFrame(struct phys_page* pp) {
+    KeAcquireSpinlock(&pp->lock);
+    if (pp->soft_pins != 0) {
+        --pp->soft_pins;
+    }
+    KeReleaseSpinlock(&pp->lock);
+}
+
+void KeReleaseThreadDiscardPins(struct thread* thr) {
+    for (int i = 0; i < thr->num_pf_pins; ++i) {
+        KeUnpinFrame(thr->pf_pins[i]);
+    }
+    thr->num_pf_pins = 0;
+}
+
+/* Makes room for one more pin. Called before pp->lock is taken for it: frames' locks are never held two at a time. */
+static void KeMakeRoomForPin(struct thread* thr) {
+    if (thr->num_pf_pins < ARCH_WORST_CASE_MAX_PAGES_TO_PROGRESS_INSTR) {
+        return;
+    }
+    KeUnpinFrame(thr->pf_pins[0]);
+    --thr->num_pf_pins;
+    memmove(&thr->pf_pins[0], &thr->pf_pins[1], thr->num_pf_pins * sizeof(thr->pf_pins[0]));
+}
+
+/* Caller holds pp->lock, and has called KeMakeRoomForPin(). */
+static void KePinFrameForThread(struct thread* thr, struct phys_page* pp) {
+    for (int i = 0; i < thr->num_pf_pins; ++i) {
+        if (thr->pf_pins[i] == pp) {
+            return;                         /* this instruction has already got it */
+        }
+    }
+    if (pp->soft_pins < 7) {
+        ++pp->soft_pins;
+    }
+    thr->pf_pins[thr->num_pf_pins++] = pp;
+}
+
+/*
+ * Whether the thread has now gone round and round the same cycle of faults: the last PF_LIVELOCK_CYCLES times round
+ * of a cycle of up to PF_LIVELOCK_MAX_PERIOD faults, each of which is exactly like the one a cycle before it. A fault
+ * that gets somewhere has something different from the one before it (the address, the instruction, or the registers
+ * that REP and loops count in), so for the same ones to come round again is the state of the thread repeating, which
+ * means that it will go on for ever. (Only some of them the same is not that: a loop that calls the same function
+ * again with the same registers, and finds it paged out each time, is thrashing, but it is getting through.)
+ *
+ * That is not meant to happen at all with the pins above, so this is here to turn a hang into an error.
+ */
+#define PF_LIVELOCK_CYCLES      3
+#define PF_LIVELOCK_MAX_PERIOD  ARCH_WORST_CASE_MAX_PAGES_TO_PROGRESS_INSTR
+_Static_assert(NUM_PF_PROGRESS_HASHES >= PF_LIVELOCK_CYCLES * PF_LIVELOCK_MAX_PERIOD, "the fault history is too short for the longest cycle");
+
+static bool KeIsFaultLivelocked(struct thread* thr, uint64_t progress_hash) {
+    uint32_t hash = (uint32_t) (progress_hash ^ (progress_hash >> 32));
+    if (hash == 0) {
+        hash = 1;                           /* 0 is an empty slot */
+    }
+    thr->pf_progress_hashes[thr->prog_hash_next_idx] = hash;
+    thr->prog_hash_next_idx = (thr->prog_hash_next_idx + 1) % NUM_PF_PROGRESS_HASHES;
+    thr->pf_hashes_used = true;
+
+    /* recent(0) is the fault just now, recent(1) the one before it, and so on */
+    #define recent(n) (thr->pf_progress_hashes[(thr->prog_hash_next_idx + NUM_PF_PROGRESS_HASHES - 1 - (n)) % NUM_PF_PROGRESS_HASHES])
+    for (int period = 1; period <= PF_LIVELOCK_MAX_PERIOD; ++period) {
+        bool repeats = true;
+        for (int i = 0; i < (PF_LIVELOCK_CYCLES - 1) * period && repeats; ++i) {
+            repeats = recent(i) == recent(i + period);
+        }
+        if (repeats) {
+            return true;
+        }
+    }
+    #undef recent
+    return false;
+}
+
+static void KeHandlePageFaultInner(size_t virt, int fault_flags, uint64_t progress_hash, size_t instr) {
     struct vas* vas = KeGetCurrentVas();
     int retries = 0;
     int reclaim_rounds = 0;
+    bool counted = false;
 
     /* Filling a page in can go through the filesystem, decompression or a relocation. */
-    KeEnsureKernelStack(2048);
+    KeEnsureKernelStackCritical(2048);
 
 retry:
     if (++retries > VMM_MAX_FAULT_RETRIES) {
@@ -1081,39 +1162,43 @@ retry:
         return;
     }
 
-    int hash_instances = 0;
-    KeAcquireScheduler();
-    /* TODO: ensure locked on this CPU */
-    struct thread* thr = KeGetCurrentThread();
-    for (size_t i = 0; i < NUM_PF_PROGRESS_HASHES; ++i) {
-        if (thr->pf_progress_hashes[i] == progress_hash) {
-            ++hash_instances;
-        }
-    }
-    thr->pf_progress_hashes[thr->prog_hash_next_idx] = progress_hash;
-    thr->prog_hash_next_idx = (thr->prog_hash_next_idx + 1) % NUM_PF_PROGRESS_HASHES;
-
-    KeReleaseScheduler();
-
-    bool livelock = hash_instances > (NUM_PF_PROGRESS_HASHES / ARCH_NRML_CASE_MAX_PAGES_TO_PROGRESS_INSTR);
-    if (livelock) {
-        int res = KeHardError(ENOMEM);
-        if (res != 0) {
-            /* TODO: kill the offending process instead of the machine. */
-            KePanic(PANIC_OUT_OF_MEMORY);
-        }
-
-        /* 
-         * Otherwise, we can continue - we should have memory to handle it, 
-         * if not we'll just end up going around again the next PF.
-          */
-    }
-
-    KeAddToThreadDiscardProtection(thr, virt, false);
-
     struct page_origin* origin = vp->origin;
     KeRefObject(origin);                      /* keep it alive across the unlock */
     KeUnlockVas(vas);
+
+    /*
+     * A fault that is going to be served (and not one of the above that just returns, which is not a thread going
+     * round in circles). `instr` is 0 for the kernel faulting a page in for itself (KeWireVirtPage()), which is not
+     * an instruction that is being retried.
+     *
+     * This is after the vas is unlocked: the pins take frames' locks, and the frame's lock is the outer one (see the
+     * commit below, and KeDiscardPage()).
+     */
+    struct thread* thr = KeGetCurrentThread();
+    if (thr != NULL && instr != 0 && !counted) {
+        counted = true;                             /* once for each fault, however many times it goes round below */
+        if (instr != thr->pf_instr) {
+            KeReleaseThreadDiscardPins(thr);        /* on to another instruction: the last one is through */
+            thr->pf_instr = instr;
+        }
+        if (KeIsFaultLivelocked(thr, progress_hash)) {
+            KeLogPrintf("Livelock: thread keeps faulting at EIP 0x%X on 0x%X\n", (unsigned) instr, (unsigned) virt);
+            KeDerefObject(origin);
+            int res = KeHardError(ENOMEM);
+            if (res != 0) {
+                /* TODO: kill the offending process instead of the machine. */
+                KePanic(PANIC_OUT_OF_MEMORY);
+            }
+
+            /*
+             * Otherwise, we can continue: it was told, and has had the chance to free something. Start the count
+             * again so that it isn't the fault after this one that is the one that is called a livelock.
+             */
+            memset(thr->pf_progress_hashes, 0, sizeof(thr->pf_progress_hashes));
+            goto retry;
+        }
+        KeMakeRoomForPin(thr);                      /* (for the frame that this fault ends in) */
+    }
 
     if (origin->fixed) {
         bool ok = KeHandleFixedFault(vas, virt, origin);
@@ -1241,6 +1326,10 @@ retry:
     KeRegisterVasAsPhysUser(pp, vas, vp, &link);  /* under both locks - discard can't miss it */
     KeUnlockVas(vas);
 
+    if (thr != NULL && instr != 0) {
+        KePinFrameForThread(thr, pp);             /* pp->lock is held (see KeEnterPhysPageCriticalSection()) */
+    }
+
     /*
      * Leaving takes our new user's busy count 1 -> 0, which is what actually
      * installs the PTE. The old --busy/Sync/++busy dance here only existed so
@@ -1256,6 +1345,22 @@ retry:
 }
 
 /*
+ * `instr` is where the instruction that faulted is (its EIP), as what says whether it is another try at the same one,
+ * and `progress_hash` is that and everything else that has to be the same for it to be the same fault again: see
+ * KeIsFaultLivelocked(). Both are per the architecture. instr == 0 is for a fault that no instruction is waiting for.
+ */
+void KeHandlePageFault(size_t virt, int fault_flags, uint64_t progress_hash, size_t instr) {
+    struct thread* thr = KeGetCurrentThread();
+    if (thr != NULL) {
+        ++thr->pf_depth;        /* so that sleeping in here (for the disk) doesn't let the pins go: see KeBlockThread() */
+    }
+    KeHandlePageFaultInner(virt, fault_flags, progress_hash, instr);
+    if (thr != NULL) {
+        --thr->pf_depth;
+    }
+}
+
+/*
  * Puts a frame's VMM state back to what a free frame has, so that whoever KeAllocPhys() gives it to next (the VMM
  * or anyone else) finds it clean. The caller holds pp->lock and has already dealt with what the state pointed at,
  * and goes on to drop its reference with KeDerefPhys() - this does not, as the frame can have other holders.
@@ -1267,6 +1372,7 @@ static void KeResetFrame(struct phys_page* pp) {
     pp->origin = NULL;
     pp->dirty = 0;                      /* or it would come back permanently unreclaimable: FindDiscardPage() wants !dirty */
     pp->wired = 0;
+    pp->soft_pins = 0;                  /* a pin that a thread still has on it is lost, which is harmless: see KeUnpinFrame() */
     pp->lru = 0;
     KeUpdateDiscardableCount(pp);       /* now has no origin, so it stops being counted */
 }
@@ -1509,7 +1615,7 @@ static int KeWireVirtPage(struct vas* vas, size_t virt) {
             /* Not resident (load it) or mid-critical-section (this backs off
              * and yields). Either way, go round again afterwards. */
             KeUnlockVas(vas);
-            KeHandlePageFault(virt, 0, virt ^ retries);
+            KeHandlePageFault(virt, 0, virt ^ retries, 0);
             continue;
         }
 

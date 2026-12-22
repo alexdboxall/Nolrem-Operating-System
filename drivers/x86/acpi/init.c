@@ -80,9 +80,13 @@ static pageable bool InitAcpica(void) {
  * it is what calls the rest.
  */
 static pageable void AcpicaRunInit(void) {
-    AcpicaEnterStack();
+    int res = AcpicaEnterStack();
+    if (res == 0) {
+        initialised = InitAcpica();
+    } else {
+        initialised = false;
+    }
 
-    initialised = InitAcpica();
     if (!initialised) {
         KeLogPrintf("acpi: ACPI is not available\n");
     }
@@ -108,7 +112,10 @@ pageable void AcpicaPowerOff(void) {
     if (!initialised) {
         return;
     }
-    AcpicaEnterStack();
+    int res = AcpicaEnterStack();
+    if (res != 0) {
+        return;
+    }
 
     ACPI_STATUS status = AcpiEnterSleepStatePrep(5);
     if (ACPI_FAILURE(status)) {

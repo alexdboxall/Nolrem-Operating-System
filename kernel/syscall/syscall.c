@@ -43,7 +43,10 @@ size_t KePerformSystemCall(size_t user_esp, size_t call, size_t a, size_t b, siz
     struct thread* thr = KeGetCurrentThread();
 
     /* Most calls will be well inside the top page and this does nothing. */
-    KeEnsureKernelStack(2048);
+    int res = KeEnsureKernelStack(2048);
+    if (res != 0) {
+        return res;
+    }
 
     /*
      * Put it back afterwards. If this call ends up running user code (a winproc), 

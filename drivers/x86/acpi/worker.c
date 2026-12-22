@@ -9,6 +9,7 @@
 #include <timer.h>
 #include <interrupt.h>
 #include <log.h>
+#include <mutex.h>
 #include <errno.h>
 #include <stdatomic.h>
 #include <machine/x86.h>
@@ -53,8 +54,8 @@ static _Atomic uint16_t pending_irqs;
 static _Atomic bool worker_running;
 static struct spinlock pic_lock;
 
-void AcpicaEnterStack(void) {
-    KeEnsureKernelStack(ACPICA_STACK_NEEDED);
+int AcpicaEnterStack(void) {
+    return KeEnsureKernelStack(ACPICA_STACK_NEEDED);
 }
 
 bool AcpicaIsWorkerThread(void) {
@@ -185,10 +186,27 @@ void AcpicaWaitUntilIdle(void) {
     }
 }
 
-indirect static void AcpicaWorkerEntry(void* unused) {
-    (void) unused;
+struct acpi_start_status {
+    struct mutex* mtx;
+    int res;
+};
+
+indirect static void AcpicaWorkerEntry(void* _ctxt) {
     KeBeginNewThread();
-    AcpicaEnterStack();
+
+    struct acpi_start_status* init_ctxt = (void*) _ctxt;
+
+    int res = AcpicaEnterStack();
+    init_ctxt->res = res;
+    KeReleaseMutex(init_ctxt->mtx);
+    if (res != 0) {
+        // TODO: terminate
+        while (true) {
+            KeAcquireScheduler();
+            KeBlockThread();
+            KeReleaseScheduler();
+        }
+    }
 
     while (true) {
         KeAcquireSem(wake, TIMEOUT_INFINITE);
@@ -243,11 +261,35 @@ bool AcpicaStartWorker(void) {
         return false;
     }
 
-    struct thread* thr = KeCreateThreadEx(KeGetKernelVas(), AcpicaWorkerEntry, NULL, ACPICA_STACK_SIZE);
+    struct mutex* init_mtx = KeCreateMutex();
+    if (init_mtx == NULL) {
+        KeDerefObject(wake);
+        return false;
+    }
+
+    int res = KeAcquireMutex(init_mtx, TIMEOUT_INFINITE);
+    if (res != 0) {
+        KeDerefObject(wake);
+        KeDerefObject(init_mtx);
+        return false;
+    }
+
+    struct acpi_start_status worker_status;
+    worker_status.mtx = init_mtx;
+
+    struct thread* thr = KeCreateThreadEx(KeGetKernelVas(), AcpicaWorkerEntry, &worker_status, ACPICA_STACK_SIZE);
     if (thr == NULL) {
         KeLogPrintf("acpi: couldn't start the worker thread\n");
         return false;
     }
+
+    KeDerefObject(init_mtx);
+    if (worker_status.res != 0) {
+        KeLogPrintf("acpi: worker thread couldn't start properly\n");
+        KeDerefObject(wake);
+        return false;
+    }
+
     worker_thread = thr;
     return true;
 }

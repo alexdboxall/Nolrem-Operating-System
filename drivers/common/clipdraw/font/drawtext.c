@@ -333,11 +333,14 @@ static pageable int CdPaintTextBackground(struct dc* dc, struct region area) {
 export pageable int CdDrawTextLine(struct dc* dc, struct font* fn, const char* str, struct point pt, int max_width,
     struct region clip, colour_t text_colour, int flags, int* chars_drawn, int interchar_spacing_addon) {
 
-    KeEnsureKernelStack(2048);
-
     if (dc == NULL || fn == NULL) {
         return EINVAL;
     }
+    int res = KeEnsureKernelStack(2048);
+    if (res != 0) {
+        return res;
+    }
+
     int dummy;
     if (chars_drawn == NULL) {
         chars_drawn = &dummy;

@@ -21,9 +21,11 @@ struct sem;
 #define TF_MARKED_TERMINATION   (1 << 1)
 #define TF_ALLOW_KERNEL_FPU     (1 << 2)    /* see KeSetKernelFpuAllowed() */
 
-#define NUM_PF_PROGRESS_HASHES  8
+/* See KeHandlePageFault(): how many of a thread's last faults it remembers, to tell when it is going round in circles. */
+#define NUM_PF_PROGRESS_HASHES  32
 
 struct process;
+struct phys_page;
 struct thread {
     struct obj_header hdr;
 
@@ -76,11 +78,24 @@ struct thread {
     void* fpu_state;
     bool fpu_live;
 
-    uint64_t pf_progress_hashes[NUM_PF_PROGRESS_HASHES];     /* TODO: set/initialise*/
+    /*
+     * Page fault bookkeeping, only ever touched by the thread itself (apart from the pins when it is cleaned up).
+     * See KeHandlePageFault() and the 'soft_pins' of struct phys_page.
+     *
+     *   pf_progress_hashes: folded x86GetPageFaultProgressHash() of the last faults, a ring (prog_hash_next_idx is the
+     *                       next slot). pf_hashes_used says that there is anything in it.
+     *   pf_instr:           the instruction that the last fault was for. Faults on the same one are its retries.
+     *   pf_depth:           how many page faults the thread is in the middle of handling (they nest).
+     *   pf_pins:            the frames that the thread's retries of pf_instr have faulted in, each of which has one of
+     *                       its soft_pins for this thread. num_pf_pins of them.
+     */
+    uint32_t pf_progress_hashes[NUM_PF_PROGRESS_HASHES];
     uint8_t prog_hash_next_idx;
-
-    uint8_t num_protected_addrs;                            /* TODO: set/initialise*/
-    size_t pf_discard_protected_addrs[ARCH_WORST_CASE_MAX_PAGES_TO_PROGRESS_INSTR];
+    bool pf_hashes_used;
+    uint8_t pf_depth;
+    uint8_t num_pf_pins;
+    size_t pf_instr;
+    struct phys_page* pf_pins[ARCH_WORST_CASE_MAX_PAGES_TO_PROGRESS_INSTR];
 };
 
 struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), void* context, size_t kstack_size);
@@ -114,7 +129,8 @@ size_t KeGetCurrentThreadKernelStackRemaining(void);
  *
  * Both do nothing for a stack that isn't managed: the first thread's, and the small ones from the heap.
  */
-void KeEnsureKernelStack(size_t bytes);
+int KeEnsureKernelStack(size_t bytes);
+void KeEnsureKernelStackCritical(size_t bytes);
 size_t KeTrimKernelStack(void);
 
 struct thread* KeGetCurrentThread(void);
@@ -155,6 +171,3 @@ void KeEndDelayTermination(void);
 void KeCleanupTerminatedThread(struct thread* thr);
 
 int KeTerminateThread(struct thread* thr);
-
-bool KeIsPageThreadDiscardProtected(struct thread* thr, size_t addr);
-void KeAddToThreadDiscardProtection(struct thread* thr, size_t addr, bool special);

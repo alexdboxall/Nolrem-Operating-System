@@ -3,6 +3,7 @@
 #include <thread.h>
 #include <spinlock.h>
 #include <vmm.h>
+#include <string.h>
 #include <errno.h>
 #include <arch.h>
 #include <panic.h>
@@ -564,7 +565,21 @@ void KeBlockThread(void) {
     KeChargeQuanta(thr, 1, false);        /* so that a thread that blocks a lot does still lose quanta */
     thr->state = THREAD_STATE_BLOCKED;
     thr->block_return_val = 0;
-    thr->num_protected_addrs = 0;         /* clear discard protection */
+
+    /*
+     * A thread that sleeps has no use for the frames that it pinned to get an instruction through, and neither the
+     * history of the faults (it would find the same ones in it each time it woke up and went through the same code).
+     * Unless it is asleep in the middle of one: that is the fault waiting for its disk read, which is exactly when the
+     * frames that it has already got need to stay.
+     */
+    if (thr->pf_depth == 0) {
+        KeReleaseThreadDiscardPins(thr);
+        thr->pf_instr = 0;
+        if (thr->pf_hashes_used) {
+            memset(thr->pf_progress_hashes, 0, sizeof(thr->pf_progress_hashes));
+            thr->pf_hashes_used = false;
+        }
+    }
     KeSchedule();
 }
 

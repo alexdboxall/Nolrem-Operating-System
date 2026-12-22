@@ -131,6 +131,13 @@ struct phys_page {
     uint8_t exists : 1;                   /* phys.c: there's actually RAM here (set once at boot, never changes) */
     uint8_t dirty  : 1;                   /* synced in critical section on eviction */
     uint8_t discardable_counted : 1;      /* whether this page is in the discardable count (see KeUpdateDiscardableCount) */
+    /*
+     * How many threads have this frame pinned to get an instruction through (see KeHandlePageFault()): while there
+     * are any, it isn't discarded. Not a wire count: the pin is for a few faults, and goes when the thread moves on
+     * or sleeps. Protected by 'lock'. It saturates at 7, after which a pin or two can be lost, which only ever makes
+     * a frame discardable again too soon, and that is what happened before there were pins.
+     */
+    uint8_t soft_pins : 3;
 };
 _Static_assert(sizeof(void*) != 4 || sizeof(struct phys_page) == 20, "struct phys_page grew: this shrinks how much RAM the kernel can track");
 
@@ -205,7 +212,9 @@ int   VmmDefaultReload(size_t frame, struct virt_loader* vr, struct page_origin*
 void* VmmMapFrame(size_t frame);        /* temporary kernel mapping, NULL on failure */
 void  VmmUnmapFrame(void* virt);
 
-void KeHandlePageFault(size_t virt, int reason, uint64_t progress_hash);
+struct thread;
+void KeHandlePageFault(size_t virt, int reason, uint64_t progress_hash, size_t instr);
+void KeReleaseThreadDiscardPins(struct thread* thr);
 struct vas* KeGetKernelVas(void);
 struct vas* KeGetCurrentVas(void); 
 

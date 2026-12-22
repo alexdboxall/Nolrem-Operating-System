@@ -28,7 +28,7 @@
  * These two take the thread and stack pointer as arguments, so that the callers (which pass their own frame) are 
  * thin, and so that the logic can be tested with any stack pointer.
  */
-static void KeEnsureStackFrom(struct thread* thr, size_t sp, size_t bytes) {
+static int KeEnsureStackFrom(struct thread* thr, size_t sp, size_t bytes) {
     if (thr == NULL || !thr->kstack_managed) {
         return;
     }
@@ -48,9 +48,13 @@ static void KeEnsureStackFrom(struct thread* thr, size_t sp, size_t bytes) {
     /* Whole pages, down to the one that holds the lowest byte, one at a time so that what is mapped never has a gap. */
     size_t target = lowest & ~(size_t) (PAGE_SIZE - 1);
     while (thr->kstack_committed_low > target) {
-        KeMapKernelStackPage(thr->kstack_committed_low - PAGE_SIZE);
+        int res = KeMapKernelStackPage(thr->kstack_committed_low - PAGE_SIZE);
+        if (res != 0) {
+            return res;
+        }
         thr->kstack_committed_low -= PAGE_SIZE;
     }
+    return 0;
 }
 
 static size_t KeTrimStackFrom(struct thread* thr, size_t sp) {
@@ -95,8 +99,15 @@ static size_t KeTrimStackFrom(struct thread* thr, size_t sp) {
     return freed;
 }
 
-export void KeEnsureKernelStack(size_t bytes) {
-    KeEnsureStackFrom(KeGetCurrentThread(), (size_t) __builtin_frame_address(0), bytes);
+void KeEnsureKernelStackCritical(size_t bytes) {
+    int res = KeEnsureStackFrom(KeGetCurrentThread(), (size_t) __builtin_frame_address(0), bytes);
+    if (res != 0) {
+        
+    }
+}
+
+export int KeEnsureKernelStack(size_t bytes) {
+    return KeEnsureStackFrom(KeGetCurrentThread(), (size_t) __builtin_frame_address(0), bytes);
 }
 
 export size_t KeTrimKernelStack(void) {
@@ -154,6 +165,7 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
             kernel_stack_bottom = KeAllocKernelStack(kstack_size);
             thr->kstack_managed = true;
         }
+        /* Both AllocHeap() and KeAllocKernelStack() can return 0 on fail. */
         if (kernel_stack_bottom == 0) {
             FreeHeap(thr);
 			KeDerefObject(vas);
@@ -169,10 +181,13 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
     thr->flags = 0;
     thr->fpu_live = false;
     thr->fpu_state = NULL;
-    /* clearing thr->pf_progress_hashes is done by memset above */
-    thr->num_protected_addrs = 0;
+    /* (thr->pf_progress_hashes and thr->pf_pins are cleared by the memset above) */
+    thr->prog_hash_next_idx = 0;
+    thr->pf_hashes_used = false;
+    thr->pf_depth = 0;
+    thr->num_pf_pins = 0;
+    thr->pf_instr = 0;
     thr->block_forbidden_depth = 0; /* TODO: set to >1 ? e.g. like IRQ counter? */
-	thr->prog_hash_next_idx = 0;
     thr->last_time_scheduled = 0;
     thr->next_waiting_timer = NULL;
     thr->next_waiting_sem = NULL;
@@ -253,6 +268,7 @@ indirect static void KeCleanupThread(void* _thr) {
 /* called by mainloop thr on SYSMSG_THREAD_TERM */
 export void KeCleanupTerminatedThread(struct thread* thr) {
 	assert(thr != KeGetCurrentThread());
+	KeReleaseThreadDiscardPins(thr);		/* it can't fault any more, and its frames shouldn't stay pinned */
 	if (thr->process != NULL) {
 		//KeRemoveTerminatedThreadFromProcess(thr);		/* this must also remove a ref from the process */
 	}
@@ -311,38 +327,6 @@ export uint64_t KeGetThreadInactivityTime(struct thread* thr) {
 	}
 	KeReleaseScheduler();
 	return time;
-}
-
-export bool KeIsPageThreadDiscardProtected(struct thread* thr, size_t addr) {
-    KeAcquireScheduler();
-    addr &= ~(PAGE_SIZE - 1);
-    bool retv = false;
-    for (int i = 0; i < thr->num_protected_addrs; ++i) {
-        if (thr->pf_discard_protected_addrs[i] == addr) {
-            retv = true;
-            break;
-        }
-    }
-    KeReleaseScheduler();
-    return retv;
-}
-
-void KeAddToThreadDiscardProtection(struct thread* thr, size_t addr, bool special) {
-    KeAcquireScheduler();
-    addr &= ~(PAGE_SIZE - 1);
-    if (thr->num_protected_addrs < (special 
-            ? ARCH_WORST_CASE_MAX_PAGES_TO_PROGRESS_INSTR 
-            : ARCH_NRML_CASE_MAX_PAGES_TO_PROGRESS_INSTR)
-    ) {
-        thr->pf_discard_protected_addrs[thr->num_protected_addrs++] = addr;
-    } else {
-        memmove(
-            thr->pf_discard_protected_addrs, 
-            thr->pf_discard_protected_addrs + 1, 
-            sizeof(thr->pf_discard_protected_addrs[0]) * (ARCH_WORST_CASE_MAX_PAGES_TO_PROGRESS_INSTR - 1));
-        thr->pf_discard_protected_addrs[thr->num_protected_addrs] = addr;
-    }
-    KeReleaseScheduler();
 }
 
 export int KeTerminateThread(struct thread* thr) {
@@ -450,8 +434,11 @@ export int KeCallOnLowSide(int(*entry)(void*), void* ctxt, int* result) {
 	 * The CPU's entry back from user mode (a system call, or an interrupt) pushes onto the stack below here, as
 	 * does everything up to the first Ensure of the system call, so it needs to be there first.
 	 */
-	KeEnsureKernelStack(4096);
-	int err = ArchCallOnLowSide(entry, thr->recent_user_stack, ctxt, thr);
+	int err = KeEnsureKernelStack(4096);
+    if (err != 0) {
+        return err;
+    }
+	err = ArchCallOnLowSide(entry, thr->recent_user_stack, ctxt, thr);
 	if (err == 0 && result != NULL) {
 		*result = thr->low_side_result;
 	}

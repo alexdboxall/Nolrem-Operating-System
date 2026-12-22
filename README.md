@@ -41,6 +41,7 @@ Supported hardware and filesystems:
 - VGA, VESA
 - PIT, PIC, RTC
 - PS/2 keyboard and mice (with scroll wheel support)
+- ACPI support
 
 ---
 

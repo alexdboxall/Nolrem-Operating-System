@@ -30,11 +30,11 @@
  */
 static int KeEnsureStackFrom(struct thread* thr, size_t sp, size_t bytes) {
     if (thr == NULL || !thr->kstack_managed) {
-        return;
+        return EINVAL;
     }
     size_t base = thr->kernel_stack_base;
     if (sp <= base || sp > base + thr->kernel_stack_size) {
-        return;         /* not on its own stack, so there is nothing we can say about what is below */
+        return EINVAL;         /* not on its own stack, so there is nothing we can say about what is below */
     }
     size_t needed = bytes + KSTACK_SLACK;
     if (bytes > thr->kernel_stack_size || sp - base < needed) {
@@ -42,7 +42,7 @@ static int KeEnsureStackFrom(struct thread* thr, size_t sp, size_t bytes) {
     }
     size_t lowest = sp - needed;
     if (lowest >= thr->kstack_committed_low) {
-        return;         /* the usual case */
+        return 0;         /* the usual case */
     }
 
     /* Whole pages, down to the one that holds the lowest byte, one at a time so that what is mapped never has a gap. */
@@ -102,7 +102,7 @@ static size_t KeTrimStackFrom(struct thread* thr, size_t sp) {
 void KeEnsureKernelStackCritical(size_t bytes) {
     int res = KeEnsureStackFrom(KeGetCurrentThread(), (size_t) __builtin_frame_address(0), bytes);
     if (res != 0) {
-        
+        KePanic(PANIC_OUT_OF_MEMORY);
     }
 }
 

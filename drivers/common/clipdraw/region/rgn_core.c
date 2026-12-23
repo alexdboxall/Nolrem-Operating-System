@@ -12,18 +12,6 @@
 
 #include "iter_ctxt.h"
 
-struct region CdBadRegion(void) {
-    return (struct region) {.data = NULL, .allocated_length = SIZE_MAX, .used_length = SIZE_MAX};
-}
-
-export bool CdIsRegionBad(struct region rgn) {
-    return rgn.data == NULL && rgn.allocated_length == SIZE_MAX && rgn.used_length == SIZE_MAX;
-}
-
-export bool CdIsRegionEmpty(struct region rgn) {
-    return rgn.data == NULL || ((struct region_data*) rgn.data)->num_bands == 0;
-}
-
 static int CdExpandToFit(struct region* rgn, int extra_bytes) {
     size_t new_used = rgn->used_length + extra_bytes;
     size_t new_alloc = rgn->allocated_length;
@@ -507,103 +495,6 @@ done_encoding:
     return CdSetPendingScanline(ctxt, num_spans, x_points);
 }
 
-struct iterate_region_thunk_context {
-    void* user_context;
-    int (*rect_callback)(struct rect r, void* context, int rv, bool* cancel);
-};
-
-indirect static bool CdIterateRegionThunk(int y0, int y1, int x0, int x1, int* retv, void* context) {
-    struct iterate_region_thunk_context* thunk_context = (struct iterate_region_thunk_context*) context;
-    struct rect r = (struct rect) {
-        .x = (int) x0,
-        .y = (int) y0,
-        .w = (int) (x1 - x0),
-        .h = (int) (y1 - y0)
-    };
-    bool cancel = false;
-    *retv = thunk_context->rect_callback(r, thunk_context->user_context, *retv, &cancel);
-    return cancel;
-}
-
-int CdIterateRegion(
-    struct region rgn, 
-    int (*rect_callback)(struct rect r, void* context, int rv, bool* cancel), 
-    void* context,
-    int init_rv
-) {
-    struct iterate_region_thunk_context thunk_context = (struct iterate_region_thunk_context) {
-        .user_context = context,
-        .rect_callback = rect_callback
-    };
-
-    /* 
-     * This lives in our frame for the whole of the iteration, which is exactly
-     * as stable as the context needs it to be. No allocation, so no failure.
-     */
-    uint8_t prev_small_mode[16];
-    struct region_iteration_context ctxt = CdCreateIterationContext(&rgn, prev_small_mode);
-    return CdIterateRegionCoroutine(rgn, init_rv, (void*)&thunk_context, &ctxt, NULL, CdIterateRegionThunk);
-}
-
-struct iterate_in_rect_context {
-    int x0, y0, x1, y1;
-    int (*callback)(struct rect r, void* context, int rv, bool* cancel);
-    void* context;
-};
-
-indirect static bool CdIterateInRectBandCallback(int y0, int y1, int* retv, void* context) {
-    (void) y1;
-    (void) retv;
-    struct iterate_in_rect_context* c = context;
-
-    /* The bands go down the region, so once one is below the rectangle, the rest of them are as well. */
-    return y0 >= c->y1;
-}
-
-indirect static bool CdIterateInRectRectCallback(int y0, int y1, int x0, int x1, int* retv, void* context) {
-    struct iterate_in_rect_context* c = context;
-
-    /* All in ints: a region can be a lot bigger than a struct rect can say (CdEverythingRegion), but the part that is in the rectangle can't be. */
-    int top = y0 > c->y0 ? y0 : c->y0;
-    int bottom = y1 < c->y1 ? y1 : c->y1;
-    int left = x0 > c->x0 ? x0 : c->x0;
-    int right = x1 < c->x1 ? x1 : c->x1;
-    if (top >= bottom || left >= right) {
-        return false;
-    }
-
-    struct rect r = {
-        .x = (int16_t) left,
-        .y = (int16_t) top,
-        .w = (int16_t) (right - left),
-        .h = (int16_t) (bottom - top)
-    };
-    bool cancel = false;
-    *retv = c->callback(r, c->context, *retv, &cancel);
-    return cancel;
-}
-
-int CdIterateRegionInRect(
-    struct region rgn,
-    int x0, int y0, int x1, int y1,
-    int (*callback)(struct rect r, void* context, int rv, bool* cancel),
-    void* context,
-    int init_rv
-) {
-    if (x0 >= x1 || y0 >= y1) {
-        return init_rv;
-    }
-
-    struct iterate_in_rect_context c = {
-        .x0 = x0, .y0 = y0, .x1 = x1, .y1 = y1,
-        .callback = callback,
-        .context = context
-    };
-    uint8_t prev_small_mode[16];
-    struct region_iteration_context ctxt = CdCreateIterationContext(&rgn, prev_small_mode);
-    return CdIterateRegionCoroutine(rgn, init_rv, &c, &ctxt, CdIterateInRectBandCallback, CdIterateInRectRectCallback);
-}
-
 int CdIterateRegionCoroutine(
     struct region rgn,
     int retv,
@@ -933,12 +824,6 @@ static bool CdGetTranslatedBounds(struct region rgn, int* x0, int* y0, int* x1, 
     return *x0 >= INT16_MIN && *y0 >= INT16_MIN && *x1 <= INT16_MAX && *y1 <= INT16_MAX;
 }
 
-/* Whether the whole of the region is one rectangle (one band, with one span), as CdCreateRectRegion makes. */
-static bool CdIsSingleRect(struct region rgn) {
-    struct region_data* data = rgn.data;
-    return data->num_bands == 1 && data->band_data[0] == (0x80 | 0x40 | 1) && data->band_data[1] == 0;
-}
-
 export struct region CdGetRegionCombination(int mode, struct region a, struct region b) {
     /* A bad input poisons the output. */
     if (CdIsRegionBad(a) || CdIsRegionBad(b)) {
@@ -1018,7 +903,7 @@ export struct region CdGetRegionCombination(int mode, struct region a, struct re
                     return CdCopyRegion(a);
                 }
 
-            } else if (mode == REGION_COMBINE_INTERSECT && CdIsSingleRect(a) && CdIsSingleRect(b)) {
+            } else if (mode == REGION_COMBINE_INTERSECT && CdIsRegionSingleRect(a) && CdIsRegionSingleRect(b)) {
                 /* Two rectangles: what is common to them is one (and it needs no bands read to find it). */
                 int x0 = MAX(ax0, bx0);
                 int y0 = MAX(ay0, by0);
@@ -1333,134 +1218,3 @@ fail:
     return CdBadRegion();
 }
 
-int CdIterateRegion(
-    struct region rgn, 
-    int (*rect_callback)(struct rect r, void* context, int rv, bool* cancel), 
-    void* context,
-    int init_rv
-);
-
-export pageable struct rect CdGetRegionBounds(struct region rgn) {
-    /* Bad regions have no bounds, same as empty ones. */
-    if (CdIsRegionBad(rgn) || CdIsRegionEmpty(rgn)) {
-        struct rect empty = {0};
-        return empty;
-    }
-
-    /* The builder worked these out as it went, so there is nothing to read. */
-    struct region_data* data = rgn.data;
-    struct rect r;
-    r.x = data->bound_x0 + data->trans_x;
-    r.y = data->bound_y0 + data->trans_y;
-    r.w = data->bound_x1 - data->bound_x0;
-    r.h = data->bound_y1 - data->bound_y0;
-    return r;
-}
-
-struct region CdEmptyRegion(void) {
-    /* The canonical empty region owns no storage at all. */
-    struct region rgn;
-    rgn.data = NULL;
-    rgn.allocated_length = 0;
-    rgn.used_length = 0;
-    return rgn;
-}
-
-export pageable int CdTranslateRegion(struct region* rgn, int offx, int offy) {
-    if (rgn == NULL) {
-        return EINVAL;
-    }
-
-    /* Can't translate a bad region. */
-    if (CdIsRegionBad(*rgn)) {
-        return ENOMEM;
-    }
-
-    /* Translating an empty region is a no-op (and there's no data to write to). */
-    if (rgn->data == NULL) {
-        return 0;
-    }
-
-    /*
-     * The translation is stored in 16 bits, so a sum that doesn't fit would silently wrap round and move the region
-     * somewhere unrelated. The offsets are range checked first so the additions below can't overflow either.
-     */
-    if (offx < -65535 || offx > 65535 || offy < -65535 || offy > 65535) {
-        return EINVAL;
-    }
-    struct region_data* data = rgn->data;
-    int new_x = data->trans_x + offx;
-    int new_y = data->trans_y + offy;
-    if (new_x < INT16_MIN || new_x > INT16_MAX || new_y < INT16_MIN || new_y > INT16_MAX) {
-        return EINVAL;
-    }
-    data->trans_x = (int16_t) new_x;
-    data->trans_y = (int16_t) new_y;
-    return 0;
-}
-
-export struct region CdCreateRectRegion(int x, int y, int width, int height) {
-    /* 
-     * This function will bypass CdAddScanline, just because this one needs to be 
-     * fast! (And it's easy to write!).
-     * 
-     * Luckily, all regions must start with their first band in regular mode.
-     * So it's not too bad. We also prohibit compact mode on the first line to 
-     * make our lives here even easier.
-     */
-
-    if (width <= 0 || height <= 0) {
-        return CdEmptyRegion();
-    }
-
-    struct region rgn;
-    rgn.allocated_length = sizeof(struct region_data) + 10;
-    rgn.data = AllocHeap(rgn.allocated_length);
-    if (rgn.data == NULL) {
-        return CdBadRegion();
-    }
-    rgn.used_length = rgn.allocated_length;
-
-    struct region_data* data = rgn.data;
-    data->trans_x = 0;
-    data->trans_y = 0;
-    data->num_bands = 1;
-
-    data->band_data[0] = 0x80 | 0x40 | 1;      /* regular mode, 1 span */
-    data->band_data[1] = 0;                    /* high byte of spans   */
-
-    int16_t y0 = (int16_t) y;
-    int16_t y1 = (int16_t) (y + height);
-    memcpy(data->band_data + 2, &y0, 2);
-    memcpy(data->band_data + 4, &y1, 2);
-
-    int16_t x0 = (int16_t) x;
-    int16_t x1 = (int16_t) (x + width);
-    memcpy(data->band_data + 6, &x0, 2);
-    memcpy(data->band_data + 8, &x1, 2);
-
-    data->bound_x0 = x0;
-    data->bound_y0 = y0;
-    data->bound_x1 = x1;
-    data->bound_y1 = y1;
-
-    return rgn;
-}
-
-export struct region CdEverythingRegion(void) {
-    return CdCreateRectRegion(INT16_MIN, INT16_MIN, 65535, 65535);
-}
-
-/*
- * Returns 0 on success. On failure (ENOMEM) `*a` is left untouched and still valid.
- */
-export int CdGetRegionCombinationInPlace(int mode, struct region* a, struct region b) {
-    struct region c = CdGetRegionCombination(mode, *a, b);
-    if (CdIsRegionBad(c)) {
-        return ENOMEM;
-    }
-
-    CdFreeRegion(*a);
-    *a = c;
-    return 0;
-}

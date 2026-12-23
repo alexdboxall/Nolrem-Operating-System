@@ -304,6 +304,8 @@ static inline struct region CdCreateRectRegionIndirect(struct rect r) {
     );
 }
 
+bool CdIsRegionSingleRect(struct region rgn);
+
 struct rect CdGetRegionBounds(struct region rgn);
 
 /* Text. The flags (TEXTLINEOUT_*) are in font/font_structures.h. */

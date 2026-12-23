@@ -115,6 +115,21 @@ struct region CdIntersectRectWithClipRegion(struct dc* dc, int x, int y, int w, 
 /* For what has already been mapped (a device region): `rgn` clipped to the DC, as a new region. */
 struct region CdIntersectDeviceRegionWithClip(struct dc* dc, struct region rgn);
 
+/*
+ * What CdIntersectRectWithClipRegion() and CdIntersectDeviceRegionWithClip() are for, without making the region that they
+ * make: `callback` is called with each of the rectangles that the clip region has in the rectangle (logical, or device
+ * coordinates), from the top down, left to right. This is what filling a rectangle is, and nothing needs to be allocated.
+ * The rectangles are not merged the way an intersection would be (two bands of the clip that have the same spans in the
+ * rectangle are two calls here), which makes no difference to anything that is drawn. Returns ENOMEM if the clip is bad.
+ */
+int CdIterateClipInRect(struct dc* dc, int x, int y, int w, int h,
+    int (*callback)(struct rect r, void* context, int rv, bool* cancel), void* context);
+int CdIterateClipInDeviceRect(struct dc* dc, int x, int y, int w, int h,
+    int (*callback)(struct rect r, void* context, int rv, bool* cancel), void* context);
+/* `rgn`, in the rectangle x0, y0 to x1, y1 (not including its right and bottom edges). The rectangle can be of any size. */
+int CdIterateRegionInRect(struct region rgn, int x0, int y0, int x1, int y1,
+    int (*callback)(struct rect r, void* context, int rv, bool* cancel), void* context, int init_rv);
+
 struct region_iteration_context;
 
 int CdIterateRegionCoroutine(

@@ -558,16 +558,62 @@ export userexec void FreeHeapEx(struct heap* heap, void* ptr) {
     AddBlock(heap, block);
 }
 
+/*
+ * Gives back the end of an allocated block, if there is enough of it to make a free block of its own. `new_total` is the
+ * size (including the metadata) that the block is to have. What is split off is added to the free lists, and joins the
+ * free block next to it if there is one.
+ */
+static userexec void TrimBlock(struct heap* heap, struct block* block, size_t new_total) {
+    size_t total = GetSize(block);
+    size_t leftover = total - new_total;
+    if (leftover < MIN_REQ_SIZE + METADATA_TOTAL) {
+        /* The same limit as AllocateBlock() has: any less and it couldn't be a block of its own. It stays with the allocation. */
+        return;
+    }
+
+    SetSizeTags(block, new_total);          /* (keeps the 'allocated' flag, and writes the new trailing tag) */
+
+    struct block* rest = (struct block*) (((size_t*) block) + new_total / sizeof(size_t));
+    rest->size = 0;                         /* no flags: it is whatever the end of the user's data was */
+    SetSizeTags(rest, leftover);
+    rest->prev = NULL;
+    rest->next = NULL;
+
+    heap->outstanding_allocated_memory -= leftover;
+    AddBlock(heap, rest);
+}
+
 export userexec void* ReallocHeapEx(struct heap* heap, void* ptr, size_t new_size) {
     if (ptr == NULL) {
         return AllocHeapEx(heap, new_size);
     }
 
-    size_t old_total = GetSize(SubVoidPtr(ptr, METADATA_LEADING));
+    struct block* block = SubVoidPtr(ptr, METADATA_LEADING);
+    size_t old_total = GetSize(block);
     size_t old_payload = old_total - METADATA_TOTAL;
+    size_t new_total = RoundUpSize(new_size) + METADATA_TOTAL;
 
-    if (new_size <= old_payload) {
+    if (new_total <= old_total) {
+        /* Smaller (or the same): keep the block, and give back whatever is more than needed. */
+        TrimBlock(heap, block, new_total);
         return ptr;
+    }
+
+    /*
+     * Bigger. If what follows this block is free (and there is enough of it), the block can just take it, and then give
+     * back any of it that it doesn't need. The block after the last one in a chunk is a fencepost, which is marked as
+     * allocated, so this can't go past the end of the memory.
+     */
+    struct block* next = (struct block*) (((size_t*) block) + old_total / sizeof(size_t));
+    if (!IsAllocated(next)) {
+        size_t next_total = GetSize(next);
+        if (old_total + next_total >= new_total) {
+            RemoveBlock(heap, GetInsertionIndex(next_total - METADATA_TOTAL), next);
+            heap->outstanding_allocated_memory += next_total;
+            SetSizeTags(block, old_total + next_total);
+            TrimBlock(heap, block, new_total);
+            return ptr;
+        }
     }
 
     void* new_ptr = AllocHeapEx(heap, new_size);

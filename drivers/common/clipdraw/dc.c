@@ -224,9 +224,12 @@ export struct region CdIntersectWithClipRegion(struct dc* dc, struct region rgn)
     return retv;
 }
 
-export struct region CdIntersectRectWithClipRegion(struct dc* dc, int x, int y, int w, int h) {
+/*
+ * The rectangle x, y, w, h (logical) in device coordinates, as the rectangle from (*dx0, *dy0) to (*dx1, *dy1). False if it is empty.
+ */
+static bool CdMapRectToDevice(struct dc* dc, int x, int y, int w, int h, int* dx0, int* dy0, int* dx1, int* dy1) {
     if (w <= 0 || h <= 0) {
-        return CdEmptyRegion();
+        return false;
     }
     struct cd_mapping m;
     CdGetDcMapping(dc, &m);
@@ -245,6 +248,18 @@ export struct region CdIntersectRectWithClipRegion(struct dc* dc, int x, int y, 
         int t = my0; my0 = my1; my1 = t;
     }
     if (mx0 == mx1 || my0 == my1) {
+        return false;
+    }
+    *dx0 = mx0;
+    *dy0 = my0;
+    *dx1 = mx1;
+    *dy1 = my1;
+    return true;
+}
+
+export struct region CdIntersectRectWithClipRegion(struct dc* dc, int x, int y, int w, int h) {
+    int mx0, my0, mx1, my1;
+    if (!CdMapRectToDevice(dc, x, y, w, h, &mx0, &my0, &mx1, &my1)) {
         return CdEmptyRegion();
     }
 
@@ -255,6 +270,31 @@ export struct region CdIntersectRectWithClipRegion(struct dc* dc, int x, int y, 
     struct region retv = CdGetRegionCombination(REGION_COMBINE_INTERSECT, dc->cliprgn, device);
     CdFreeRegion(device);
     return retv;
+}
+
+export int CdIterateClipInRect(struct dc* dc, int x, int y, int w, int h,
+    int (*callback)(struct rect r, void* context, int rv, bool* cancel), void* context) {
+
+    if (CdIsRegionBad(dc->cliprgn)) {
+        return ENOMEM;
+    }
+    int mx0, my0, mx1, my1;
+    if (!CdMapRectToDevice(dc, x, y, w, h, &mx0, &my0, &mx1, &my1)) {
+        return 0;
+    }
+    return CdIterateRegionInRect(dc->cliprgn, mx0, my0, mx1, my1, callback, context, 0);
+}
+
+export int CdIterateClipInDeviceRect(struct dc* dc, int x, int y, int w, int h,
+    int (*callback)(struct rect r, void* context, int rv, bool* cancel), void* context) {
+
+    if (CdIsRegionBad(dc->cliprgn)) {
+        return ENOMEM;
+    }
+    if (w <= 0 || h <= 0) {
+        return 0;
+    }
+    return CdIterateRegionInRect(dc->cliprgn, x, y, x + w, y + h, callback, context, 0);
 }
 
 /* For a region that is already in device coordinates (what is drawn at a size that is not scaled). */

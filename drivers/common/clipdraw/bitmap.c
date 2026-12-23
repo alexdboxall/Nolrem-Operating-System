@@ -60,23 +60,7 @@ export pageable int CdPaintBitmapPartial(struct dc* dc, struct compat_bitmap* bi
     ctxt.bmp = bitmap;
 
     // The bounding box in the destination DC matches the width and height of the source rectangle
-    struct rect r;
-    r.x = dev_x;
-    r.y = dev_y;
-    r.w = src_rect.w;
-    r.h = src_rect.h;
-
-    struct region rrgn = CdCreateRectRegionIndirect(r);
-    struct region clipped = CdIntersectDeviceRegionWithClip(dc, rrgn);
-    CdFreeRegion(rrgn);
-    if (CdIsRegionBad(clipped)) {
-        return ENOMEM;
-    }
-
-    int retv = CdIterateRegion(clipped, CdPaintBitmapPartialCallback, &ctxt, 0);
-    CdFreeRegion(clipped);
-
-    return retv;
+    return CdIterateClipInDeviceRect(dc, dev_x, dev_y, src_rect.w, src_rect.h, CdPaintBitmapPartialCallback, &ctxt);
 }
 
 export pageable int CdPaintBitmap(struct dc* dc, struct compat_bitmap* bitmap, struct point dest) {

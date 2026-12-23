@@ -10,6 +10,8 @@
 #include <CLIPDRAW/region_internal.h>
 #include <CLIPDRAW/clipdraw_internal.h>
 
+#include "iter_ctxt.h"
+
 struct region CdBadRegion(void) {
     return (struct region) {.data = NULL, .allocated_length = SIZE_MAX, .used_length = SIZE_MAX};
 }
@@ -55,7 +57,9 @@ int CdBuildNewRegion(struct region* rgn, int16_t y0, struct region_build_context
     memset(ctxt, 0, sizeof(struct region_build_context));
     
     ctxt->prev_y1 = y0;
-    ctxt->current_points = NULL;
+    ctxt->has_current = false;
+    ctxt->current_points = ctxt->inline_points;
+    ctxt->current_capacity = REGION_BUILD_INLINE_SPANS * 2;
 
     rgn->used_length = sizeof(struct region_data);
     rgn->allocated_length = 32;
@@ -70,7 +74,40 @@ int CdBuildNewRegion(struct region* rgn, int16_t y0, struct region_build_context
     data->num_bands = 0;
     data->trans_x = 0;
     data->trans_y = 0;
+    data->bound_x0 = data->bound_y0 = data->bound_x1 = data->bound_y1 = 0;
 
+    return 0;
+}
+
+/* Gives back the memory for a big waiting scanline, if it has any. The builder goes back to using its own room. */
+static void CdReleasePendingPoints(struct region_build_context* ctxt) {
+    if (ctxt->current_points != ctxt->inline_points) {
+        FreeHeap(ctxt->current_points);
+        ctxt->current_points = ctxt->inline_points;
+        ctxt->current_capacity = REGION_BUILD_INLINE_SPANS * 2;
+    }
+}
+
+/*
+ * Makes the scanline that is waiting be this one. The old one has to have been written (or not wanted) by now.
+ */
+static int CdSetPendingScanline(struct region_build_context* ctxt, int num_spans, const int16_t* x_points) {
+    int needed = num_spans * 2;
+    if (needed > ctxt->current_capacity) {
+        /* Bigger than the last, so a lot of scanlines like this one won't be asking again each time. */
+        int new_capacity = needed > ctxt->current_capacity * 2 ? needed : ctxt->current_capacity * 2;
+        int16_t* bigger = AllocHeap(new_capacity * sizeof(int16_t));
+        if (bigger == NULL) {
+            return ENOMEM;
+        }
+        CdReleasePendingPoints(ctxt);
+        ctxt->current_points = bigger;
+        ctxt->current_capacity = new_capacity;
+    }
+    memcpy(ctxt->current_points, x_points, needed * sizeof(int16_t));
+    ctxt->current_spans = num_spans;
+    ctxt->current_height = 1;
+    ctxt->has_current = true;
     return 0;
 }
 
@@ -81,10 +118,8 @@ int CdBuildNewRegion(struct region* rgn, int16_t y0, struct region_build_context
  * builder whose CdBuildNewRegion failed.
  */
 void CdAbortNewRegion(struct region* rgn, struct region_build_context* ctxt) {
-    if (ctxt->current_points != NULL) {
-        FreeHeap(ctxt->current_points);
-        ctxt->current_points = NULL;
-    }
+    CdReleasePendingPoints(ctxt);
+    ctxt->has_current = false;
     if (rgn->data != NULL) {
         FreeHeap(rgn->data);
         rgn->data = NULL;
@@ -95,6 +130,7 @@ void CdAbortNewRegion(struct region* rgn, struct region_build_context* ctxt) {
 
 int CdFinishRegion(struct region* rgn, struct region_build_context* ctxt) {
     int err = CdAddScanline(rgn, ctxt, -1, NULL, false);
+    CdReleasePendingPoints(ctxt);
     if (err != 0) {
         return err;
     }
@@ -103,11 +139,32 @@ int CdFinishRegion(struct region* rgn, struct region_build_context* ctxt) {
         rgn->used_length = 0;
         return 0;
     }
-    if (((struct region_data*) rgn->data)->num_bands == 0) {
+
+    struct region_data* data = rgn->data;
+    if (data->num_bands == 0) {
         FreeHeap(rgn->data);
         rgn->data = NULL;
         rgn->allocated_length = 0;
         rgn->used_length = 0;
+        return 0;
+    }
+
+    data->bound_x0 = ctxt->bound_x0;
+    data->bound_y0 = ctxt->bound_y0;
+    data->bound_x1 = ctxt->bound_x1;
+    data->bound_y1 = ctxt->bound_y1;
+
+    /*
+     * The buffer grows by large steps as bands are added, so there is some left over. Give it back: regions stay around
+     * for a long time (clip regions, window shapes), and this is the one place where we know that they are done growing.
+     * It can't fail in a way that matters (a shrinking block keeps its place), and if it doesn't change anything we have lost nothing.
+     */
+    if (rgn->allocated_length > rgn->used_length) {
+        void* trimmed = ReallocHeap(rgn->data, rgn->used_length);
+        if (trimmed != NULL) {
+            rgn->data = trimmed;
+            rgn->allocated_length = rgn->used_length;
+        }
     }
     return 0;
 }
@@ -147,7 +204,7 @@ int CdAddScanline(
         /* definitely check for adjacent spans and merge them though */
     }
     
-    if (ctxt->current_points == NULL) {
+    if (!ctxt->has_current) {
         /* 
          * This is the first time we're calling this on the region.
          */
@@ -163,17 +220,8 @@ int CdAddScanline(
             return 0;
         }
 
-        int16_t* new_points = AllocHeap(new_span_bytes);
-        if (new_points == NULL) {
-            return ENOMEM;
-        }
-
         ctxt->count0x7F = 0;
-        ctxt->current_spans = num_spans;
-        ctxt->current_points = new_points;
-        ctxt->current_height = 1;
-        memcpy(ctxt->current_points, x_points, new_span_bytes);
-        return 0;
+        return CdSetPendingScanline(ctxt, num_spans, x_points);
     }
 
     if (ctxt->current_spans == num_spans) {
@@ -409,6 +457,21 @@ done_encoding:
     if (ctxt->current_spans != 0) {
         ((struct region_data*) rgn->data)->num_bands++;
 
+        /* The spans are in order, so the first and last of them are the furthest left and right this scanline reaches. */
+        int16_t band_x0 = ctxt->current_points[0];
+        int16_t band_x1 = ctxt->current_points[ctxt->current_spans * 2 - 1];
+        int16_t band_y1 = (int16_t) (ctxt->prev_y1 + ctxt->current_height);
+        if (!ctxt->has_bounds) {
+            ctxt->has_bounds = true;
+            ctxt->bound_x0 = band_x0;
+            ctxt->bound_x1 = band_x1;
+            ctxt->bound_y0 = ctxt->prev_y1;
+        } else {
+            if (band_x0 < ctxt->bound_x0) ctxt->bound_x0 = band_x0;
+            if (band_x1 > ctxt->bound_x1) ctxt->bound_x1 = band_x1;
+        }
+        ctxt->bound_y1 = band_y1;
+
         /* 
          * Got to set prev_x0, prev_x1 and prev_y1. Doesn't need setting if 
          * current_spans == 0, as small mode can't follow a 0-span band.
@@ -426,11 +489,10 @@ done_encoding:
     ctxt->prev_spans = ctxt->current_spans; 
 
     /*
-     * NULL it straight away, so that if the allocation below fails the builder
-     * doesn't hold a dangling pointer (CdAbortNewRegion would double free it).
+     * The scanline is written, so nothing is waiting any more. (If setting up the next one runs out of memory, that is
+     * what the builder should say, rather than that there is still one that it hasn't written.)
      */
-    FreeHeap(ctxt->current_points);
-    ctxt->current_points = NULL;
+    ctxt->has_current = false;
 
     /* 
      * Used by CdFinishRegion to flush out the data.
@@ -442,68 +504,7 @@ done_encoding:
     /* 
      * Now we mark down the new scanline we're working on.
      */
-    // don't allow allocheap(0) - that gives NULL!! and then we go back to
-    // 'this is the first scanline'! (which is also why +1: NULL now means OOM)
-    int16_t* new_points = AllocHeap(new_span_bytes + 1);
-    if (new_points == NULL) {
-        return ENOMEM;
-    }
-
-    ctxt->current_spans = num_spans;
-    ctxt->current_points = new_points;
-    ctxt->current_height = 1;
-    memcpy(ctxt->current_points, x_points, new_span_bytes);
-    return 0;
-}
-
-struct region_iteration_context {
-    uint8_t* ptr;
-    int prev_small_mode_len;
-    int16_t prev_y1;
-
-     /* 
-     * In small mode, you need to know the values of each of the spans on the 
-     * previous scanline. We must store them all here! Luckily there's a limit
-     * of 16 spans in small mode!
-     */
-    int16_t prev_x0[16];
-    int16_t prev_x1[16];
-
-    int num_repeats;        // = 0  
-    bool used0x7E;          // = false
-    int i;                  // = 0
-    uint8_t* start_ptr;     
-    uint8_t ctrl_byte;
-    int num_spans;
-    int16_t y0;             // safe to read post- band callback
-    int16_t y1;             // safe to read post- band callback
-                            // ^^ not translated by the region's own translation (the callbacks are)
-    bool compact_spans;
-    uint8_t compact_spans_top_byte;
-    bool in_repeat_mode;
-    int j;
-    bool done_band_callback;
-    bool done;
-    uint8_t* prev_small_mode;       // caller must provide as must be stable memory address across calls
-                                    // (we have cx.ptr pointing to within it, so can't be on a local frame
-                                    //  to CdIterateRegionCoroutine like it would be if we kept it in cx)
-                                    // must be 16 bytes long of memory behind it, and must outlive the
-                                    // context. A local array in whoever owns the context is perfect:
-                                    // that way creating a context can't fail.
-};
-
-static struct region_iteration_context CdCreateIterationContext(struct region* rgn, uint8_t* prev_small_mode_buffer) {
-    struct region_iteration_context ctxt;
-    ctxt.num_repeats = 0;
-    ctxt.used0x7E = false;
-    ctxt.i = 0;
-    ctxt.j = 0;
-    ctxt.done = false;
-    ctxt.done_band_callback = false;
-    ctxt.prev_small_mode = prev_small_mode_buffer;
-    /* Empty regions have NULL data; the coroutine marks those as done straight away. */
-    ctxt.ptr = rgn->data != NULL ? ((struct region_data*) rgn->data)->band_data : NULL;
-    return ctxt;
+    return CdSetPendingScanline(ctxt, num_spans, x_points);
 }
 
 struct iterate_region_thunk_context {
@@ -542,6 +543,65 @@ int CdIterateRegion(
     uint8_t prev_small_mode[16];
     struct region_iteration_context ctxt = CdCreateIterationContext(&rgn, prev_small_mode);
     return CdIterateRegionCoroutine(rgn, init_rv, (void*)&thunk_context, &ctxt, NULL, CdIterateRegionThunk);
+}
+
+struct iterate_in_rect_context {
+    int x0, y0, x1, y1;
+    int (*callback)(struct rect r, void* context, int rv, bool* cancel);
+    void* context;
+};
+
+indirect static bool CdIterateInRectBandCallback(int y0, int y1, int* retv, void* context) {
+    (void) y1;
+    (void) retv;
+    struct iterate_in_rect_context* c = context;
+
+    /* The bands go down the region, so once one is below the rectangle, the rest of them are as well. */
+    return y0 >= c->y1;
+}
+
+indirect static bool CdIterateInRectRectCallback(int y0, int y1, int x0, int x1, int* retv, void* context) {
+    struct iterate_in_rect_context* c = context;
+
+    /* All in ints: a region can be a lot bigger than a struct rect can say (CdEverythingRegion), but the part that is in the rectangle can't be. */
+    int top = y0 > c->y0 ? y0 : c->y0;
+    int bottom = y1 < c->y1 ? y1 : c->y1;
+    int left = x0 > c->x0 ? x0 : c->x0;
+    int right = x1 < c->x1 ? x1 : c->x1;
+    if (top >= bottom || left >= right) {
+        return false;
+    }
+
+    struct rect r = {
+        .x = (int16_t) left,
+        .y = (int16_t) top,
+        .w = (int16_t) (right - left),
+        .h = (int16_t) (bottom - top)
+    };
+    bool cancel = false;
+    *retv = c->callback(r, c->context, *retv, &cancel);
+    return cancel;
+}
+
+int CdIterateRegionInRect(
+    struct region rgn,
+    int x0, int y0, int x1, int y1,
+    int (*callback)(struct rect r, void* context, int rv, bool* cancel),
+    void* context,
+    int init_rv
+) {
+    if (x0 >= x1 || y0 >= y1) {
+        return init_rv;
+    }
+
+    struct iterate_in_rect_context c = {
+        .x0 = x0, .y0 = y0, .x1 = x1, .y1 = y1,
+        .callback = callback,
+        .context = context
+    };
+    uint8_t prev_small_mode[16];
+    struct region_iteration_context ctxt = CdCreateIterationContext(&rgn, prev_small_mode);
+    return CdIterateRegionCoroutine(rgn, init_rv, &c, &ctxt, CdIterateInRectBandCallback, CdIterateInRectRectCallback);
 }
 
 int CdIterateRegionCoroutine(
@@ -732,12 +792,14 @@ export struct region CdCopyRegion(struct region rgn) {
         return CdEmptyRegion();
     }
 
+    /* Only what is used is copied (the original may have spare room at the end, which a copy has no use for). */
     struct region new_rgn = rgn;
-    new_rgn.data = AllocHeap(rgn.allocated_length);
+    new_rgn.allocated_length = rgn.used_length;
+    new_rgn.data = AllocHeap(new_rgn.allocated_length);
     if (new_rgn.data == NULL) {
         return CdBadRegion();
     }
-    memcpy(new_rgn.data, rgn.data, rgn.allocated_length);
+    memcpy(new_rgn.data, rgn.data, rgn.used_length);
     return new_rgn;
 }
 
@@ -787,14 +849,21 @@ indirect static bool CdRectCallback(int y0, int y1, int x0, int x1, int* retv, v
     return true;
 }
 
-static bool CdCheckRegionCondition(int mode, bool a, bool b) {
-    switch (mode) {
-        case REGION_COMBINE_INTERSECT:  return a && b;
-        case REGION_COMBINE_UNION:      return a || b;
-        case REGION_COMBINE_XOR:        return a ^ b;
-        case REGION_COMBINE_DIFFERENCE: return a && !b;
-        default: return false;
+/*
+ * The truth tables of the four ways of combining: bit (a * 2 + b) says what the result is when a and b are in or out.
+ * Anything else gives 0, which is nothing.
+ */
+static inline bool CdCheckRegionCondition(int mode, bool a, bool b) {
+    static const uint8_t truth[4] = {
+        [REGION_COMBINE_INTERSECT]  = 0x8,      /* a && b   */
+        [REGION_COMBINE_UNION]      = 0xE,      /* a || b   */
+        [REGION_COMBINE_XOR]        = 0x6,      /* a ^ b    */
+        [REGION_COMBINE_DIFFERENCE] = 0x4,      /* a && !b  */
+    };
+    if ((unsigned) mode >= sizeof(truth)) {
+        return false;
     }
+    return (truth[mode] >> (a * 2 + b)) & 1;
 }
 
 /* Whether the region's origin is anywhere but (0, 0), ie. it holds a translation that its bands don't include. */
@@ -804,6 +873,70 @@ static bool CdHasTranslation(struct region rgn) {
     }
     struct region_data* data = rgn.data;
     return data->trans_x != 0 || data->trans_y != 0;
+}
+
+/*
+ * A growing array of int16s, for the combination to work in. It starts with some room of its own, which is enough for
+ * most regions, so that a combination of small regions never asks the heap for anything but the result.
+ */
+struct span_buffer {
+    int16_t* data;
+    int capacity;                       /* in int16s */
+    int16_t inline_storage[32];
+};
+
+static void CdInitSpanBuffer(struct span_buffer* sb) {
+    sb->data = sb->inline_storage;
+    sb->capacity = (int) (sizeof(sb->inline_storage) / sizeof(int16_t));
+}
+
+static void CdFreeSpanBuffer(struct span_buffer* sb) {
+    if (sb->data != sb->inline_storage) {
+        FreeHeap(sb->data);
+        sb->data = sb->inline_storage;
+        sb->capacity = (int) (sizeof(sb->inline_storage) / sizeof(int16_t));
+    }
+}
+
+/* Makes sure it can hold `count` int16s, keeping the first `keep` of what is in it now. False if there is no memory (and it is as it was). */
+static bool CdReserveSpanBuffer(struct span_buffer* sb, int count, int keep) {
+    if (count <= sb->capacity) {
+        return true;
+    }
+    int new_capacity = count > sb->capacity * 2 ? count : sb->capacity * 2;
+    int16_t* bigger = AllocHeap(new_capacity * sizeof(int16_t));
+    if (bigger == NULL) {
+        return false;
+    }
+    if (keep > 0) {
+        memcpy(bigger, sb->data, keep * sizeof(int16_t));
+    }
+    if (sb->data != sb->inline_storage) {
+        FreeHeap(sb->data);
+    }
+    sb->data = bigger;
+    sb->capacity = new_capacity;
+    return true;
+}
+
+/*
+ * Where a region is, as a rectangle with its translation included (so, in the coordinates of what it is combined with).
+ * Needs a region with something in it. Returns false if any of it is out of what 16 bits can hold, in which case
+ * the answer it gives is no use. (A translation is only restricted to 16 bits of its own: with the bands' coordinates added it can be more.)
+ */
+static bool CdGetTranslatedBounds(struct region rgn, int* x0, int* y0, int* x1, int* y1) {
+    struct region_data* data = rgn.data;
+    *x0 = data->bound_x0 + data->trans_x;
+    *y0 = data->bound_y0 + data->trans_y;
+    *x1 = data->bound_x1 + data->trans_x;
+    *y1 = data->bound_y1 + data->trans_y;
+    return *x0 >= INT16_MIN && *y0 >= INT16_MIN && *x1 <= INT16_MAX && *y1 <= INT16_MAX;
+}
+
+/* Whether the whole of the region is one rectangle (one band, with one span), as CdCreateRectRegion makes. */
+static bool CdIsSingleRect(struct region rgn) {
+    struct region_data* data = rgn.data;
+    return data->num_bands == 1 && data->band_data[0] == (0x80 | 0x40 | 1) && data->band_data[1] == 0;
 }
 
 export struct region CdGetRegionCombination(int mode, struct region a, struct region b) {
@@ -868,15 +1001,50 @@ export struct region CdGetRegionCombination(int mode, struct region a, struct re
     }
 
     /*
-     * Everything that owns memory, or that the failure path needs, is declared
-     * and NULL-initialised up front, so that `goto fail` is safe from anywhere
-     * below. (Pointers are set back to NULL after being freed on the normal
-     * path, so that the failure path never double frees.)
+     * Where the two regions are, now that we know both have something in them. Checking this costs nothing, and
+     * it saves the whole of the work below in the most common cases: clipping something to a rectangle that
+     * it is nowhere near, or to a window that is on top of it.
      */
-    int16_t* y_edges = NULL;
-    int16_t* a_x_points = NULL;
-    int16_t* b_x_points = NULL;
-    int16_t* out_spans = NULL;
+    if (!a_empty && !b_empty && (mode == REGION_COMBINE_INTERSECT || mode == REGION_COMBINE_DIFFERENCE)) {
+        int ax0, ay0, ax1, ay1, bx0, by0, bx1, by1;
+        if (CdGetTranslatedBounds(a, &ax0, &ay0, &ax1, &ay1) && CdGetTranslatedBounds(b, &bx0, &by0, &bx1, &by1)) {
+            bool apart = ax1 <= bx0 || bx1 <= ax0 || ay1 <= by0 || by1 <= ay0;
+
+            if (apart) {
+                if (mode == REGION_COMBINE_INTERSECT) {
+                    return CdEmptyRegion();
+                }
+                if (!CdHasTranslation(a)) {
+                    return CdCopyRegion(a);
+                }
+
+            } else if (mode == REGION_COMBINE_INTERSECT && CdIsSingleRect(a) && CdIsSingleRect(b)) {
+                /* Two rectangles: what is common to them is one (and it needs no bands read to find it). */
+                int x0 = MAX(ax0, bx0);
+                int y0 = MAX(ay0, by0);
+                int x1 = MIN(ax1, bx1);
+                int y1 = MIN(ay1, by1);
+                if (y1 - y0 <= 32000) {         /* any taller and the builder would have made it in more than one band */
+                    return CdCreateRectRegion(x0, y0, x1 - x0, y1 - y0);
+                }
+            }
+        }
+    }
+
+    /*
+     * Everything that owns memory, or that the failure path needs, is declared
+     * and set up front, so that `goto fail` is safe from anywhere below. (The
+     * span buffers are put back to their own storage when they're freed, so
+     * the failure path never double frees.)
+     */
+    struct span_buffer y_edge_buf;
+    struct span_buffer a_span_buf;
+    struct span_buffer b_span_buf;
+    struct span_buffer out_span_buf;
+    CdInitSpanBuffer(&y_edge_buf);
+    CdInitSpanBuffer(&a_span_buf);
+    CdInitSpanBuffer(&b_span_buf);
+    CdInitSpanBuffer(&out_span_buf);
     struct region_build_context build_context = {0};
     struct region out_rgn = {0};
 
@@ -891,10 +1059,8 @@ export struct region CdGetRegionCombination(int mode, struct region a, struct re
      * 'happens'. We do this by merging in the lowest values we see into 
      * the list.
      */
-    int allocated = MAX(a_num_bands, b_num_bands) + 8;
     int num_edges = 0;
-    y_edges = AllocHeap(allocated * sizeof(int16_t));
-    if (y_edges == NULL) {
+    if (!CdReserveSpanBuffer(&y_edge_buf, a_num_bands + b_num_bands + 4, 0)) {
         goto fail;
     }
 
@@ -909,14 +1075,10 @@ export struct region CdGetRegionCombination(int mode, struct region a, struct re
     int previous_written = INT16_MIN - 1;
 
     while (!a_ctxt.done || !b_ctxt.done) {
-        while (num_edges + 2 >= allocated) {
-            int new_allocated = allocated * 2;
-            int16_t* grown = ReallocHeap(y_edges, new_allocated * sizeof(int16_t));
-            if (grown == NULL) {
-                goto fail;      /* y_edges is still the old, valid block */
+        if (num_edges + 2 >= y_edge_buf.capacity) {
+            if (!CdReserveSpanBuffer(&y_edge_buf, y_edge_buf.capacity * 2, num_edges)) {
+                goto fail;
             }
-            y_edges = grown;
-            allocated = new_allocated;
         }
 
         if (num_a_edges_buffer == 0 && !a_ctxt.done) {
@@ -948,6 +1110,16 @@ export struct region CdGetRegionCombination(int mode, struct region a, struct re
             break;
         }
 
+        /*
+         * Nothing that is in only one of them can be in an intersection, so once one is used up (all of its edges
+         * are in the list, so the last one is where its last band ends) the other's edges, which can only be from
+         * its bands that come after, aren't needed.
+         */
+        if (mode == REGION_COMBINE_INTERSECT
+            && ((a_ctxt.done && num_a_edges_buffer == 0) || (b_ctxt.done && num_b_edges_buffer == 0))) {
+            break;
+        }
+
         bool choose_b;
         if      (num_a_edges_buffer == 0) choose_b = true;
         else if (num_b_edges_buffer == 0) choose_b = false;
@@ -958,14 +1130,14 @@ export struct region CdGetRegionCombination(int mode, struct region a, struct re
         if (choose_b) {
             num_b_edges_buffer--;
             if (b_edges_buffer[0] > previous_written) {
-                y_edges[num_edges++] = b_edges_buffer[0];
+                y_edge_buf.data[num_edges++] = b_edges_buffer[0];
                 previous_written = b_edges_buffer[0];
             }
             b_edges_buffer[0] = b_edges_buffer[1];
         } else {
             num_a_edges_buffer--;
             if (a_edges_buffer[0] > previous_written) {
-                y_edges[num_edges++] = a_edges_buffer[0];
+                y_edge_buf.data[num_edges++] = a_edges_buffer[0];
                 previous_written = a_edges_buffer[0];
             }
             a_edges_buffer[0] = a_edges_buffer[1];
@@ -981,6 +1153,7 @@ export struct region CdGetRegionCombination(int mode, struct region a, struct re
      * them to the output region.
      */
 
+    int16_t* y_edges = y_edge_buf.data;
     if (CdBuildNewRegion(&out_rgn, y_edges[0], &build_context) != 0) {
         goto fail;
     }
@@ -1002,6 +1175,8 @@ export struct region CdGetRegionCombination(int mode, struct region a, struct re
 
     int num_a_x_spans = 0;
     int num_b_x_spans = 0;
+    int16_t* a_x_points = a_span_buf.data;
+    int16_t* b_x_points = b_span_buf.data;
 
     for (int j = 0; j < num_edges - 1; ++j) {
         int16_t y0 = y_edges[j];
@@ -1016,14 +1191,10 @@ export struct region CdGetRegionCombination(int mode, struct region a, struct re
             a_y0 = a_ctxt.y0 + a_trans_y;
             a_y1 = a_ctxt.y1 + a_trans_y;
             num_a_x_spans = 0;
-            if (a_x_points != NULL) {
-                FreeHeap(a_x_points);
-                a_x_points = NULL;
-            }
-            a_x_points = AllocHeap(a_ctxt.num_spans * 2 * sizeof(int16_t));
-            if (a_x_points == NULL) {
+            if (!CdReserveSpanBuffer(&a_span_buf, a_ctxt.num_spans * 2, 0)) {
                 goto fail;
             }
+            a_x_points = a_span_buf.data;
 
             while (true) {
                 /* 
@@ -1049,14 +1220,10 @@ export struct region CdGetRegionCombination(int mode, struct region a, struct re
             b_y0 = b_ctxt.y0 + b_trans_y;
             b_y1 = b_ctxt.y1 + b_trans_y;
             num_b_x_spans = 0;
-            if (b_x_points != NULL) {
-                FreeHeap(b_x_points);
-                b_x_points = NULL;
-            }
-            b_x_points = AllocHeap(b_ctxt.num_spans * 2 * sizeof(int16_t));
-            if (b_x_points == NULL) {
+            if (!CdReserveSpanBuffer(&b_span_buf, b_ctxt.num_spans * 2, 0)) {
                 goto fail;
             }
+            b_x_points = b_span_buf.data;
 
             while (true) {
                 int16_t x[2];
@@ -1094,10 +1261,10 @@ export struct region CdGetRegionCombination(int mode, struct region a, struct re
          * between bands) a_limit + b_limit is 0, and AllocHeap(0) gives NULL,
          * which we'd now mistake for running out of memory.
          */
-        out_spans = AllocHeap(sizeof(int16_t) * (a_limit + b_limit + 1));
-        if (out_spans == NULL) {
+        if (!CdReserveSpanBuffer(&out_span_buf, a_limit + b_limit + 1, 0)) {
             goto fail;
         }
+        int16_t* out_spans = out_span_buf.data;
 
         int out_count = 0;
         bool active_a = false;
@@ -1144,21 +1311,12 @@ export struct region CdGetRegionCombination(int mode, struct region a, struct re
             }
         }
 
-        FreeHeap(out_spans);
-        out_spans = NULL;
     }
 
-    FreeHeap(y_edges);
-    y_edges = NULL;
-
-    if (a_x_points != NULL) {
-        FreeHeap(a_x_points);
-        a_x_points = NULL;
-    }
-    if (b_x_points != NULL) {
-        FreeHeap(b_x_points);
-        b_x_points = NULL;
-    }
+    CdFreeSpanBuffer(&y_edge_buf);
+    CdFreeSpanBuffer(&a_span_buf);
+    CdFreeSpanBuffer(&b_span_buf);
+    CdFreeSpanBuffer(&out_span_buf);
 
     if (CdFinishRegion(&out_rgn, &build_context) != 0) {
         goto fail;
@@ -1167,10 +1325,10 @@ export struct region CdGetRegionCombination(int mode, struct region a, struct re
     return out_rgn;
 
 fail:
-    if (y_edges != NULL)    FreeHeap(y_edges);
-    if (a_x_points != NULL) FreeHeap(a_x_points);
-    if (b_x_points != NULL) FreeHeap(b_x_points);
-    if (out_spans != NULL)  FreeHeap(out_spans);
+    CdFreeSpanBuffer(&y_edge_buf);
+    CdFreeSpanBuffer(&a_span_buf);
+    CdFreeSpanBuffer(&b_span_buf);
+    CdFreeSpanBuffer(&out_span_buf);
     CdAbortNewRegion(&out_rgn, &build_context);
     return CdBadRegion();
 }
@@ -1182,25 +1340,6 @@ int CdIterateRegion(
     int init_rv
 );
 
-indirect static pageable int CdGetRegionBoundsCallback(struct rect r, void* ctxt, int rv, bool* cancel) {
-    // We treat `w` as x2 and `h` as y2.
-    struct rect* bound_rect = ctxt;
-    if (r.y < bound_rect->y) {
-        bound_rect->y = r.y;
-    }
-    if (r.x < bound_rect->x) {
-        bound_rect->x = r.x;
-    }
-    if (r.x + r.w > bound_rect->w) {
-        bound_rect->w = r.x + r.w;
-    }
-    if (r.y + r.h > bound_rect->h) {
-        bound_rect->h = r.y + r.h;
-    }
-    *cancel = false;
-    return rv;
-}
-
 export pageable struct rect CdGetRegionBounds(struct region rgn) {
     /* Bad regions have no bounds, same as empty ones. */
     if (CdIsRegionBad(rgn) || CdIsRegionEmpty(rgn)) {
@@ -1208,17 +1347,13 @@ export pageable struct rect CdGetRegionBounds(struct region rgn) {
         return empty;
     }
 
-    // We treat `w` as x2 and `h` as y2.
+    /* The builder worked these out as it went, so there is nothing to read. */
+    struct region_data* data = rgn.data;
     struct rect r;
-    r.x = INT16_MAX;
-    r.y = INT16_MAX;
-    r.w = INT16_MIN;
-    r.h = INT16_MIN;
-    CdIterateRegion(rgn, CdGetRegionBoundsCallback, &r, 0);
-
-    // Correct the w/h from x2/y2
-    r.w -= r.x;
-    r.h -= r.y;
+    r.x = data->bound_x0 + data->trans_x;
+    r.y = data->bound_y0 + data->trans_y;
+    r.w = data->bound_x1 - data->bound_x0;
+    r.h = data->bound_y1 - data->bound_y0;
     return r;
 }
 
@@ -1304,6 +1439,11 @@ export struct region CdCreateRectRegion(int x, int y, int width, int height) {
     memcpy(data->band_data + 6, &x0, 2);
     memcpy(data->band_data + 8, &x1, 2);
 
+    data->bound_x0 = x0;
+    data->bound_y0 = y0;
+    data->bound_x1 = x1;
+    data->bound_y1 = y1;
+
     return rgn;
 }
 
@@ -1323,340 +1463,4 @@ export int CdGetRegionCombinationInPlace(int mode, struct region* a, struct regi
     CdFreeRegion(*a);
     *a = c;
     return 0;
-}
-
-struct map_region_context {
-    const struct cd_mapping* m;
-    struct region out;
-    bool failed;
-
-    /* The extreme edges of the region, for seeing whether it is only a translation. */
-    int min_x, min_y, max_x, max_y;
-    bool any;
-};
-
-indirect static bool CdMapRegionBoundsCallback(int y0, int y1, int x0, int x1, int* retv, void* context) {
-    (void) retv;
-    struct map_region_context* c = context;
-    if (!c->any) {
-        c->min_x = x0; c->max_x = x1;
-        c->min_y = y0; c->max_y = y1;
-        c->any = true;
-        return false;
-    }
-    if (x0 < c->min_x) c->min_x = x0;
-    if (x1 > c->max_x) c->max_x = x1;
-    if (y0 < c->min_y) c->min_y = y0;
-    if (y1 > c->max_y) c->max_y = y1;
-    return false;
-}
-
-indirect static bool CdMapRegionRectCallback(int y0, int y1, int x0, int x1, int* retv, void* context) {
-    (void) retv;
-    struct map_region_context* c = context;
-    const struct cd_mapping* m = c->m;
-
-    /* The edges are what is mapped (see clipdraw_internal.h), so that rects that touch still do. */
-    int mx0 = CdMapCoordinate(x0, m->wox, m->wex, m->vox, m->vex, m->tx);
-    int mx1 = CdMapCoordinate(x1, m->wox, m->wex, m->vox, m->vex, m->tx);
-    int my0 = CdMapCoordinate(y0, m->woy, m->wey, m->voy, m->vey, m->ty);
-    int my1 = CdMapCoordinate(y1, m->woy, m->wey, m->voy, m->vey, m->ty);
-    if (mx1 < mx0) {
-        int t = mx0; mx0 = mx1; mx1 = t;
-    }
-    if (my1 < my0) {
-        int t = my0; my0 = my1; my1 = t;
-    }
-    if (mx0 == mx1 || my0 == my1) {
-        return false;       /* scaled down to nothing */
-    }
-
-    struct region r = CdCreateRectRegion(mx0, my0, mx1 - mx0, my1 - my0);
-    if (CdIsRegionBad(r)) {
-        c->failed = true;
-        return true;
-    }
-    if (CdIsRegionEmpty(c->out)) {
-        c->out = r;
-        return false;
-    }
-    if (CdUnionRegionInPlace(&c->out, r) != 0) {
-        CdFreeRegion(r);
-        c->failed = true;
-        return true;
-    }
-    CdFreeRegion(r);
-    return false;
-}
-
-export pageable struct region CdMapRegionToDeviceReference(const struct cd_mapping* m, struct region rgn) {
-    if (CdIsRegionBad(rgn)) {
-        return CdBadRegion();
-    }
-    if (CdIsRegionEmpty(rgn)) {
-        return CdEmptyRegion();
-    }
-
-    struct map_region_context c = {0};
-    c.m = m;
-
-    uint8_t small_mode[16];
-    struct region_iteration_context ctxt = CdCreateIterationContext(&rgn, small_mode);
-    CdIterateRegionCoroutine(rgn, 0, &c, &ctxt, NULL, CdMapRegionRectCallback);
-    if (c.failed) {
-        CdFreeRegion(c.out);
-        return CdBadRegion();
-    }
-    return c.out;
-}
-
-/*
- * Adds `count` identical scanlines to a region being built. This is CdAddScanline() called `count` times, without the
- * `count` calls: once the first of them is in, the rest only make the pending band taller (up to the height that one
- * band can have; past it, CdAddScanline() starts the next one, as it would have anyway).
- */
-static int CdAddIdenticalScanlines(struct region* rgn, struct region_build_context* bc, int count, int num_spans, int16_t* x_points) {
-    int done = 0;
-    while (done < count) {
-        int err = CdAddScanline(rgn, bc, num_spans, x_points, done != 0);
-        if (err != 0) {
-            return err;
-        }
-        done++;
-        if (done < count && bc->current_points != NULL) {
-            int room = 32000 - bc->current_height;
-            int take = count - done < room ? count - done : room;
-            if (take > 0) {
-                bc->current_height += take;
-                done += take;
-            }
-        }
-    }
-    return 0;
-}
-
-/*
- * Mapping a region whose bands stay in the same order (so any mapping except a flip in Y): the bands are visited once,
- * in order, and handed to the builder as they are mapped.
- *
- * What the mapping does to a band is only a matter of its own edges:
- *  - its Y edges map to the new ones. A band that has shrunk to nothing is dropped, and the space between this band
- *    and the last one (which is either a gap that was there, or one made by that) is added as empty scanlines;
- *  - its spans are mapped one by one. If X is flipped they come out backwards, so are reversed. If the scale is below 1
- *    spans can have shrunk to nothing (they are dropped) or now touch (they are merged), which the builder requires.
- *
- * Two bands that end up the same (say, after a shrink) are merged by the builder, which compares each scanline to the one
- * before.
- */
-struct map_forward_context {
-    const struct cd_mapping* m;
-    bool x_flipped;
-
-    /* the band being collected */
-    bool have_band;
-    int band_y0, band_y1;
-    int16_t* spans;
-    int num_spans;
-    int spans_allocated;        /* in spans (each one is two int16s) */
-
-    struct region out;
-    struct region_build_context build;
-    bool building;
-    int next_y;                 /* where the next scanline goes */
-
-    bool failed;                /* out of memory, or a result that the builder can't take */
-    bool out_of_order;          /* a band came out above the last one: ask for the slow way */
-};
-
-static int CdMapForwardFlushBand(struct map_forward_context* c) {
-    if (!c->have_band) {
-        return 0;
-    }
-    c->have_band = false;
-    if (c->band_y1 <= c->band_y0) {
-        return 0;               /* shrunk away */
-    }
-
-    int n = c->num_spans;
-    int16_t* sp = c->spans;
-    if (c->x_flipped) {
-        for (int i = 0, j = n - 1; i < j; i++, j--) {
-            int16_t a0 = sp[i * 2], a1 = sp[i * 2 + 1];
-            sp[i * 2] = sp[j * 2];
-            sp[i * 2 + 1] = sp[j * 2 + 1];
-            sp[j * 2] = a0;
-            sp[j * 2 + 1] = a1;
-        }
-    }
-    int w = 0;
-    for (int i = 0; i < n; i++) {
-        int16_t a = sp[i * 2];
-        int16_t b = sp[i * 2 + 1];
-        if (w > 0 && sp[w * 2 - 1] == a) {
-            sp[w * 2 - 1] = b;
-        } else {
-            sp[w * 2] = a;
-            sp[w * 2 + 1] = b;
-            w++;
-        }
-    }
-
-    if (!c->building) {
-        if (CdBuildNewRegion(&c->out, (int16_t) c->band_y0, &c->build) != 0) {
-            return ENOMEM;
-        }
-        c->building = true;
-        c->next_y = c->band_y0;
-    }
-    int gap = c->band_y0 - c->next_y;
-    if (gap < 0) {
-        c->out_of_order = true;
-        return EINVAL;
-    }
-    if (gap > 0) {
-        int err = CdAddIdenticalScanlines(&c->out, &c->build, gap, 0, c->spans);
-        if (err != 0) {
-            return err;
-        }
-    }
-    int err = CdAddIdenticalScanlines(&c->out, &c->build, c->band_y1 - c->band_y0, w, c->spans);
-    c->next_y = c->band_y1;
-    return err;
-}
-
-indirect static bool CdMapForwardBandCallback(int y0, int y1, int* retv, void* context) {
-    (void) retv;
-    struct map_forward_context* c = context;
-    if (CdMapForwardFlushBand(c) != 0) {
-        c->failed = true;
-        return true;
-    }
-    const struct cd_mapping* m = c->m;
-    c->band_y0 = CdMapCoordinate(y0, m->woy, m->wey, m->voy, m->vey, m->ty);
-    c->band_y1 = CdMapCoordinate(y1, m->woy, m->wey, m->voy, m->vey, m->ty);
-    c->have_band = true;
-    c->num_spans = 0;
-    return false;
-}
-
-indirect static bool CdMapForwardRectCallback(int y0, int y1, int x0, int x1, int* retv, void* context) {
-    (void) retv;
-    (void) y0;
-    (void) y1;
-    struct map_forward_context* c = context;
-    const struct cd_mapping* m = c->m;
-    int mx0 = CdMapCoordinate(x0, m->wox, m->wex, m->vox, m->vex, m->tx);
-    int mx1 = CdMapCoordinate(x1, m->wox, m->wex, m->vox, m->vex, m->tx);
-    if (mx1 < mx0) {
-        int t = mx0; mx0 = mx1; mx1 = t;
-    }
-    if (mx0 == mx1) {
-        return false;
-    }
-    if (c->num_spans == c->spans_allocated) {
-        int new_alloc = c->spans_allocated == 0 ? 8 : c->spans_allocated * 2;
-        int16_t* grown = ReallocHeap(c->spans, new_alloc * 2 * sizeof(int16_t));
-        if (grown == NULL) {
-            c->failed = true;
-            return true;
-        }
-        c->spans = grown;
-        c->spans_allocated = new_alloc;
-    }
-    c->spans[c->num_spans * 2] = (int16_t) mx0;
-    c->spans[c->num_spans * 2 + 1] = (int16_t) mx1;
-    c->num_spans++;
-    return false;
-}
-
-static struct region CdMapRegionForwardOrder(const struct cd_mapping* m, struct region rgn, bool* fall_back) {
-    struct map_forward_context c = {0};
-    c.m = m;
-    c.x_flipped = (m->wex < 0) != (m->vex < 0);
-
-    /* One allocation up front, so that `spans` is never NULL when it is passed to the builder. */
-    c.spans = AllocHeap(8 * 2 * sizeof(int16_t));
-    if (c.spans == NULL) {
-        return CdBadRegion();
-    }
-    c.spans_allocated = 8;
-
-    uint8_t small_mode[16];
-    struct region_iteration_context ctxt = CdCreateIterationContext(&rgn, small_mode);
-    CdIterateRegionCoroutine(rgn, 0, &c, &ctxt, CdMapForwardBandCallback, CdMapForwardRectCallback);
-
-    if (!c.failed && CdMapForwardFlushBand(&c) != 0) {
-        c.failed = true;
-    }
-    if (!c.failed && c.building && CdFinishRegion(&c.out, &c.build) != 0) {
-        c.failed = true;            /* (CdAbortNewRegion, below, is what is for a CdFinishRegion that failed) */
-    }
-    FreeHeap(c.spans);
-
-    if (c.failed) {
-        if (c.building) {
-            CdAbortNewRegion(&c.out, &c.build);
-        }
-        if (c.out_of_order) {
-            *fall_back = true;
-            return CdEmptyRegion();
-        }
-        return CdBadRegion();
-    }
-    if (!c.building) {
-        return CdEmptyRegion();
-    }
-    return c.out;
-}
-
-export pageable struct region CdMapRegionToDevice(const struct cd_mapping* m, struct region rgn) {
-    if (CdIsRegionBad(rgn)) {
-        return CdBadRegion();
-    }
-    if (CdIsRegionEmpty(rgn)) {
-        return CdEmptyRegion();
-    }
-
-    struct map_region_context c = {0};
-    c.m = m;
-
-    /*
-     * When each axis is only moved (the extents are the same, so the scale is 1) the result is the region moved,
-     * which we can do without taking it apart. But only if it stays inside what the 16 bit coordinates can hold:
-     * otherwise it needs the clamping that the general path does.
-     */
-    if (m->wex == m->vex && m->wey == m->vey) {
-        uint8_t small_mode[16];
-        struct region_iteration_context ctxt = CdCreateIterationContext(&rgn, small_mode);
-        CdIterateRegionCoroutine(rgn, 0, &c, &ctxt, NULL, CdMapRegionBoundsCallback);
-
-        int dx = m->vox - m->wox + m->tx;
-        int dy = m->voy - m->woy + m->ty;
-        if (c.any
-            && dx >= -65535 && dx <= 65535 && dy >= -65535 && dy <= 65535
-            && c.min_x + dx >= INT16_MIN && c.max_x + dx <= INT16_MAX
-            && c.min_y + dy >= INT16_MIN && c.max_y + dy <= INT16_MAX) {
-            struct region copy = CdCopyRegion(rgn);
-            if (CdIsRegionBad(copy)) {
-                return copy;
-            }
-            if (CdTranslateRegion(&copy, dx, dy) != 0) {
-                CdFreeRegion(copy);
-                return CdBadRegion();
-            }
-            return copy;
-        }
-    }
-
-    /* A flip in Y needs the bands in the opposite order, which the builder can't be fed (yet): the slow way for now. */
-    if ((m->wey < 0) != (m->vey < 0)) {
-        return CdMapRegionToDeviceReference(m, rgn);
-    }
-
-    bool fall_back = false;
-    struct region mapped = CdMapRegionForwardOrder(m, rgn, &fall_back);
-    if (fall_back) {
-        return CdMapRegionToDeviceReference(m, rgn);
-    }
-    return mapped;
 }

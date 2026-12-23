@@ -37,18 +37,6 @@ indirect static pageable int CdInvertRectCallback(struct rect r, void* _ctxt, in
     return rv;
 }
 
-static int CdPaintRegionWithBrushPreTransformed(struct dc* dc, struct region rgn, struct brush* brush) {
-    struct context ctxt;
-    ctxt.dc = dc;
-    ctxt.brush = brush;
-    return CdIterateRegion(
-        rgn, 
-        CdPaintRectCallbackPreTransformed,
-        &ctxt,
-        0
-    );
-}
-
 export pageable int CdPaintRegionWithBrush(struct dc* dc, struct region rgn, struct brush* brush) {
     struct context ctxt;
     ctxt.dc = dc;
@@ -159,24 +147,16 @@ export pageable int CdPaintGradientRectHz(struct dc* dc, int x, int y, int width
 }
 
 export pageable int CdInvertRect(struct dc* dc, int x, int y, int width, int height) {
-    struct region rgn = CdIntersectRectWithClipRegion(dc, x, y, width, height);
-    if (CdIsRegionBad(rgn)) {
-        return ENOMEM;
-    }
-    int retv = CdInvertRegionPreTransformed(dc, rgn);
-    CdFreeRegion(rgn);
-    return retv;
+    /* The clip is walked as it is: no region is made for the part of it that is in the rectangle. */
+    return CdIterateClipInRect(dc, x, y, width, height, CdInvertRectCallback, dc);
 }
 
 export int CdPaintRectWithBrush(struct dc* dc, int x, int y, int width, int height, 
     struct brush* brush) {
-    struct region rgn = CdIntersectRectWithClipRegion(dc, x, y, width, height);
-    if (CdIsRegionBad(rgn)) {
-        return ENOMEM;
-    }
-    int retv = CdPaintRegionWithBrushPreTransformed(dc, rgn, brush);
-    CdFreeRegion(rgn);
-    return retv;
+    struct context ctxt;
+    ctxt.dc = dc;
+    ctxt.brush = brush;
+    return CdIterateClipInRect(dc, x, y, width, height, CdPaintRectCallbackPreTransformed, &ctxt);
 }
 
 

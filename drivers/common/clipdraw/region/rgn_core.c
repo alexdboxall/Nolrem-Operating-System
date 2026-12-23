@@ -12,6 +12,16 @@
 
 #include "iter_ctxt.h"
 
+
+/*
+ * Clipdraw Core Region Engine
+ *
+ * Provides functions thst act as the core engine of region support.
+ *     - constructing new regions from scanlines
+ *     - iterating regions
+ *     - combining regions
+ */
+
 static int CdExpandToFit(struct region* rgn, int extra_bytes) {
     size_t new_used = rgn->used_length + extra_bytes;
     size_t new_alloc = rgn->allocated_length;
@@ -671,41 +681,6 @@ int CdIterateRegionCoroutine(
 
     return retv;
 }
-
-export struct region CdCopyRegion(struct region rgn) {
-    /* Copying a bad region gives a bad region. */
-    if (CdIsRegionBad(rgn)) {
-        return CdBadRegion();
-    }
-
-    /* Copying an empty region (NULL data, 0 length) must not memcpy NULL. */
-    if (CdIsRegionEmpty(rgn)) {
-        return CdEmptyRegion();
-    }
-
-    /* Only what is used is copied (the original may have spare room at the end, which a copy has no use for). */
-    struct region new_rgn = rgn;
-    new_rgn.allocated_length = rgn.used_length;
-    new_rgn.data = AllocHeap(new_rgn.allocated_length);
-    if (new_rgn.data == NULL) {
-        return CdBadRegion();
-    }
-    memcpy(new_rgn.data, rgn.data, rgn.used_length);
-    return new_rgn;
-}
-
-export void CdFreeRegion(struct region rgn) {
-    /* Bad regions own no storage. */
-    if (CdIsRegionBad(rgn)) {
-        return;
-    }
-
-    /* Empty regions own no storage. */
-    if (rgn.data != NULL) {
-        FreeHeap(rgn.data);
-    }
-}
-
 
 indirect static bool CdRegionCombinationEdgeCallback(int y0, int y1, int* retv, void* context) {
     int16_t* y_edges = (int16_t*) context;

@@ -132,6 +132,40 @@ export struct region CdCreateRectRegion(int x, int y, int width, int height) {
     return rgn;
 }
 
+export struct region CdCopyRegion(struct region rgn) {
+    /* Copying a bad region gives a bad region. */
+    if (CdIsRegionBad(rgn)) {
+        return CdBadRegion();
+    }
+
+    /* Copying an empty region (NULL data, 0 length) must not memcpy NULL. */
+    if (CdIsRegionEmpty(rgn)) {
+        return CdEmptyRegion();
+    }
+
+    /* Only what is used is copied (the original may have spare room at the end, which a copy has no use for). */
+    struct region new_rgn = rgn;
+    new_rgn.allocated_length = rgn.used_length;
+    new_rgn.data = AllocHeap(new_rgn.allocated_length);
+    if (new_rgn.data == NULL) {
+        return CdBadRegion();
+    }
+    memcpy(new_rgn.data, rgn.data, rgn.used_length);
+    return new_rgn;
+}
+
+export void CdFreeRegion(struct region rgn) {
+    /* Bad regions own no storage. */
+    if (CdIsRegionBad(rgn)) {
+        return;
+    }
+
+    /* Empty regions own no storage. */
+    if (rgn.data != NULL) {
+        FreeHeap(rgn.data);
+    }
+}
+
 export struct region CdEverythingRegion(void) {
     return CdCreateRectRegion(INT16_MIN, INT16_MIN, 65535, 65535);
 }

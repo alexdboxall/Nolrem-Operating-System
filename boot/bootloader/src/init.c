@@ -141,7 +141,7 @@ static bool DisplayBootScreen(void) {
     Puts("Press the ESC key to load boot options", BOOTCOL_GREY_ON_BLACK);
 
     for (int i = 0; i < 4; ++i) {
-        DrawBootMessage(i);
+        DrawBootMessage();
         Sleep(200);
         if (CheckKey() == BOOTKEY_ESCAPE) {
             HideBootOptionsMessage();
@@ -182,11 +182,11 @@ static size_t LoadProgramHeaders(size_t base) {
 			uint32_t additionalNullBytes = progHeaders[i].p_memsz - progHeaders[i].p_filesz;
 
             DiagnosticPrintf("Loading here: 0x%X - 0x%X \n  ", addr & 0xFFFFFFF, (addr & 0xFFFFFFF) + size);
-			xmemcpy(addr & 0xFFFFFFF, filePos, size);
+			xmemcpy((void*) (size_t) (addr & 0xFFFFFFF), filePos, size);
             
             if (additionalNullBytes > 0) {
                 DiagnosticPrintf("BSS here: 0x%X - 0x%X \n  ", (addr & 0xFFFFFFF) + size, (addr & 0xFFFFFFF) + size + additionalNullBytes);
-			    xmemset((addr & 0xFFFFFFF) + size, 0, additionalNullBytes);
+			    xmemset((void*)(size_t)((addr & 0xFFFFFFF) + size), 0, additionalNullBytes);
             }
 		}
 	}

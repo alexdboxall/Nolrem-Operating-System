@@ -26,6 +26,16 @@ int AcpicaEnterStack(void);
  * handler can't run in a real interrupt (see there), so the SCI is "caught" and then handled by that thread.
  */
 bool AcpicaStartWorker(void);
+
+/* Ends the worker thread (it only has to have been started), and waits until it is gone. Nothing more may be queued or raised. */
+void AcpicaStopWorker(void);
+
+/*
+ * For the thread that started ACPICA, when it has failed and the module is not wanted: asks for the module to be closed
+ * (see KeRequestModuleUnload()), and ends the calling thread. Doesn't return. Only for when ACPICA has put nothing into the
+ * kernel that would be left pointing at the module's code (an interrupt handler).
+ */
+_Noreturn void AcpicaUnloadAndTerminate(void);
 bool AcpicaIsWorkerThread(void);
 bool AcpicaQueueWork(ACPI_OSD_EXEC_CALLBACK function, void* context);
 void AcpicaWaitUntilIdle(void);

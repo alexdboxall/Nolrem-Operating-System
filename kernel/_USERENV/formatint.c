@@ -31,7 +31,7 @@ export pageableuserexec ssize_t FormatInt(char* out, size_t max, uint64_t v, int
         out[1] = 0;
         return 1;
     }
-    const char digits[16] = "0123456789ABCDEF";
+    const char digits[17] = "0123456789ABCDEF";
     size_t i = 0;
     if (base == 10) {
         while (v > 0 && i < max - 1) {

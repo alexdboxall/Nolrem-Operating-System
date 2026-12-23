@@ -42,23 +42,36 @@ indirect static pageable int CdPaintBitmapPartialCallback(struct rect r, void* _
     return rv;
 }
 
+/*
+ * The bitmap is put with its top left corner at the mapped `dest`, and is drawn at its own size: the DC's scale
+ * isn't applied to it (yet), and nor is a flip. (The clip region, and so the device, is in device coordinates, so
+ * all that follows is also.)
+ */
 export pageable int CdPaintBitmapPartial(struct dc* dc, struct compat_bitmap* bitmap, struct point dest, struct rect src_rect) {
+    int dev_x = dest.x;
+    int dev_y = dest.y;
+    CdLogicalToDevice(dc, &dev_x, &dev_y);
+
     struct context ctxt;
     ctxt.dc = dc;
-    ctxt.dest = dest;
+    ctxt.dest.x = dev_x;
+    ctxt.dest.y = dev_y;
     ctxt.src_rect = src_rect;
     ctxt.bmp = bitmap;
 
     // The bounding box in the destination DC matches the width and height of the source rectangle
     struct rect r;
-    r.x = dest.x;
-    r.y = dest.y;
+    r.x = dev_x;
+    r.y = dev_y;
     r.w = src_rect.w;
     r.h = src_rect.h;
 
     struct region rrgn = CdCreateRectRegionIndirect(r);
-    struct region clipped = CdIntersectWithClipRegion(dc, rrgn);
+    struct region clipped = CdIntersectDeviceRegionWithClip(dc, rrgn);
     CdFreeRegion(rrgn);
+    if (CdIsRegionBad(clipped)) {
+        return ENOMEM;
+    }
 
     int retv = CdIterateRegion(clipped, CdPaintBitmapPartialCallback, &ctxt, 0);
     CdFreeRegion(clipped);

@@ -18,6 +18,7 @@ void KeInitScheduler(void);
 void KeLowPriorityBackgroundThread(void*);
 bool KeIsSchedulingInitialised(void);
 
+void KeAssertSchedulerHeld(void);
 void KePostMessageIrq(struct msg msg);
 void KeProcessIrqPostMessage(void);
 

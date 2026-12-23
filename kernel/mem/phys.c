@@ -29,9 +29,9 @@
  * Everything else (a kernel stack growing, a heap, a page of .bss) is 'normal', and when it is at the floor it first
  * tries to discard something, and if that gets it a frame it goes on, and otherwise it is refused.
  */
-#define LOW_MEM_THRESHOLD       20
-#define CRITICAL_THRESHOLD      8
-#define ABSOLUTE_RESERVE        3
+#define LOW_MEM_THRESHOLD       15
+#define CRITICAL_THRESHOLD      5
+#define ABSOLUTE_RESERVE        2
 
 /* At or below this many free frames, caches start to be given back (it doesn't stop anything). */
 #define RUNNING_LOW_THRESHOLD   32
@@ -40,7 +40,7 @@
  * An allocation that has to discard to get its frame discards this many, so that the next one has a frame to take
  * without a discard of its own (and not the walk of the frame table that goes with one).
  */
-#define ALLOC_RECLAIM_BATCH     2
+#define ALLOC_RECLAIM_BATCH     3
 
 enum {
     KE_MEM_NORMAL = 0,

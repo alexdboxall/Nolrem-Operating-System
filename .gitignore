@@ -1,5 +1,8 @@
 build/
 log.txt
+toolchain_old/
+toolchain/
+toolchain_new/
 toolchain/archives/
 toolchain/build/
 toolchain/source/

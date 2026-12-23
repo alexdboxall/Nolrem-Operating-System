@@ -18,6 +18,7 @@
 #include <transfer.h>
 #include <assert.h>
 #include <cpz.h>
+#include <scheduler.h>      // KePostMessageIrq
 #include <prof.h>
 
 /*
@@ -1340,6 +1341,50 @@ export pageable void KeCloseModule(struct vas* vas, struct module_instance* inst
     }
     KeUnreserveInstance(vas, inst);
     KeDerefObject(inst);
+}
+
+/* No `pageable`: it can be called with the scheduler lock held, so it can't wait for a page. Everything it calls stays resident too. */
+export int KeRequestModuleUnload(const void* addr) {
+    size_t a = (size_t) addr;
+    struct vas* vas = KeGetKernelVas();
+    struct module_instance* found = NULL;
+    int res = ENOENT;
+
+    KeAcquireSpinlock(&modlock);
+    for (struct module* mod = module_list_head; mod != NULL && found == NULL && res == ENOENT; mod = mod->next) {
+        if (mod->builtin) {
+            continue;
+        }
+        for (struct module_instance* inst = mod->instances; inst != NULL; inst = inst->next_instance) {
+            if (a < inst->reloc_base || a - inst->reloc_base >= mod->image_size || KeFindInstanceUse(inst, vas) == NULL) {
+                continue;
+            }
+            if (inst->unload_requested) {
+                res = EALREADY;
+            } else {
+                inst->unload_requested = true;
+                KeRefObject(inst);              /* so that it is still there for whoever gets the message */
+                found = inst;
+            }
+            break;
+        }
+    }
+    KeReleaseSpinlock(&modlock);
+
+    if (found == NULL) {
+        return res;
+    }
+    KePostMessageIrq((struct msg) {
+        .type = SYSMSG_UNLOAD_MODULE,
+        .p_arg = found
+    });
+    return 0;
+}
+
+export pageable void KeFinishModuleUnload(struct module_instance* inst) {
+    KeLogPrintf("Closing the module at 0x%X, as it asked\n", (unsigned) inst->reloc_base);
+    KeCloseModule(KeGetKernelVas(), inst);      /* the opener's: see KeRequestModuleUnload() */
+    KeDerefObject(inst);                        /* and the one that the request took */
 }
 
 /* ---- The kernel ----------------------------------------------------------------------- */

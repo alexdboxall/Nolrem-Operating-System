@@ -159,9 +159,7 @@ export pageable int CdPaintGradientRectHz(struct dc* dc, int x, int y, int width
 }
 
 export pageable int CdInvertRect(struct dc* dc, int x, int y, int width, int height) {
-    struct region rr = CdCreateRectRegion(x, y, width, height);
-    struct region rgn = CdIntersectWithClipRegion(dc, rr);
-    CdFreeRegion(rr);
+    struct region rgn = CdIntersectRectWithClipRegion(dc, x, y, width, height);
     if (CdIsRegionBad(rgn)) {
         return ENOMEM;
     }
@@ -172,9 +170,7 @@ export pageable int CdInvertRect(struct dc* dc, int x, int y, int width, int hei
 
 export int CdPaintRectWithBrush(struct dc* dc, int x, int y, int width, int height, 
     struct brush* brush) {
-    struct region rr = CdCreateRectRegion(x, y, width, height);
-    struct region rgn = CdIntersectWithClipRegion(dc, rr);
-    CdFreeRegion(rr);
+    struct region rgn = CdIntersectRectWithClipRegion(dc, x, y, width, height);
     if (CdIsRegionBad(rgn)) {
         return ENOMEM;
     }

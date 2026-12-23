@@ -1,4 +1,5 @@
 global ArchSetupNewThreadEntry
+extern KeThreadReturned
 
 ; void ArchSetupNewThreadEntry(struct thr* thr, void(*entry)(void*), void* ctxt);
 
@@ -47,7 +48,8 @@ ArchSetupNewThreadEntry:
 
 
 ThreadRanOffEnd:
-    ; TODO: in the future just terminate it
+    ; The function that the thread was started with has returned, so the thread is over. (The call doesn't come back.)
+    call KeThreadReturned
     cli
     hlt
     mov eax, 0xDEAD0000

@@ -229,6 +229,7 @@ struct module_instance {
 
     /* Protected by the module lock. */
     bool listed;                            // on `mod->instances`, which holds a reference: set while `uses` isn't empty
+    bool unload_requested;                  // KeRequestModuleUnload() has been called for it, and holds a reference until it is done
     struct module_instance* next_instance;  // the others of the same module
     struct module_instance_use* uses;
 };
@@ -253,6 +254,31 @@ int KeOpenModuleByName(struct vas* vas, const char* name, int ver_mode, uint16_t
 
 /* Undoes KeOpenModule()/KeOpenModuleByName(): gives back the address space and the reference. */
 void KeCloseModule(struct vas* vas, struct module_instance* inst);
+
+/*
+ * For a kernel resident module (one that was opened with KeLoadResidentModule(), and has not been closed) to say that
+ * it has failed and wants to go: `addr` is any address in the module (a function of its own will do), and which
+ * module it is is found from that. The module can't close itself (it is running, and its code is about to go), and what
+ * opened it isn't necessarily watching (that is the point: it is a thread that the module started that failed, long after
+ * InitDriver() returned), so it is the system message box's thread that does it: it is sent SYSMSG_UNLOAD_MODULE, and
+ * calls KeFinishModuleUnload() for it. That does the KeCloseModule() that the opener of the module would have, so if
+ * this has been called, the opener must not do that as well.
+ *
+ * Returns 0, ENOENT (`addr` is not in a module that is open in the kernel's address space), or EALREADY (it has already
+ * been asked). It doesn't wait, and doesn't allocate or take anything that can block: it can be called with the
+ * scheduler lock held.
+ *
+ * Nothing stops the module's code running until the message is dealt with, which can be at any time after this returns
+ * (on another CPU, at once). So a thread of the module that calls this has to be one that never returns to the module's
+ * code again: it blocks for good, and it does so before it lets go of the scheduler lock that it called this with (the
+ * message can't be dealt with until it does), as the module's own AcpicaUnloadAndPark() does. And everything that the
+ * module has given to the kernel (an interrupt handler, a timer, the like) must be taken back first. Its threads' stacks
+ * are not given back, as there is no terminating them yet.
+ */
+int KeRequestModuleUnload(const void* addr);
+
+/* What the thread that deals with SYSMSG_UNLOAD_MODULE does for it. */
+void KeFinishModuleUnload(struct module_instance* inst);
 
 uint16_t KeGetModuleMajorVersion(struct module_instance* mod);
 uint16_t KeGetModuleMinorVersion(struct module_instance* mod);

@@ -493,7 +493,7 @@ void KeSwitchToThread(struct thread* thr) {
     if (thr == NULL) {
         thr = KeFindNextThread();
         if (thr == NULL) {
-            if (current_thread->state != THREAD_STATE_BLOCKED) {
+            if (current_thread->state != THREAD_STATE_BLOCKED && current_thread->state != THREAD_STATE_TERMINATED) {
                 /* Should be unreachable: if the current thread was RUNNING it
                  * was just queued, and it can obviously run on this CPU, so
                  * KeFindNextThread would at worst have returned it. We can't

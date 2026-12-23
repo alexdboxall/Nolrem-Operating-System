@@ -167,6 +167,7 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
             /* Too small to be worth anything but the heap. These are within their one page, so nothing to manage. */
             kernel_stack_bottom = (size_t) AllocHeap(kstack_size);
             thr->kstack_managed = false;
+            thr->kstack_heap = true;
         } else {
             /* Whole pages, so that the top is on a page boundary like the base. */
             kstack_size = (kstack_size + PAGE_SIZE - 1) & ~(size_t) (PAGE_SIZE - 1);
@@ -274,19 +275,47 @@ indirect static void KeCleanupThread(void* _thr) {
     FreeHeap(thr);
 }
 
-/* called by mainloop thr on SYSMSG_THREAD_TERM */
+/*
+ * Called by the thread that deals with the system messages, on SYSMSG_THREAD_TERM. The message was sent with the scheduler
+ * lock held, and that is not let go of until the thread has been switched away from for good, so by now it is not running
+ * on any CPU. The one way that it can still be using its stack is that a CPU is idling on it (see KeIdleUntilRunnable():
+ * the last thread to run, when nothing else was ready, stays on its stack until something is). That ends as soon as that
+ * CPU has something to run, and since this is running, it is another CPU, so this can wait for it.
+ */
 export void KeCleanupTerminatedThread(struct thread* thr) {
 	assert(thr != KeGetCurrentThread());
+	while (true) {
+		KeAcquireScheduler();
+		bool in_use = thr->idling;
+		KeReleaseScheduler();
+		if (!in_use) {
+			break;
+		}
+		KeSleepMilli(1);
+	}
+
 	KeReleaseThreadDiscardPins(thr);		/* it can't fault any more, and its frames shouldn't stay pinned */
 	if (thr->process != NULL) {
 		//KeRemoveTerminatedThreadFromProcess(thr);		/* this must also remove a ref from the process */
 	}
-	KeDerefObject(thr->vas);
 	if (thr->user_stack_base != 0) {
-		//KeFreeMemory(thr->user_stack_base, SIZE);
+		//KeFreeMemory(thr->user_stack_base, SIZE);		/* TODO: it is in the address space of the thread, which this is not running in */
 	}
-	/* TODO: bye-bye kernel stack too */
-    // KeFreeKernelStack
+
+	/* The kernel stack. (The first thread's is the boot stack, which is neither of these, and is never given back.) */
+	if (thr->kstack_managed) {
+		KeFreeKernelStack(thr->kernel_stack_base, thr->kernel_stack_size);
+	} else if (thr->kstack_heap) {
+		FreeHeap((void*) thr->kernel_stack_base);
+	}
+	thr->kernel_stack_base = 0;
+	thr->kernel_stack_top = 0;
+	thr->kernel_stack_size = 0;
+	thr->kstack_committed_low = 0;
+	thr->kstack_managed = false;
+	thr->kstack_heap = false;
+
+	KeDerefObject(thr->vas);
 	KeDerefObject(thr);		/* the one added on KeCreateThread */
 }
 
@@ -338,16 +367,37 @@ export uint64_t KeGetThreadInactivityTime(struct thread* thr) {
 	return time;
 }
 
+/*
+ * The end of the calling thread, for a caller that already holds the scheduler lock (once: it is the release at the
+ * end of this that does the switch away, and it can't if there is another one outstanding). Nothing lets go of the
+ * lock until the thread is switched away from, and it doesn't come back. That is also what keeps SYSMSG_THREAD_TERM from
+ * being dealt with before then: it takes the lock to get from where it was sent to the system message box, and the thread
+ * that cleans up is the one that reads that box. So a caller that has done something that has to happen before the thread
+ * is gone, and that the rest of the system can't be allowed to see happen too early (closing the module that the thread's
+ * code is in, say), can do it under the lock first.
+ */
+export _Noreturn void KeTerminateCurrentThreadLocked(void) {
+	struct thread* thr = KeGetCurrentThread();
+	KeAssertSchedulerHeld();
+	KeBlockThread();
+	thr->flags &= ~TF_MARKED_TERMINATION;
+	thr->state = THREAD_STATE_TERMINATED;		/* KeBlockThread sets to THREAD_STATE_BLOCKED, overwrite that */
+	KePostMessageIrq((struct msg) {
+		.type = SYSMSG_THREAD_TERM,
+		.p_arg = thr
+	});
+	KeReleaseMutex(&thr->termination_wait_gate);	/* those waiting for it to terminate are woken */
+	KeReleaseScheduler();
+
+	/* Not reached: the switch away from this thread happened in the release, and nothing makes a terminated thread run again. */
+	KePanic(PANIC_ASSERTION_FAILURE);
+}
+
 export int KeTerminateThread(struct thread* thr) {
 	KeAcquireScheduler();
 	if (thr->state == THREAD_STATE_TERMINATED) {
 		KeReleaseScheduler();
 		return EALREADY;
-	}
-	if (thr->flags & TF_DELAY_TERMINATE) {
-		thr->flags |= TF_MARKED_TERMINATION;
-		KeReleaseScheduler();
-		return 0;
 	}
 	if (thr != KeGetCurrentThread()) {
 		/* It might be blocked in the kernel for kernel stuff. We can't just rip that out and terminate non-gracefully.
@@ -359,37 +409,13 @@ export int KeTerminateThread(struct thread* thr) {
 		KeReleaseScheduler();
 		return 0;
 	}
-	KeBlockThread();
-	thr->flags &= ~TF_MARKED_TERMINATION;
-	thr->state = THREAD_STATE_TERMINATED;		/* KeBlockThread sets to THREAD_STATE_BLOCKED, overwrite that */ 
-	/* send SYSMSG_THREAD_TERM */
-	KeReleaseMutex(&thr->termination_wait_gate);
-												/* TODO: if this reaches 0, somehow can we do the cleanup outside the scheduler lock? the problem is after KeReleaseScheduler the thread
-												   is terminated. maybe could push to a queue and someone else does it? */
-	KeReleaseScheduler();
-	return 0;
+	KeTerminateCurrentThreadLocked();
 }
 
-void KeStartDelayTermination(void) {
-    KeAcquireScheduler();
-    /* TODO: probably some process-side things too once that's implemented */
-    struct thread* thr = KeGetCurrentThread();
-    KeRefObject(thr);
-    thr->flags |= TF_DELAY_TERMINATE;
-    KeReleaseScheduler();
-}
-
-void KeEndDelayTermination(void) {
-     KeAcquireScheduler();
-    /* TODO: probably some process-side things too once that's implemented */
-    struct thread* thr = KeGetCurrentThread();
-    thr->flags &= ~TF_DELAY_TERMINATE;
-    bool terminate_now = !!(thr->flags & TF_MARKED_TERMINATION);
-    KeDerefObject(thr);			/* added by KeStartDelayTermination */
-    KeReleaseScheduler();
-	if (terminate_now) {
-		KeTerminateThread(thr);
-	}
+/* What a thread that returns from the function it was started with calls (see thread_setup.s), instead of running off the end of its stack. */
+_Noreturn void KeThreadReturned(void) {
+	KeTerminateThread(KeGetCurrentThread());
+	KePanic(PANIC_ASSERTION_FAILURE);
 }
 
 pageable void KeInitThread(void) { 

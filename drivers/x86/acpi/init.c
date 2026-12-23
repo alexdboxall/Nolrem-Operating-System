@@ -5,6 +5,7 @@
 #include <scheduler.h>
 #include <vmm.h>
 #include <errno.h>
+#include <module.h>
 
 /*
  * Starting ACPICA up, in the order that it wants (this is the order in its documentation, and in what Linux does):
@@ -27,6 +28,12 @@
  */
 
 static bool initialised;
+
+/*
+ * Set when ACPICA is about to put anything into the kernel that the kernel then points at (its interrupt handler, which
+ * is the first). From then on the module can't be closed, as that would leave them pointing at nothing.
+ */
+static bool hooked_into_kernel;
 
 #define CHECK(call, what)                                                                       \
     do {                                                                                        \
@@ -60,6 +67,7 @@ static pageable bool InitAcpica(void) {
 
     InitCenturyRegister();
 
+    hooked_into_kernel = true;
     CHECK(AcpiEnableSubsystem(ACPI_FULL_INITIALIZATION), "AcpiEnableSubsystem");
     CHECK(AcpiInitializeObjects(ACPI_FULL_INITIALIZATION), "AcpiInitializeObjects");
 
@@ -76,27 +84,45 @@ static pageable bool InitAcpica(void) {
 }
 
 /*
+ * Starts everything that is needed (the worker thread, and the stack that ACPICA runs on), and then ACPICA itself. If any
+ * of that fails there is nothing that the module can do, so it gets rid of as much of itself as it can: the worker thread
+ * goes, and so does the thread that this is on (in AcpicaInitThread()), and so does the module, if ACPICA hasn't put
+ * anything in the kernel that the kernel would be left pointing at.
+ */
+static pageable bool AcpicaRunInit(void) {
+    if (!AcpicaStartWorker()) {
+        return false;
+    }
+    int res = AcpicaEnterStack();
+    if (res != 0) {
+        KeLogPrintf("acpi: couldn't get a stack\n");
+        return false;
+    }
+    return InitAcpica();
+}
+
+static pageable void AcpicaGiveUp(void) {
+    KeLogPrintf("acpi: ACPI is not available\n");
+    AcpicaStopWorker();
+    /* (There is no AcpiTerminate() for the rest: it has to be called on something that started up, and this didn't.) */
+}
+
+/*
  * A new thread starts with the scheduler lock held for it, which KeBeginNewThread() lets go of, and until then nothing may
  * wait for a page to be read in. So the first function of a thread is locked in memory (it is not marked pageable), and
  * it is what calls the rest.
  */
-static pageable void AcpicaRunInit(void) {
-    int res = AcpicaEnterStack();
-    if (res == 0) {
-        initialised = InitAcpica();
-    } else {
-        initialised = false;
-    }
-
-    if (!initialised) {
-        KeLogPrintf("acpi: ACPI is not available\n");
-    }
-}
-
 indirect static void AcpicaInitThread(void* unused) {
     (void) unused;
     KeBeginNewThread();
-    AcpicaRunInit();
+
+    initialised = AcpicaRunInit();
+    if (!initialised) {
+        AcpicaGiveUp();
+        if (!hooked_into_kernel) {
+            AcpicaUnloadAndTerminate();
+        }
+    }
     KeTerminateThread(KeGetCurrentThread());
 }
 
@@ -128,13 +154,14 @@ pageable void AcpicaPowerOff(void) {
     KeLogPrintf("acpi: AcpiEnterSleepState failed: %s\n", AcpiFormatException(status));
 }
 
-indirect export pageable int InitDriver(void) {
-    if (!AcpicaStartWorker()) {
-        return ENOMEM;
-    }
+/*
+ * It only starts the thread that does the rest (that takes a while, and it can fail at any point, which it deals with
+ * itself: nothing is reported to whoever loaded the module).
+ */
+indirect export pageable void InitDriver(void) {
     if (KeCreateThreadEx(KeGetKernelVas(), AcpicaInitThread, NULL, ACPICA_STACK_SIZE) == NULL) {
         KeLogPrintf("acpi: couldn't start the initialisation thread\n");
-        return ENOMEM;
+        /* Nothing else of the module is running. (This returns into the module's code for a moment, as it can't do otherwise.) */
+        KeRequestModuleUnload((const void*) InitDriver);
     }
-    return 0;
 }

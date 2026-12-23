@@ -120,6 +120,7 @@ struct rect {
 #define SYSMSG_LOWMEMORY   1
 #define SYSMSG_WM_WAKE     2    /* the desktop (which the window manager's own thread runs) has something to paint */
 #define SYSMSG_THREAD_TERM 3
+#define SYSMSG_UNLOAD_MODULE 4  /* p_arg is the module_instance of a resident module that has asked to be closed: see KeRequestModuleUnload() */
 
 struct window;
 

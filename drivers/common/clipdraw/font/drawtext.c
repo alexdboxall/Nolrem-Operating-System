@@ -395,7 +395,12 @@ export pageable int CdDrawTextLine(struct dc* dc, struct font* fn, const char* s
         return 0;
     }
 
-    /* The box the text can possibly touch, on the screen. */
+    /*
+     * The box the text can possibly touch, on the screen. The text is put at the mapped corner, but is at its own
+     * size, as the DC's scale (and flips) aren't applied to glyphs (yet); only the clipping is mapped. So with a
+     * scale that isn't 1, the box used here (unscaled) and the region (scaled) disagree, and the text is cut to
+     * whichever is smaller.
+     */
     int bx = bounds.x;
     int by = bounds.y;
     CdLogicalToDevice(dc, &bx, &by);

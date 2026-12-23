@@ -12,6 +12,8 @@
 #include <mutex.h>
 #include <errno.h>
 #include <stdatomic.h>
+#include <module.h>
+#include <panic.h>
 #include <machine/x86.h>
 
 /*
@@ -52,6 +54,7 @@ static struct work_item* queue_tail;
 static struct sci_handler sci_handlers[IRQ_COUNT];
 static _Atomic uint16_t pending_irqs;
 static _Atomic bool worker_running;
+static _Atomic bool worker_stop;
 static struct spinlock pic_lock;
 
 int AcpicaEnterStack(void) {
@@ -197,19 +200,26 @@ indirect static void AcpicaWorkerEntry(void* _ctxt) {
     struct acpi_start_status* init_ctxt = (void*) _ctxt;
 
     int res = AcpicaEnterStack();
+
+    /*
+     * If it failed, this thread ends here, and what it started from is about to be closed by whoever is waiting for
+     * the mutex. The scheduler lock keeps them from running until this thread is gone (the release wakes them, but
+     * can't switch to them while it is held, and KeTerminateThread() lets go of it only by switching away), so
+     * that they can't close the module while this is still in it.
+     */
+    KeAcquireScheduler();
     init_ctxt->res = res;
     KeReleaseMutex(init_ctxt->mtx);
     if (res != 0) {
-        // TODO: terminate
-        while (true) {
-            KeAcquireScheduler();
-            KeBlockThread();
-            KeReleaseScheduler();
-        }
+        KeTerminateCurrentThreadLocked();               /* doesn't return */
     }
+    KeReleaseScheduler();
 
     while (true) {
         KeAcquireSem(wake, TIMEOUT_INFINITE);
+        if (atomic_load(&worker_stop)) {
+            KeTerminateThread(KeGetCurrentThread());        /* doesn't return */
+        }
         atomic_store(&worker_running, true);
 
         while (true) {
@@ -302,6 +312,30 @@ bool AcpicaStartWorker(void) {
         return false;
     }
 
+    KeRefObject(thr);       /* for AcpicaStopWorker(): the thread's own is given up by the cleanup after it terminates */
     worker_thread = thr;
     return true;
+}
+
+void AcpicaStopWorker(void) {
+    if (worker_thread == NULL) {
+        return;
+    }
+    atomic_store(&worker_stop, true);
+    KeReleaseSemChecked(wake);
+    /* The thread lets go of the gate as it is switched away from for the last time, so after this it is no longer in the module. */
+    KeWaitForThreadTermination(worker_thread, TIMEOUT_INFINITE);
+    KeDerefObject(worker_thread);
+    worker_thread = NULL;
+}
+
+_Noreturn void AcpicaUnloadAndTerminate(void) {
+    /*
+     * The request is made, and the thread ends, without the scheduler lock being let go of in between: what closes the
+     * module (which can be any time after the request, and it is the module's code that this is running) can't run
+     * until this thread has been switched away from for the last time (see KeTerminateThread()).
+     */
+    KeAcquireScheduler();
+    KeRequestModuleUnload((const void*) AcpicaUnloadAndTerminate);
+    KeTerminateCurrentThreadLocked();
 }

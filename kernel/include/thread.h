@@ -17,9 +17,8 @@ struct sem;
 #define PRIORITY_LOW            240
 #define PRIORITY_IDLE           255
 
-#define TF_DELAY_TERMINATE      (1 << 0)
-#define TF_MARKED_TERMINATION   (1 << 1)
-#define TF_ALLOW_KERNEL_FPU     (1 << 2)    /* see KeSetKernelFpuAllowed() */
+#define TF_MARKED_TERMINATION   (1 << 0)    /* another thread has asked this one to terminate: see KeTerminateThread() */
+#define TF_ALLOW_KERNEL_FPU     (1 << 1)    /* see KeSetKernelFpuAllowed() */
 
 /* See KeHandlePageFault(): how many of a thread's last faults it remembers, to tell when it is going round in circles. */
 #define NUM_PF_PROGRESS_HASHES  32
@@ -44,7 +43,8 @@ struct thread {
     uint16_t idling                   : 1;
     uint16_t saved_interrupt_enabled  : 1;
     uint16_t kstack_managed           : 1;
-    uint16_t flags                    : 5;
+    uint16_t flags                    : 4;
+    uint16_t kstack_heap              : 1;      /* the kernel stack is from the heap (a small one, which isn't managed): it is freed with FreeHeap() */
     int8_t quanta;
     uint8_t priority;
     uint64_t total_time;
@@ -164,14 +164,41 @@ int KeCallOnLowSide(int(*entry)(void*), void* ctxt, int* result);
 int KeRegisterLowSideEntry(size_t kernel_resume_esp);
 void KeProcessResumeHighSide(size_t old_kernel_resume_esp);
 
-/* 
- * Can be used for the kernel side of system calls (or elsewhere), to ensure we 
- * don't get terminated in between allocating an object and registering it to
- * the process.
+/*
+ * Terminating a thread.
+ *
+ * KeTerminateThread(KeGetCurrentThread()) ends the calling thread, and doesn't come back (a thread that returns from the
+ * function that it was started with does the same). It is switched away from for the last time, and what it had that
+ * can't be given back while it is still running on it (its kernel stack, above all) is the work of
+ * KeCleanupTerminatedThread(), which is run by the thread that deals with the system messages when it gets
+ * SYSMSG_THREAD_TERM, sent from here. Whoever has a reference to the thread (KeWaitForThreadTermination() needs one) can
+ * still look at the thread object after that, but it has no stack.
+ *
+ * For any other thread, it can't be stopped where it is (it may be in the kernel, waiting for something, with things
+ * held that only it can give back): it is marked (TF_MARKED_TERMINATION) and woken if it is waiting (the wait returns
+ * EINTR), and it ends itself at the next place that it looks, which is KeCheckProcessRemoteTermination(). Returns 0, or
+ * EALREADY if it has terminated already.
  */
-void KeStartDelayTermination(void);
-void KeEndDelayTermination(void);
-
 void KeCleanupTerminatedThread(struct thread* thr);
 
+/* Only for thread_setup.s: what a thread that has returned from its function runs. Doesn't return. */
+_Noreturn void KeThreadReturned(void);
+
 int KeTerminateThread(struct thread* thr);
+
+/*
+ * The end of the calling thread, for when the caller holds the scheduler lock (once) and has something to do under it before
+ * the thread is gone: nothing else can run until the thread has been switched away from. Doesn't return.
+ * KeTerminateThread() on the calling thread does not do this (it takes the lock itself, so it would not switch away
+ * with the caller's hold still there, and it would come back).
+ */
+_Noreturn void KeTerminateCurrentThreadLocked(void);
+
+/* Waits until `thr` has terminated (returns 0), or the timeout (an error). The caller must have a reference to it. */
+int KeWaitForThreadTermination(struct thread* thr, int64_t timeout);
+
+/*
+ * For a thread to call at a point that it is safe to end it from (nothing held, and nothing half done), to see if another
+ * thread has asked it to terminate. It doesn't return if so. Most of the kernel's own threads never need it.
+ */
+void KeCheckProcessRemoteTermination(void);

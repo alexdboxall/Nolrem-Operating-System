@@ -29,8 +29,91 @@ struct path {
 struct graphics_driver;
 void CdAddGraphicsFallbacksWhereNeeded(struct graphics_driver* drv);
 
-void CdMapDCCoordinates(struct dc* dc, int* x1, int* y1, int* x2, int* y2);
+/*
+ * The mapping of a DC (as in the Windows GDI): a point in the logical coordinates that everything is drawn in goes to
+ *
+ *      device = floor((logical - window_org) * viewport_ext / window_ext) + viewport_org + translation
+ *
+ * on each axis, where the two extents give the scale (a negative one, or a negative ratio of them, flips that axis; neither
+ * can be 0), and the translation is the DC's offset (see CdSetTranslation(), which windows use to place their contents on
+ * the screen) which is in device coordinates and unaffected by the scale. The default is that nothing maps (an extent of
+ * 1 for each of the four, and an origin of 0 for each). The clip region is in device coordinates.
+ *
+ * It is the coordinates of the pixel's edges that are mapped, not of the pixels themselves, so a rectangle (or
+ * anything built from them: all regions are) maps to the rectangle between the mapped edges, with the edges in the
+ * order that makes sense for the flip. Two rectangles that touch map to two that touch, with no gap or overlap, for any
+ * scale, which is what keeps a region drawn in pieces from showing seams.
+ *
+ * Only what is drawn from regions and rectangles (fills, inversion, anything with an ellipse or polygon) is mapped
+ * and scaled. Bitmaps and text are put at the mapped origin, and are drawn at their own size.
+ */
+int CdSetWindowOrg(struct dc* dc, int x, int y);
+int CdSetWindowExt(struct dc* dc, int x, int y);     /* EINVAL if either is 0 */
+int CdSetViewportOrg(struct dc* dc, int x, int y);
+int CdSetViewportExt(struct dc* dc, int x, int y);   /* EINVAL if either is 0 */
+void CdGetWindowOrg(struct dc* dc, int* x, int* y);
+void CdGetWindowExt(struct dc* dc, int* x, int* y);
+void CdGetViewportOrg(struct dc* dc, int* x, int* y);
+void CdGetViewportExt(struct dc* dc, int* x, int* y);
+
+/* Of a point, or for the edges of a rectangle (see above). Results that don't fit in the 16 bits that regions have are limited to them. */
 void CdLogicalToDevice(struct dc* dc, int* x, int* y);
+/* The inverse, to within the scale: the logical point that is at a device point, for a scale that is not 1 it is one of those that map to it. */
+void CdDeviceToLogical(struct dc* dc, int* x, int* y);
+
+/*
+ * A copy of the above, so that a drawing operation can work with one consistent mapping without holding the DC's lock
+ * (the lock is a spinlock, and mapping a large region isn't something to do with it held).
+ */
+struct cd_mapping {
+    int wox, woy, wex, wey;     /* window (logical) origin, extent */
+    int vox, voy, vex, vey;     /* viewport (device) origin, extent */
+    int tx, ty;                 /* translation */
+};
+void CdGetDcMapping(struct dc* dc, struct cd_mapping* m);
+
+/*
+ * The mapping of one coordinate, as in the formula above (`t` is the translation). It floors, and saturates to 16 bits.
+ * It is all in 32 bit arithmetic (a 64 bit divide is a library call, and this is called for every edge that is drawn), which
+ * is why the setters limit what they accept: the origins and translation have to fit in 16 bits, and the extents be
+ * within +-32767, so that (c - wo) * ve is below 2^31. (Coordinates that are out of the range of 16 bits are limited to it first.)
+ */
+static inline int CdMapCoordinate(int c, int wo, int we, int vo, int ve, int t) {
+    if (c < INT16_MIN) c = INT16_MIN;
+    if (c > INT16_MAX) c = INT16_MAX;
+    int num = (c - wo) * ve;
+    int q;
+    if (we == 1) {
+        q = num;
+    } else if (we == -1) {
+        q = -num;
+    } else {
+        int den = we;
+        if (den < 0) {
+            num = -num;
+            den = -den;
+        }
+        q = num / den;          /* (the one divide gives the remainder too) */
+        if (num % den < 0) {
+            q--;
+        }
+    }
+    q += vo + t;
+    return q < INT16_MIN ? INT16_MIN : (q > INT16_MAX ? INT16_MAX : q);
+}
+
+/* `rgn` is in logical coordinates: what it is in device coordinates, as a new region (which is bad if there is no memory). */
+struct region CdMapRegionToDevice(const struct cd_mapping* m, struct region rgn);
+/*
+ * The same thing, done the slow way that is obviously right: every rectangle on its own, put together with unions
+ * (so the result is sorted and merged by the same code as any other region). It is for checking the fast ways against.
+ */
+struct region CdMapRegionToDeviceReference(const struct cd_mapping* m, struct region rgn);
+/* The same as CdIntersectWithClipRegion() for the rectangle x, y, w, h: it is what most things that are drawn are, so it
+ * maps the four numbers and makes the device rectangle, and doesn't do anything to a region. */
+struct region CdIntersectRectWithClipRegion(struct dc* dc, int x, int y, int w, int h);
+/* For what has already been mapped (a device region): `rgn` clipped to the DC, as a new region. */
+struct region CdIntersectDeviceRegionWithClip(struct dc* dc, struct region rgn);
 
 struct region_iteration_context;
 
@@ -40,8 +123,7 @@ int CdIterateRegionCoroutine(
     void* context,
     struct region_iteration_context* ctxt,
     bool (*band_callback)(int y0, int y1, int* retv, void* context),                        /* return TRUE to stop early */
-    bool (*rect_callback)(int y0, int y1, int x0, int x1, int* retv, void* context),        /* as above */
-    struct dc* dc
+    bool (*rect_callback)(int y0, int y1, int x0, int x1, int* retv, void* context)         /* as above */
 );
 
 int CdIterateRegion(
@@ -73,7 +155,6 @@ struct uregion {
     struct region rgn;
 };
 
-struct region CdGetRegionCombinationEx(int mode, struct region a, struct region b, struct dc* scale_dc);
 
 struct uregion* CdRegionToUserRegion(struct region rgn);
 struct user_obj_ref* CdRegionToUserHandle(struct region rgn);

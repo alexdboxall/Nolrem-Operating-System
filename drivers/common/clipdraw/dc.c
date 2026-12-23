@@ -17,36 +17,170 @@ struct dc {
     struct pen* pen;
     struct region cliprgn;
 
-    // for subwindowing
-    int16_t trans_x;
-    int16_t trans_y;
+    /*
+     * How the coordinates that are drawn with become device coordinates (the ones that the clip region is in), see
+     * clipdraw_internal.h. The translation is the one that is for subwindowing; it is added on after the scaling.
+     */
+    struct cd_mapping map;
 };
 
 export struct graphics_driver* CdGetOutputDriver(struct dc* dc) {
     return dc->drv;
 }
 
-void CdMapDCCoordinates(struct dc* dc, int* x1, int* y1, int* x2, int* y2) {
-    // TODO: the future add viewport/window origin/extents
+static void CdSetIdentityMapping(struct cd_mapping* m) {
+    m->wox = m->woy = m->vox = m->voy = 0;
+    m->wex = m->wey = m->vex = m->vey = 1;
+    m->tx = m->ty = 0;
+}
+
+void CdGetDcMapping(struct dc* dc, struct cd_mapping* m) {
     KeAcquireSpinlock(&dc->lock);
-    *x1 += dc->trans_x;
-    *x2 += dc->trans_x;
-    *y1 += dc->trans_y;
-    *y2 += dc->trans_y;
+    *m = dc->map;
     KeReleaseSpinlock(&dc->lock);
 }
 
+/*
+ * See CdMapCoordinate() for why these are limited: the mapping is done in 32 bits, which is only enough if the origins
+ * are 16 bit coordinates and the extents are not much more than that.
+ */
+#define MAPPING_MAX_EXT 32767
 
-pageable void CdLogicalToDevice(struct dc* dc, int* x, int* y) {
-    int dummy = 0;
-    CdMapDCCoordinates(dc, x, y, &dummy, &dummy);
+static bool CdMappingOrgOkay(int v) {
+    return v >= INT16_MIN && v <= INT16_MAX;
 }
 
+static bool CdMappingExtOkay(int v) {
+    return v != 0 && v >= -MAPPING_MAX_EXT && v <= MAPPING_MAX_EXT;
+}
+
+export int CdSetWindowOrg(struct dc* dc, int x, int y) {
+    if (!CdMappingOrgOkay(x) || !CdMappingOrgOkay(y)) {
+        return EINVAL;
+    }
+    KeAcquireSpinlock(&dc->lock);
+    dc->map.wox = x;
+    dc->map.woy = y;
+    KeReleaseSpinlock(&dc->lock);
+    return 0;
+}
+
+export int CdSetViewportOrg(struct dc* dc, int x, int y) {
+    if (!CdMappingOrgOkay(x) || !CdMappingOrgOkay(y)) {
+        return EINVAL;
+    }
+    KeAcquireSpinlock(&dc->lock);
+    dc->map.vox = x;
+    dc->map.voy = y;
+    KeReleaseSpinlock(&dc->lock);
+    return 0;
+}
+
+export int CdSetWindowExt(struct dc* dc, int x, int y) {
+    if (!CdMappingExtOkay(x) || !CdMappingExtOkay(y)) {
+        return EINVAL;
+    }
+    KeAcquireSpinlock(&dc->lock);
+    dc->map.wex = x;
+    dc->map.wey = y;
+    KeReleaseSpinlock(&dc->lock);
+    return 0;
+}
+
+export int CdSetViewportExt(struct dc* dc, int x, int y) {
+    if (!CdMappingExtOkay(x) || !CdMappingExtOkay(y)) {
+        return EINVAL;
+    }
+    KeAcquireSpinlock(&dc->lock);
+    dc->map.vex = x;
+    dc->map.vey = y;
+    KeReleaseSpinlock(&dc->lock);
+    return 0;
+}
+
+export void CdGetWindowOrg(struct dc* dc, int* x, int* y) {
+    struct cd_mapping m;
+    CdGetDcMapping(dc, &m);
+    *x = m.wox;
+    *y = m.woy;
+}
+
+export void CdGetWindowExt(struct dc* dc, int* x, int* y) {
+    struct cd_mapping m;
+    CdGetDcMapping(dc, &m);
+    *x = m.wex;
+    *y = m.wey;
+}
+
+export void CdGetViewportOrg(struct dc* dc, int* x, int* y) {
+    struct cd_mapping m;
+    CdGetDcMapping(dc, &m);
+    *x = m.vox;
+    *y = m.voy;
+}
+
+export void CdGetViewportExt(struct dc* dc, int* x, int* y) {
+    struct cd_mapping m;
+    CdGetDcMapping(dc, &m);
+    *x = m.vex;
+    *y = m.vey;
+}
+
+export pageable void CdLogicalToDevice(struct dc* dc, int* x, int* y) {
+    struct cd_mapping m;
+    CdGetDcMapping(dc, &m);
+    *x = CdMapCoordinate(*x, m.wox, m.wex, m.vox, m.vex, m.tx);
+    *y = CdMapCoordinate(*y, m.woy, m.wey, m.voy, m.vey, m.ty);
+}
+
+/*
+ * The mapping the other way, which is the same sum with the roles reversed (and the translation taken off first). It isn't
+ * used for drawing, so it isn't as tight as CdMapCoordinate(). It also has to avoid a 64 bit divide, and the numerator can
+ * be larger than the extent allows for a product, so the division is split: n * s / den = (n / den) * s + (n % den) * s / den.
+ */
+static int CdUnmapCoordinate(int d, int wo, int we, int vo, int ve, int t) {
+    if (d < INT16_MIN) d = INT16_MIN;
+    if (d > INT16_MAX) d = INT16_MAX;
+    int n = d - t - vo;         /* within +-3 * 32768 */
+    int s = we;
+    int den = ve;
+    if (den < 0) {
+        den = -den;
+        s = -s;
+    }
+    int q = n / den;
+    int r = n % den;
+    if (r < 0) {
+        q--;
+        r += den;
+    }
+    if (q > 65535 || q < -65535) {
+        /* More than the 16 bits can hold whatever the origin, so no need to work it out. */
+        return ((q < 0) == (s < 0)) ? INT16_MAX : INT16_MIN;
+    }
+    int rs = r * s;             /* below 32767 * 32767 */
+    int frac = rs / den;
+    if (rs % den < 0) {
+        frac--;
+    }
+    int res = q * s + frac + wo;
+    return res < INT16_MIN ? INT16_MIN : (res > INT16_MAX ? INT16_MAX : res);
+}
+
+export pageable void CdDeviceToLogical(struct dc* dc, int* x, int* y) {
+    struct cd_mapping m;
+    CdGetDcMapping(dc, &m);
+    *x = CdUnmapCoordinate(*x, m.wox, m.wex, m.vox, m.vex, m.tx);
+    *y = CdUnmapCoordinate(*y, m.woy, m.wey, m.voy, m.vey, m.ty);
+}
 
 export void CdSetTranslation(struct dc* dc, int x, int y) {
+    /* Limited to 16 bits (as it always was, but by wrapping round); see CdMapCoordinate(). */
+    x = x < INT16_MIN ? INT16_MIN : (x > INT16_MAX ? INT16_MAX : x);
+    y = y < INT16_MIN ? INT16_MIN : (y > INT16_MAX ? INT16_MAX : y);
     KeAcquireSpinlock(&dc->lock);
-    dc->trans_x = x;
-    dc->trans_y = y;
+    dc->map.tx = x;
+    dc->map.ty = y;
     KeReleaseSpinlock(&dc->lock);
 }
 
@@ -73,18 +207,59 @@ export struct region CdGetCopyOfClipRegion(struct dc* dc) {
     return retv;
 }
 
-// TODO: this function needs to become the 'guts' of the gfx driver interface
-//       functions, doing the scaling of the input `rgn` in some sort of
-//       CdGetRegionCombinationEx(op, a, b, dc) that uses DC coords on `b`
-//       and apply dc->trans_x, dc->trans_y as  a simple offset
+/*
+ * `rgn` is in logical coordinates (the ones that the DC's mapping maps), and what is returned is it in device
+ * coordinates, clipped to the DC. This is what everything that draws goes through. The clip region is read the way it
+ * always was (without the lock; it is only changed by the thread that draws, or by whoever has stopped it).
+ */
 export struct region CdIntersectWithClipRegion(struct dc* dc, struct region rgn) {
-    //KeAcquireSpinlock(&dc->lock);
-    // TODO: the DC gets locked on scaling within this function.
-    // might need to pass in the scale params in a struct?
-    // copying the DC or the region sound slow
-    struct region retv = CdGetRegionCombinationEx(REGION_COMBINE_INTERSECT, dc->cliprgn, rgn, dc);
-    //KeReleaseSpinlock(&dc->lock);
+    struct cd_mapping m;
+    CdGetDcMapping(dc, &m);
+    struct region device = CdMapRegionToDevice(&m, rgn);
+    if (CdIsRegionBad(device)) {
+        return device;
+    }
+    struct region retv = CdGetRegionCombination(REGION_COMBINE_INTERSECT, dc->cliprgn, device);
+    CdFreeRegion(device);
     return retv;
+}
+
+export struct region CdIntersectRectWithClipRegion(struct dc* dc, int x, int y, int w, int h) {
+    if (w <= 0 || h <= 0) {
+        return CdEmptyRegion();
+    }
+    struct cd_mapping m;
+    CdGetDcMapping(dc, &m);
+
+    /* (x + w is done wide, as w can be anything a caller gave; CdMapCoordinate() limits what it is given to 16 bits.) */
+    int64_t x1 = (int64_t) x + w;
+    int64_t y1 = (int64_t) y + h;
+    int mx0 = CdMapCoordinate(x, m.wox, m.wex, m.vox, m.vex, m.tx);
+    int mx1 = CdMapCoordinate(x1 > INT32_MAX ? INT32_MAX : (int) x1, m.wox, m.wex, m.vox, m.vex, m.tx);
+    int my0 = CdMapCoordinate(y, m.woy, m.wey, m.voy, m.vey, m.ty);
+    int my1 = CdMapCoordinate(y1 > INT32_MAX ? INT32_MAX : (int) y1, m.woy, m.wey, m.voy, m.vey, m.ty);
+    if (mx1 < mx0) {
+        int t = mx0; mx0 = mx1; mx1 = t;
+    }
+    if (my1 < my0) {
+        int t = my0; my0 = my1; my1 = t;
+    }
+    if (mx0 == mx1 || my0 == my1) {
+        return CdEmptyRegion();
+    }
+
+    struct region device = CdCreateRectRegion(mx0, my0, mx1 - mx0, my1 - my0);
+    if (CdIsRegionBad(device)) {
+        return device;
+    }
+    struct region retv = CdGetRegionCombination(REGION_COMBINE_INTERSECT, dc->cliprgn, device);
+    CdFreeRegion(device);
+    return retv;
+}
+
+/* For a region that is already in device coordinates (what is drawn at a size that is not scaled). */
+export struct region CdIntersectDeviceRegionWithClip(struct dc* dc, struct region rgn) {
+    return CdGetRegionCombination(REGION_COMBINE_INTERSECT, dc->cliprgn, rgn);
 }
 
 export int CdSetGraphicsObject(struct dc* dc, void* obj) {
@@ -164,8 +339,7 @@ export pageable struct dc* CdCreateDc(void) {
         FreeHeap(dc);
         return NULL;
     }
-    dc->trans_x = 0;
-    dc->trans_y = 0;
+    CdSetIdentityMapping(&dc->map);
     CdAddGraphicsFallbacksWhereNeeded(dc->drv);
     return dc;
 }
@@ -175,8 +349,7 @@ export void CdResetDC(struct dc* dc) {
     
     CdFreeRegion(dc->cliprgn);
     dc->cliprgn = CdEverythingRegion();
-    dc->trans_x = 0;
-    dc->trans_y = 0;
+    CdSetIdentityMapping(&dc->map);
 
     dc->drv = KeGetKernelGraphicsDriver();
     CdAddGraphicsFallbacksWhereNeeded(dc->drv);

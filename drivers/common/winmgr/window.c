@@ -131,6 +131,7 @@ export void WmSetForegroundWindow(struct window* win) {
 indirect static void WmCleanupWindow(void* _win) {
     struct window* win = _win;
     KeDerefObject(win->winclass);
+    CdFreeRegion(win->paint_rgn);       /* (only there if a paint was never ended) */
     if (win->managed_window_text != NULL) {
         FreeHeap(win->managed_window_text);
     }
@@ -695,8 +696,61 @@ indirect export pageable void InitDriver(void) {
     WmInitAppSubsystem();
 }
 
+/*
+ * Makes everything that is visible in `rgn` (screen coordinates), in `win` and in the windows below it, dirty. The lock must
+ * be held. A window's visible region is only what it owns (what is in front of it, and its children, are taken out), so
+ * every part of `rgn` is the business of exactly one window.
+ */
+static void WmInvalidateScreenRegion(struct window* win, struct region rgn) {
+    struct region overlap = CdIntersectRegion(win->vis_rgn, rgn);
+    if (!CdIsRegionEmpty(overlap)) {
+        CdUnionRegionInPlace(&win->dirty_rgn, overlap);
+        WmNotifyDirty(win);
+        anything_happened = true;
+    }
+    CdFreeRegion(overlap);
+
+    for (struct window* kiddo = win->first_child; kiddo != NULL; kiddo = kiddo->next_sibling) {
+        WmInvalidateScreenRegion(kiddo, rgn);
+    }
+}
+
+/*
+ * What the window was told to paint is not the whole of what a paint does: it isn't over until it returns, and a window
+ * can be moved or covered by then (see `paint_rgn` of struct window). Whatever it drew that it was not entitled to by the
+ * time it finished (it is not in the window's visible region now, or the window is not where it was) is somebody else's
+ * pixels now, and they were already drawn, and so aren't dirty. So this makes them dirty, and they get drawn again, by
+ * whoever has them now. The window itself is dirty already in its new place (that is what moving it does), and
+ * whatever it was no longer able to draw, because it is covered, is done by the one that covers it.
+ */
 export void WmEndPaint(struct window* win, struct dc* dc) {
-    (void) win;
+    WmLock();
+    if (win->paint_active) {
+        struct region stale;
+        if (win->paint_offset.x == win->global_offset_cached.x && win->paint_offset.y == win->global_offset_cached.y) {
+            struct region still_ok = CdIntersectRegion(win->paint_rgn, win->vis_rgn);
+            stale = CdSubtractRegion(win->paint_rgn, still_ok);
+            CdFreeRegion(still_ok);
+        } else {
+            stale = CdCopyRegion(win->paint_rgn);
+        }
+        CdFreeRegion(win->paint_rgn);
+        win->paint_rgn = (struct region) {0};
+        win->paint_active = false;
+
+        if (CdIsRegionBad(stale)) {
+            /* Out of memory: no way to say which part, so it is all of it. */
+            stale = CdEverythingRegion();
+        }
+        if (!CdIsRegionEmpty(stale)) {
+            struct window* desktop = WmGetDesktop();
+            if (desktop != NULL) {
+                WmInvalidateScreenRegion(desktop, stale);
+            }
+        }
+        CdFreeRegion(stale);
+    }
+    WmUnlock();
     WmReturnDC(dc);
 }
 
@@ -801,6 +855,15 @@ export struct dc* WmBeginPaint(struct window* win) {
     CdFreeRegion(win->dirty_rgn);
     win->dirty_rgn = new_dirty;
 
+    /* What this paint will have drawn on, for WmEndPaint() (a second one begun before the first ends adds to it). */
+    if (win->paint_active) {
+        CdUnionRegionInPlace(&win->paint_rgn, invl_rgn);
+    } else {
+        win->paint_rgn = CdCopyRegion(invl_rgn);
+        win->paint_active = true;
+    }
+    win->paint_offset = win->global_offset_cached;
+
     CdRestrictClipRegion(dc, invl_rgn);
     CdFreeRegion(invl_rgn);
 
@@ -817,6 +880,18 @@ export struct dc* WmBeginPaint(struct window* win) {
         });
         WmLock();
         CdSetTranslation(dc, 0, 0);
+        if (win->global_offset_cached.x != win->paint_offset.x || win->global_offset_cached.y != win->paint_offset.y) {
+            /*
+             * The window was moved while the non-client area was being painted (which is not done with the lock). The
+             * clip is where it was, and the window is not, so drawing the client area now would put the contents of the
+             * new place into the old one. The window is dirty in full in its new place, so it will be painted again there.
+             * (What the non-client paint did where it was is cleaned up by WmEndPaint().)
+             */
+            CdSetClipRegion(dc, (struct region) {0});
+        } else {
+            /* Not what has been put in front of it since (a part of the clip that was visible may not be now). */
+            CdRestrictClipRegion(dc, win->vis_rgn);
+        }
         CdRestrictClipRegion(dc, win->client_rgn);
         int cx = win->global_offset_cached.x + (win->local_client_bound.x - win->local_win_bound.x);
         int cy = win->global_offset_cached.y + (win->local_client_bound.y - win->local_win_bound.y);

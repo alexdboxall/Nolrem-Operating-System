@@ -72,6 +72,17 @@ struct window {
     struct region dirty_rgn;
     struct point global_offset_cached;
 
+    /*
+     * What a WM_PAINT that is under way is drawing on, which is held between WmBeginPaint() and WmEndPaint() (both under
+     * the lock, and set only by those): where on the screen it was allowed to draw (the part of the window that was visible
+     * and dirty), and where the window was. The painting itself doesn't take the lock and can take as long as it likes, and
+     * it draws with what it was given then, so if the window is moved, or something is put in front of it, in the meantime,
+     * it carries on drawing where it was. WmEndPaint() uses these to find out, and to have whatever is there now drawn again.
+     */
+    bool paint_active;
+    struct region paint_rgn;
+    struct point paint_offset;
+
     struct window* next_sibling;
     struct window* first_child;
     struct window* parent;

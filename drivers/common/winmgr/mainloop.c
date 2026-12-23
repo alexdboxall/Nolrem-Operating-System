@@ -290,6 +290,11 @@ static void WmProcessMessage(struct msg msg) {
     case SYSMSG_THREAD_TERM:
         KeCleanupTerminatedThread((struct thread*) msg.p_arg);
         break;
+
+    case SYSMSG_UNLOAD_MODULE:
+        /* A module that has failed after it was started, and that can't say so by what InitDriver() returned. */
+        KeFinishModuleUnload((struct module_instance*) msg.p_arg);
+        break;
     }
 }
 
@@ -485,27 +490,10 @@ indirect static pageable int RamMonitorWindowProc(struct window* win, struct msg
 }
 
 /* Let some additional setup work happen concurrently with message pumping. */
-static void WmBackgroundBootThread(void*) {
+pageable indirect void WmBackgroundBootThread(void*) {
     KeBeginNewThread();
-
-    extern struct module_instance* KeLoadResidentModule(const char* path);
-    extern size_t KeFindResidentModuleSymbol(struct module_instance* inst, const char* path, const char* name);
-
-    /* ACPI.SYS */
-    struct module_instance* acpi = KeLoadResidentModule("drv0:/SYSTEM/ACPI.SYS");
-    (void) acpi;
-    int res = ((int (*)(void)) KeFindResidentModuleSymbol(acpi, "ACPI.SYS", "InitDriver"))();
-    KeLogPrintf("ACPI.SYS initdriver returned with %d\n", res);
-    if (res != 0) {
-        KeCloseModule(KeGetKernelVas(), acpi);
-    }
-
-    // TODO: terminate this thread.
-    while (true) {
-        KeAcquireScheduler();
-        KeBlockThread();
-        KeReleaseScheduler();
-    }
+    ArchInit3();
+    KeTerminateThread(KeGetCurrentThread());
 }
 
 /* The windows that are there until there are real applications to make some. Only runs once, at the start. */

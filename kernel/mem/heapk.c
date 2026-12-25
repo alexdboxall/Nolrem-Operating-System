@@ -64,14 +64,22 @@ export void* KeReallocHeap(void* ptr, size_t new_size) {
     return retv;
 }
 
+export int KeYieldToHeap(void* ptr, size_t used_len, size_t block_len, void** new_data) {
+    KeAcquireSpinlock(&heap_lock);
+    int res = YieldToHeapEx(&kernel_heap, ptr, used_len, block_len, new_data);
+    KeReleaseSpinlock(&heap_lock);
+    return res;
+}
+
 export void KeFreeHeap(void* ptr) {
     if (ptr == NULL) {
         return;
     }
 
-    // for debugging
+#ifndef NDEBUG
     size_t s = KeGetAllocationSize(ptr);
     memset(ptr, 0xCC, s);
+#endif
 
     KeAcquireSpinlock(&heap_lock);
     FreeHeapEx(&kernel_heap, ptr);

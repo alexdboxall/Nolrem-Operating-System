@@ -10,6 +10,8 @@
 /*
  * Opens 'path' read-only and maps all of it at out->ptr, out->len bytes.
  *
+ * Reading what is mapped is done with a cursor (see omf.h), which each reader makes for itself.
+ *
  * flags:
  *   OMF_TRANSPARENT_DECOMPRESS   if the file starts with the CPZ signature it is opened as a CPZ image and what is
  *                                mapped is the DECOMPRESSED data: out->ptr / out->len / every KeOmfRead*() see the
@@ -25,9 +27,7 @@ export pageable int KeOpenAndMapFile(const char* path, int flags, struct open_ma
     }
     out->f = NULL;
     out->cpz = NULL;
-    out->error = true;
     out->ptr = NULL;
-    out->cursor = 0;
     out->len = 0;
     if (path == NULL || (flags & ~OMF_TRANSPARENT_DECOMPRESS) != 0) {
         return EINVAL;
@@ -75,7 +75,6 @@ export pageable int KeOpenAndMapFile(const char* path, int flags, struct open_ma
         return ENOMEM;
     }
     out->len = len;
-    out->error = false;
     return 0;
 }
 
@@ -96,114 +95,117 @@ export pageable void KeOmfClose(struct open_mapped_file* omf) {
         KeDerefObject(omf->f);
         omf->f = NULL;
     }
-    omf->error = true;
     omf->len = 0;
-    omf->cursor = 0;
 }
 
-export pageable void KeOmfAdvance(struct open_mapped_file* omf, size_t amount) {
-    if (omf->cursor + amount < omf->cursor) {
-        omf->error = true;
+export pageable void KeOmfInitCursor(struct omf_cursor* cur, struct open_mapped_file* omf) {
+    cur->omf = omf;
+    cur->cursor = 0;
+    cur->error = (omf == NULL || omf->ptr == NULL);
+}
+
+export pageable void KeOmfAdvance(struct omf_cursor* cur, size_t amount) {
+    if (cur->cursor + amount < cur->cursor) {
+        cur->error = true;
         return;
     }
-    omf->cursor += amount;
-    if (omf->cursor > omf->len) {
-        omf->error = true;
+    cur->cursor += amount;
+    if (cur->cursor > cur->omf->len) {
+        cur->error = true;
     }
 }
 
-export pageable void KeOmfJump(struct open_mapped_file* omf, size_t offset) {
-    omf->cursor = offset;
-    if (omf->cursor > omf->len) {
-        omf->error = true;
+export pageable void KeOmfJump(struct omf_cursor* cur, size_t offset) {
+    cur->cursor = offset;
+    if (cur->cursor > cur->omf->len) {
+        cur->error = true;
     }
 }
 
-export pageable int KeOmfCopyOut(struct open_mapped_file* omf, uint8_t* out, size_t bytes) {
-    if (omf->error) {
+export pageable int KeOmfCopyOut(struct omf_cursor* cur, uint8_t* out, size_t bytes) {
+    if (cur->error) {
         return EBADF;
     }
 
-    if (omf->cursor > omf->len || bytes > omf->len - omf->cursor) {
-        omf->error = true;
+    if (cur->cursor > cur->omf->len || bytes > cur->omf->len - cur->cursor) {
+        cur->error = true;
         return EFAULT;
     }
 
     if (bytes > 0) {
-        memcpy(out, AddVoidPtr(omf->ptr, omf->cursor), bytes);
-        omf->cursor += bytes;
+        memcpy(out, AddVoidPtr(cur->omf->ptr, cur->cursor), bytes);
+        cur->cursor += bytes;
     }
 
     return 0;
 }
 
-export pageable uint8_t KeOmfRead8(struct open_mapped_file* omf) {
-    if (omf->error || omf->cursor >= omf->len) {
-        omf->error = true;
+export pageable uint8_t KeOmfRead8(struct omf_cursor* cur) {
+    if (cur->error || cur->cursor >= cur->omf->len) {
+        cur->error = true;
         return 0;
     }
-    return ReadUnaligned8LE(AddVoidPtr(omf->ptr, omf->cursor));
+    return ReadUnaligned8LE(AddVoidPtr(cur->omf->ptr, cur->cursor));
 }
 
-export pageable uint16_t KeOmfRead16LE(struct open_mapped_file* omf) {
-    if (omf->error || omf->len < 2 || (omf->cursor > omf->len - 2)) {
-        omf->error = true;
+export pageable uint16_t KeOmfRead16LE(struct omf_cursor* cur) {
+    if (cur->error || cur->omf->len < 2 || (cur->cursor > cur->omf->len - 2)) {
+        cur->error = true;
         return 0;
     }
-    return ReadUnaligned16LE(AddVoidPtr(omf->ptr, omf->cursor));
+    return ReadUnaligned16LE(AddVoidPtr(cur->omf->ptr, cur->cursor));
 }
 
-export pageable uint32_t KeOmfRead32LE(struct open_mapped_file* omf) {
-    if (omf->error || omf->len < 4 || (omf->cursor > omf->len - 4)) {
-        omf->error = true;
+export pageable uint32_t KeOmfRead32LE(struct omf_cursor* cur) {
+    if (cur->error || cur->omf->len < 4 || (cur->cursor > cur->omf->len - 4)) {
+        cur->error = true;
         return 0;
     }
-    return ReadUnaligned32LE(AddVoidPtr(omf->ptr, omf->cursor));
+    return ReadUnaligned32LE(AddVoidPtr(cur->omf->ptr, cur->cursor));
 }
 
-export pageable uint8_t KeOmfRead8AndAdvance(struct open_mapped_file* omf) {
-    uint8_t rv = KeOmfRead8(omf);
-    KeOmfAdvance(omf, 1);
+export pageable uint8_t KeOmfRead8AndAdvance(struct omf_cursor* cur) {
+    uint8_t rv = KeOmfRead8(cur);
+    KeOmfAdvance(cur, 1);
     return rv;
 }
 
-export pageable uint16_t KeOmfRead16AndAdvanceLE(struct open_mapped_file* omf) {
-    uint16_t rv = KeOmfRead16LE(omf);
-    KeOmfAdvance(omf, 2);
+export pageable uint16_t KeOmfRead16AndAdvanceLE(struct omf_cursor* cur) {
+    uint16_t rv = KeOmfRead16LE(cur);
+    KeOmfAdvance(cur, 2);
     return rv;
 }
 
-export pageable uint32_t KeOmfRead32AndAdvanceLE(struct open_mapped_file* omf) {
-    uint32_t rv = KeOmfRead32LE(omf);
-    KeOmfAdvance(omf, 4);
+export pageable uint32_t KeOmfRead32AndAdvanceLE(struct omf_cursor* cur) {
+    uint32_t rv = KeOmfRead32LE(cur);
+    KeOmfAdvance(cur, 4);
     return rv;
 }
 
-
-export pageable uint16_t KeOmfRead16BE(struct open_mapped_file* omf) {
-    if (omf->error || omf->len < 2 || (omf->cursor > omf->len - 2)) {
-        omf->error = true;
+export pageable uint16_t KeOmfRead16BE(struct omf_cursor* cur) {
+    if (cur->error || cur->omf->len < 2 || (cur->cursor > cur->omf->len - 2)) {
+        cur->error = true;
         return 0;
     }
-    return ReadUnaligned16BE(AddVoidPtr(omf->ptr, omf->cursor));
+    return ReadUnaligned16BE(AddVoidPtr(cur->omf->ptr, cur->cursor));
 }
 
-export pageable uint32_t KeOmfRead32BE(struct open_mapped_file* omf) {
-    if (omf->error || omf->len < 4 || (omf->cursor > omf->len - 4)) {
-        omf->error = true;
+export pageable uint32_t KeOmfRead32BE(struct omf_cursor* cur) {
+    if (cur->error || cur->omf->len < 4 || (cur->cursor > cur->omf->len - 4)) {
+        cur->error = true;
         return 0;
     }
-    return ReadUnaligned32BE(AddVoidPtr(omf->ptr, omf->cursor));
+    return ReadUnaligned32BE(AddVoidPtr(cur->omf->ptr, cur->cursor));
 }
 
-export pageable uint16_t KeOmfRead16AndAdvanceBE(struct open_mapped_file* omf) {
-    uint16_t rv = KeOmfRead16BE(omf);
-    KeOmfAdvance(omf, 2);
+export pageable uint16_t KeOmfRead16AndAdvanceBE(struct omf_cursor* cur) {
+    uint16_t rv = KeOmfRead16BE(cur);
+    KeOmfAdvance(cur, 2);
     return rv;
 }
 
-export pageable uint32_t KeOmfRead32AndAdvanceBE(struct open_mapped_file* omf) {
-    uint32_t rv = KeOmfRead32BE(omf);
-    KeOmfAdvance(omf, 4);
+export pageable uint32_t KeOmfRead32AndAdvanceBE(struct omf_cursor* cur) {
+    uint32_t rv = KeOmfRead32BE(cur);
+    KeOmfAdvance(cur, 4);
     return rv;
 }

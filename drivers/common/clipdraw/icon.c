@@ -33,17 +33,19 @@ export pageable struct icon* CdOpenIcon(const char* file) {
     ico->ico_offsets_bitmap = NULL;
     ico->ico_types = NULL;
     
-    uint8_t sig1 = KeOmfRead8AndAdvance(&ico->omf);
-    uint8_t sig2 = KeOmfRead8AndAdvance(&ico->omf);
-    uint8_t sig3 = KeOmfRead8AndAdvance(&ico->omf);
-    uint8_t ver  = KeOmfRead8AndAdvance(&ico->omf);
+    struct omf_cursor cur;
+    KeOmfInitCursor(&cur, &ico->omf);
+    uint8_t sig1 = KeOmfRead8AndAdvance(&cur);
+    uint8_t sig2 = KeOmfRead8AndAdvance(&cur);
+    uint8_t sig3 = KeOmfRead8AndAdvance(&cur);
+    uint8_t ver  = KeOmfRead8AndAdvance(&cur);
     if (sig1 != 'I' || sig2 != 'C' || sig3 != 'O' || ver != 0x00) {
         goto fail_after_open;
     }
 
-    ico->num_icons = KeOmfRead8AndAdvance(&ico->omf);
-    ico->shift = KeOmfRead8AndAdvance(&ico->omf);
-    if (ico->omf.error || ico->num_icons == 0) {
+    ico->num_icons = KeOmfRead8AndAdvance(&cur);
+    ico->shift = KeOmfRead8AndAdvance(&cur);
+    if (cur.error || ico->num_icons == 0) {
         goto fail_after_open;
     }
     
@@ -54,14 +56,14 @@ export pageable struct icon* CdOpenIcon(const char* file) {
     if (ico->ico_types == NULL || ico->ico_offsets_mask == NULL || ico->ico_offsets_bitmap == NULL) {
         goto fail_after_open;
     }
-    KeOmfJump(&ico->omf, 8);
+    KeOmfJump(&cur, 8);
     for (int i = 0; i < ico->num_icons; ++i) {
-        ico->ico_offsets_bitmap[i] = KeOmfRead16AndAdvanceLE(&ico->omf);
-        ico->ico_offsets_mask[i] = KeOmfRead16AndAdvanceLE(&ico->omf);
-        ico->ico_types[i] = KeOmfRead8AndAdvance(&ico->omf);
+        ico->ico_offsets_bitmap[i] = KeOmfRead16AndAdvanceLE(&cur);
+        ico->ico_offsets_mask[i] = KeOmfRead16AndAdvanceLE(&cur);
+        ico->ico_types[i] = KeOmfRead8AndAdvance(&cur);
     }
 
-    if (ico->omf.error || ico->num_icons == 0) {
+    if (cur.error || ico->num_icons == 0) {
         goto fail_after_open;
     }
 

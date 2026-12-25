@@ -34,3 +34,7 @@ void* ReallocHeapEx(struct heap* heap, void* ptr, size_t new_size);
 size_t GetAllocationSizeEx(struct heap* heap, void* ptr);
 void PurgeFreeAreasFromHeapEx(struct heap* heap);
 
+/* Know what you're doing. Adds a pre-allocated block to the heap. Ought to be
+ * allocated from the same source as the heap, so that PurgeFreeAreasFromHeapEx
+ * doesn't choke. */
+int YieldToHeapEx(struct heap* heap, void* ptr, size_t used_len, size_t block_len, void** new_data);

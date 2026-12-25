@@ -7,8 +7,12 @@
 #include <CLIPDRAW/api.h>
 #include <CLIPDRAW/clipdraw_internal.h>
 
-// TODO: a bunch of locking to prevent race on OMF cursor!
-// maybe can be added to OMF API to have OmfLock and OmfUnlock?
+/*
+ * A typeface's file is the same for everyone and never changes, so it can be read by any number of threads at once. What
+ * isn't shared is where each is reading: every function here that reads the file makes its own cursor (an omf_cursor, on
+ * its stack), and the static ones that it calls are given it. Nothing is locked. Positions that are given to callers (glyph_data.absolute_offset_to_bitmap) are
+ * positions in the file, not a cursor, so whoever gets one can use it from its own cursor.
+ */
 
 export pageable struct typeface* CdOpenTypeface(const char* file) {
     struct typeface* tf = AllocHeap(sizeof(struct typeface));
@@ -23,16 +27,18 @@ export pageable struct typeface* CdOpenTypeface(const char* file) {
         return NULL;
     }
 
-    uint8_t sig1 = KeOmfRead8AndAdvance(&tf->omf);
-    uint8_t sig2 = KeOmfRead8AndAdvance(&tf->omf);
-    uint8_t sig3 = KeOmfRead8AndAdvance(&tf->omf);
-    uint8_t ver  = KeOmfRead8AndAdvance(&tf->omf);
+    struct omf_cursor cur;
+    KeOmfInitCursor(&cur, &tf->omf);
+    uint8_t sig1 = KeOmfRead8AndAdvance(&cur);
+    uint8_t sig2 = KeOmfRead8AndAdvance(&cur);
+    uint8_t sig3 = KeOmfRead8AndAdvance(&cur);
+    uint8_t ver  = KeOmfRead8AndAdvance(&cur);
     if (sig1 != 'T' || sig2 != 'Y' || sig3 != 'P' || ver != 0x00) {
         goto fail_after_open;
     }
 
-    tf->num_fonts = KeOmfRead8AndAdvance(&tf->omf);
-    if (tf->omf.error || tf->num_fonts == 0) {
+    tf->num_fonts = KeOmfRead8AndAdvance(&cur);
+    if (cur.error || tf->num_fonts == 0) {
         goto fail_after_open;
     }
 
@@ -61,26 +67,29 @@ export pageable struct font* CdOpenFont(struct typeface* tf, font_style_id style
     fn->index = 0;
     fn->underlying_style = CdGetTypefaceClosestStyle(tf, style, &fn->index);
 
+    struct omf_cursor cur;
+    KeOmfInitCursor(&cur, &tf->omf);
+
     /* Both of these are absolute positions in the file, so they are jumps,
      * not advances from wherever the cursor happens to be. */
-    KeOmfJump(&tf->omf, 32 + fn->index * 12);
-    font_style_id underlying_again = KeOmfRead32AndAdvanceLE(&tf->omf);
-    fn->file_offset = KeOmfRead32AndAdvanceLE(&tf->omf);
-    fn->font_length = KeOmfRead32AndAdvanceLE(&tf->omf);
+    KeOmfJump(&cur, 32 + fn->index * 12);
+    font_style_id underlying_again = KeOmfRead32AndAdvanceLE(&cur);
+    fn->file_offset = KeOmfRead32AndAdvanceLE(&cur);
+    fn->font_length = KeOmfRead32AndAdvanceLE(&cur);
 
-    KeOmfJump(&tf->omf, fn->file_offset);
-    fn->min_char = KeOmfRead32AndAdvanceLE(&tf->omf);
-    fn->num_chars = KeOmfRead32AndAdvanceLE(&tf->omf);
-    fn->fixed_width = KeOmfRead16AndAdvanceLE(&tf->omf);
-    fn->avg_advance = KeOmfRead16AndAdvanceLE(&tf->omf);
-    fn->ascend_px = KeOmfRead16AndAdvanceLE(&tf->omf);
-    fn->height_px = KeOmfRead16AndAdvanceLE(&tf->omf);
-    fn->lineheight_px = KeOmfRead16AndAdvanceLE(&tf->omf);
-    fn->is_large_font = KeOmfRead8AndAdvance(&tf->omf);
-    fn->is_32bit_glyph_offsets = KeOmfRead8AndAdvance(&tf->omf);
-    fn->gap_table_offset = KeOmfRead32AndAdvanceLE(&tf->omf);
-    fn->kern_table_offset = KeOmfRead32AndAdvanceLE(&tf->omf);
-    fn->glyph_table_offset = KeOmfRead32AndAdvanceLE(&tf->omf);
+    KeOmfJump(&cur, fn->file_offset);
+    fn->min_char = KeOmfRead32AndAdvanceLE(&cur);
+    fn->num_chars = KeOmfRead32AndAdvanceLE(&cur);
+    fn->fixed_width = KeOmfRead16AndAdvanceLE(&cur);
+    fn->avg_advance = KeOmfRead16AndAdvanceLE(&cur);
+    fn->ascend_px = KeOmfRead16AndAdvanceLE(&cur);
+    fn->height_px = KeOmfRead16AndAdvanceLE(&cur);
+    fn->lineheight_px = KeOmfRead16AndAdvanceLE(&cur);
+    fn->is_large_font = KeOmfRead8AndAdvance(&cur);
+    fn->is_32bit_glyph_offsets = KeOmfRead8AndAdvance(&cur);
+    fn->gap_table_offset = KeOmfRead32AndAdvanceLE(&cur);
+    fn->kern_table_offset = KeOmfRead32AndAdvanceLE(&cur);
+    fn->glyph_table_offset = KeOmfRead32AndAdvanceLE(&cur);
     
     if (fn->num_chars > 0xFFFF) {
         fn->codepoint_size = FNT_CODEPOINT_SIZE_32;
@@ -94,7 +103,7 @@ export pageable struct font* CdOpenFont(struct typeface* tf, font_style_id style
      * everything initialised for the cleanup hander instead of it seeing a 
      * partially set up object.) */
     if (fn->underlying_style == INVALID_FONT_STYLE 
-        || tf->omf.error
+        || cur.error
         || underlying_again != fn->underlying_style
         || (fn->min_char > 0x10FFFF)    /* above UTF32 range - prevent overflow when adding*/
         || (fn->num_chars > 0x10FFFF)   /* above UTF32 range - prevent overflow when adding*/
@@ -106,17 +115,20 @@ export pageable struct font* CdOpenFont(struct typeface* tf, font_style_id style
     return fn;
 }
 
-#define ADV_OMF(off, failret)  KeOmfAdvance(&tf->omf, off); if (tf->omf.error) {return failret;} 
-#define JUMP_OMF(pos, failret) KeOmfJump(&tf->omf, pos); if (tf->omf.error) {return failret;} 
-#define FAIL_ERR(failret)      if (tf->omf.error) {return failret;} 
+/* For the functions below that read with a cursor named `cur`. */
+#define ADV_OMF(off, failret)  KeOmfAdvance(&cur, off); if (cur.error) {return failret;} 
+#define JUMP_OMF(pos, failret) KeOmfJump(&cur, pos); if (cur.error) {return failret;} 
+#define FAIL_ERR(failret)      if (cur.error) {return failret;} 
 
 export pageable int CdGetTypefaceName(struct typeface* tf, char* out_buffer, size_t buffer_len) {
     if (tf == NULL || out_buffer == NULL || buffer_len < 27) {
         return EINVAL;
     }
+    struct omf_cursor cur;
+    KeOmfInitCursor(&cur, &tf->omf);
     JUMP_OMF(5, EINVAL);
     for (int i = 0; i < 27; ++i) {
-        uint8_t c = KeOmfRead8AndAdvance(&tf->omf);
+        uint8_t c = KeOmfRead8AndAdvance(&cur);
         FAIL_ERR(EINVAL);
         out_buffer[i] = c;
         if (i == 26 && c != 0) {
@@ -134,8 +146,10 @@ export pageable font_style_id CdEnumerateTypefaceStyle(struct typeface* tf, int 
     if (tf == NULL || index < 0 || index >= (int)tf->num_fonts) {
         return INVALID_FONT_STYLE;
     }
+    struct omf_cursor cur;
+    KeOmfInitCursor(&cur, &tf->omf);
     JUMP_OMF(32 + index * 12, INVALID_FONT_STYLE);
-    font_style_id val = KeOmfRead32LE(&tf->omf);
+    font_style_id val = KeOmfRead32LE(&cur);
     FAIL_ERR(INVALID_FONT_STYLE);
     return val;
 }
@@ -155,9 +169,11 @@ export pageable font_style_id CdGetTypefaceClosestStyle(struct typeface* tf, fon
     font_style_id best = INVALID_FONT_STYLE;
     uint32_t best_penalty = UINT32_MAX;
 
+    struct omf_cursor cur;
+    KeOmfInitCursor(&cur, &tf->omf);
     JUMP_OMF(32, INVALID_FONT_STYLE);
     for (int i = 0; i < tf->num_fonts; ++i) {
-        font_style_id val = KeOmfRead32LE(&tf->omf);
+        font_style_id val = KeOmfRead32LE(&cur);
         FAIL_ERR(INVALID_FONT_STYLE);
         /* Entries are 12 bytes (style, file_offset, font_length), so step 
          * over the other two fields to reach the next style. */
@@ -195,24 +211,24 @@ export pageable bool CdCheckTypefaceForStyle(struct typeface* tf, font_style_id 
     return closest != INVALID_FONT_STYLE && closest == style;
 }
 
-static pageable uint32_t CdReadAndAdvanceCodePointSize(struct font* fn) {
+static pageable uint32_t CdReadAndAdvanceCodePointSize(struct font* fn, struct omf_cursor* cur) {
     if (fn->codepoint_size == FNT_CODEPOINT_SIZE_8) {
-        return KeOmfRead8AndAdvance(&fn->tf->omf);
+        return KeOmfRead8AndAdvance(cur);
     } else if (fn->codepoint_size == FNT_CODEPOINT_SIZE_16) {
-        return KeOmfRead16AndAdvanceLE(&fn->tf->omf);
+        return KeOmfRead16AndAdvanceLE(cur);
     } else {
-        return KeOmfRead32AndAdvanceLE(&fn->tf->omf);
+        return KeOmfRead32AndAdvanceLE(cur);
     }
 }
 
 /* Same width as CdReadAndAdvanceCodePointSize, but sign-extended. */
-static pageable int32_t CdReadAndAdvanceSignedCodePointSize(struct font* fn) {
+static pageable int32_t CdReadAndAdvanceSignedCodePointSize(struct font* fn, struct omf_cursor* cur) {
     if (fn->codepoint_size == FNT_CODEPOINT_SIZE_8) {
-        return (int8_t)KeOmfRead8AndAdvance(&fn->tf->omf);
+        return (int8_t)KeOmfRead8AndAdvance(cur);
     } else if (fn->codepoint_size == FNT_CODEPOINT_SIZE_16) {
-        return (int16_t)KeOmfRead16AndAdvanceLE(&fn->tf->omf);
+        return (int16_t)KeOmfRead16AndAdvanceLE(cur);
     } else {
-        return (int32_t)KeOmfRead32AndAdvanceLE(&fn->tf->omf);
+        return (int32_t)KeOmfRead32AndAdvanceLE(cur);
     }
 }
 
@@ -228,21 +244,21 @@ static pageable uint32_t CdGetCodePointSizeInBytes(struct font* fn) {
 
 /* Maps a code point to an index into the glyph table, or BAD_GLYPH_CHAR if the
  * font has no glyph for it. */
-static pageable uint32_t CdGetGlyphIndex(struct font* fn, uint32_t c) {
+static pageable uint32_t CdGetGlyphIndex(struct font* fn, struct omf_cursor* cur, uint32_t c) {
     if (c < fn->min_char) {
         return BAD_GLYPH_CHAR;
     }
     c -= fn->min_char;
     if (fn->gap_table_offset != 0) {
-        KeOmfJump(&fn->tf->omf, fn->file_offset + fn->gap_table_offset);
-        uint32_t num_gaps = KeOmfRead32AndAdvanceLE(&fn->tf->omf);
-        if (fn->tf->omf.error) {
+        KeOmfJump(cur, fn->file_offset + fn->gap_table_offset);
+        uint32_t num_gaps = KeOmfRead32AndAdvanceLE(cur);
+        if (cur->error) {
             return BAD_GLYPH_CHAR;
         }
         for (uint32_t i = 0; i < num_gaps; ++i) {
-            uint32_t if_this = CdReadAndAdvanceCodePointSize(fn);
-            uint32_t then_sub = CdReadAndAdvanceCodePointSize(fn);
-            if (fn->tf->omf.error) {
+            uint32_t if_this = CdReadAndAdvanceCodePointSize(fn, cur);
+            uint32_t then_sub = CdReadAndAdvanceCodePointSize(fn, cur);
+            if (cur->error) {
                 return BAD_GLYPH_CHAR;
             }
             if (then_sub > if_this) {
@@ -269,27 +285,27 @@ static pageable uint32_t CdGetGlyphIndex(struct font* fn, uint32_t c) {
     return c;
 }
 
-static pageable bool CdAdvanceToGlyphData(struct font* fn, uint32_t c) {
-    uint32_t index = CdGetGlyphIndex(fn, c);
+static pageable bool CdAdvanceToGlyphData(struct font* fn, struct omf_cursor* cur, uint32_t c) {
+    uint32_t index = CdGetGlyphIndex(fn, cur, c);
     if (index == BAD_GLYPH_CHAR) {
         return false;
     }
     uint32_t table_pos = fn->file_offset + fn->glyph_table_offset;
-    KeOmfJump(&fn->tf->omf, 
+    KeOmfJump(cur, 
         table_pos + (fn->is_32bit_glyph_offsets ? 4 : 2) * index);
 
     /* Offsets in the glyph table are relative to the start of the table. */
     uint32_t pos = table_pos;
     if (fn->is_32bit_glyph_offsets) {
-        pos += KeOmfRead32LE(&fn->tf->omf);
+        pos += KeOmfRead32LE(cur);
     } else {
-        pos += KeOmfRead16LE(&fn->tf->omf);
+        pos += KeOmfRead16LE(cur);
     }
-    if (fn->tf->omf.error) {
+    if (cur->error) {
         return false;
     }
-    KeOmfJump(&fn->tf->omf, pos);
-    return !fn->tf->omf.error;
+    KeOmfJump(cur, pos);
+    return !cur->error;
 }
 
 export pageable uint8_t* CdScaleGlyphData(uint8_t* glyph, int old_w, int old_h, int new_w, int new_h) {
@@ -386,14 +402,15 @@ static pageable int CdItalicExtraWidth(struct font* fn) {
 }
 
 /* Reads rows of a strip exactly as the file has them. */
-static pageable int CdReadGlyphRowsFromFile(struct font* fn, const struct glyph_data* data, int strip, int first_row, 
+static pageable int CdReadGlyphRowsFromFile(struct omf_cursor* cur, const struct glyph_data* data, int strip, int first_row, 
     int num_rows, uint8_t* out) {
-    KeOmfJump(&fn->tf->omf, data->absolute_offset_to_bitmap + (uint32_t) strip * data->height_px + first_row);
-    if (fn->tf->omf.error) {
+    /* Always a jump to an absolute position, so it doesn't matter where anything else was reading. */
+    KeOmfJump(cur, data->absolute_offset_to_bitmap + (uint32_t) strip * data->height_px + first_row);
+    if (cur->error) {
         return EBADF;
     }
-    KeOmfCopyOut(&fn->tf->omf, out, (size_t) num_rows);
-    return fn->tf->omf.error ? EBADF : 0;
+    KeOmfCopyOut(cur, out, (size_t) num_rows);
+    return cur->error ? EBADF : 0;
 }
 
 /*
@@ -402,7 +419,7 @@ static pageable int CdReadGlyphRowsFromFile(struct font* fn, const struct glyph_
  * blank. Only for when bold and/or italic is faked, as it also hides whatever the file keeps past the right edge
  * of the glyph (italic would shear that into view).
  */
-static pageable int CdReadStyledStripRows(struct font* fn, const struct glyph_data* data, int width, int strip, 
+static pageable int CdReadStyledStripRows(struct font* fn, struct omf_cursor* cur, const struct glyph_data* data, int width, int strip, 
     int first_row, int num_rows, uint8_t* out) {
 
     bool bold = CdIsNeedingBoldEmulation(fn);
@@ -416,7 +433,7 @@ static pageable int CdReadStyledStripRows(struct font* fn, const struct glyph_da
     }
 
     if (strip < real_strips) {
-        int err = CdReadGlyphRowsFromFile(fn, data, strip, first_row, num_rows, out);
+        int err = CdReadGlyphRowsFromFile(cur, data, strip, first_row, num_rows, out);
         if (err != 0) {
             return err;
         }
@@ -441,7 +458,7 @@ static pageable int CdReadStyledStripRows(struct font* fn, const struct glyph_da
             if (n > (int) sizeof(prev)) {
                 n = (int) sizeof(prev);
             }
-            int err = CdReadGlyphRowsFromFile(fn, data, strip - 1, first_row + done, n, prev);
+            int err = CdReadGlyphRowsFromFile(cur, data, strip - 1, first_row + done, n, prev);
             if (err != 0) {
                 return err;
             }
@@ -475,9 +492,13 @@ export pageable int CdCopyOutGlyphRows(struct font* fn, const struct glyph_data*
         return 0;
     }
 
+    struct omf_cursor cursor;
+    KeOmfInitCursor(&cursor, &fn->tf->omf);
+    struct omf_cursor* cur = &cursor;
+
     bool italic = CdIsNeedingItalicEmulation(fn);
     if (!italic && !CdIsNeedingBoldEmulation(fn)) {
-        return CdReadGlyphRowsFromFile(fn, data, strip, first_row, num_rows, out);
+        return CdReadGlyphRowsFromFile(cur, data, strip, first_row, num_rows, out);
     }
 
     int width = (int) data->width_px - (italic ? CdItalicExtraWidth(fn) : 0);      /* what it is before the shear */
@@ -485,7 +506,7 @@ export pageable int CdCopyOutGlyphRows(struct font* fn, const struct glyph_data*
         width = 0;
     }
     if (!italic) {
-        return CdReadStyledStripRows(fn, data, width, strip, first_row, num_rows, out);
+        return CdReadStyledStripRows(fn, cur, data, width, strip, first_row, num_rows, out);
     }
 
     /*
@@ -510,7 +531,7 @@ export pageable int CdCopyOutGlyphRows(struct font* fn, const struct glyph_data*
 
         uint8_t src[4][32];
         for (int k = 0; k < count; ++k) {
-            int err = CdReadStyledStripRows(fn, data, width, first_src + k, row0, n, src[k]);
+            int err = CdReadStyledStripRows(fn, cur, data, width, first_src + k, row0, n, src[k]);
             if (err != 0) {
                 return err;
             }
@@ -540,7 +561,9 @@ export pageable struct glyph_data CdGetGlyphUnderlyingData(struct font* fn, uint
     }
     data.height_px = fn->height_px;
     
-    bool ok = CdAdvanceToGlyphData(fn, c);
+    struct omf_cursor cur;
+    KeOmfInitCursor(&cur, &fn->tf->omf);
+    bool ok = CdAdvanceToGlyphData(fn, &cur, c);
     if (!ok) {
         data.error = true;
         return data;
@@ -550,14 +573,14 @@ export pageable struct glyph_data CdGetGlyphUnderlyingData(struct font* fn, uint
         data.width_px = fn->fixed_width;
         data.advance = fn->avg_advance;
     } else if (fn->is_large_font) {
-        data.width_px = KeOmfRead16AndAdvanceLE(&fn->tf->omf);
-        data.advance = KeOmfRead16AndAdvanceLE(&fn->tf->omf);
+        data.width_px = KeOmfRead16AndAdvanceLE(&cur);
+        data.advance = KeOmfRead16AndAdvanceLE(&cur);
     } else {
-        data.width_px = KeOmfRead8AndAdvance(&fn->tf->omf);
-        data.advance = KeOmfRead8AndAdvance(&fn->tf->omf);
+        data.width_px = KeOmfRead8AndAdvance(&cur);
+        data.advance = KeOmfRead8AndAdvance(&cur);
     }
-    data.absolute_offset_to_bitmap = fn->tf->omf.cursor;
-    if (fn->tf->omf.error) {
+    data.absolute_offset_to_bitmap = cur.cursor;
+    if (cur.error) {
         data.error = true;
         return data;
     }
@@ -577,8 +600,7 @@ export pageable struct glyph_data CdGetGlyphUnderlyingData(struct font* fn, uint
  * points). The table is: u32 num_pairs, then num_pairs sorted entries of
  * (left, right, amount), each field codepoint_size wide, amount signed.
  * Returns 0 for "no kerning", which is also what any file error gives. */
-static pageable int32_t CdLookupKernByGlyphIndex(struct font* fn, uint32_t left, uint32_t right) {
-    struct open_mapped_file* omf = &fn->tf->omf;
+static pageable int32_t CdLookupKernByGlyphIndex(struct font* fn, struct omf_cursor* cur, uint32_t left, uint32_t right) {
 
     const uint64_t entry_size = (uint64_t)CdGetCodePointSizeInBytes(fn) * 3;
     const uint64_t table_pos  = (uint64_t)fn->file_offset + fn->kern_table_offset;
@@ -586,9 +608,9 @@ static pageable int32_t CdLookupKernByGlyphIndex(struct font* fn, uint32_t left,
         return 0;
     }
 
-    KeOmfJump(omf, (uint32_t)table_pos);
-    uint32_t num_pairs = KeOmfRead32AndAdvanceLE(omf);
-    if (omf->error) {
+    KeOmfJump(cur, (uint32_t)table_pos);
+    uint32_t num_pairs = KeOmfRead32AndAdvanceLE(cur);
+    if (cur->error) {
         return 0;
     }
 
@@ -602,11 +624,11 @@ static pageable int32_t CdLookupKernByGlyphIndex(struct font* fn, uint32_t left,
         if (pos > UINT32_MAX) {
             return 0;
         }
-        KeOmfJump(omf, (uint32_t)pos);
-        uint32_t entry_left  = CdReadAndAdvanceCodePointSize(fn);
-        uint32_t entry_right = CdReadAndAdvanceCodePointSize(fn);
-        int32_t  amount      = CdReadAndAdvanceSignedCodePointSize(fn);
-        if (omf->error) {
+        KeOmfJump(cur, (uint32_t)pos);
+        uint32_t entry_left  = CdReadAndAdvanceCodePointSize(fn, cur);
+        uint32_t entry_right = CdReadAndAdvanceCodePointSize(fn, cur);
+        int32_t  amount      = CdReadAndAdvanceSignedCodePointSize(fn, cur);
+        if (cur->error) {
             return 0;
         }
 
@@ -628,13 +650,15 @@ export pageable int CdGetKern(struct font* fn, uint32_t left, uint32_t right) {
     }
 
     /* The table is keyed by glyph index, so go through the gap table first. */
-    uint32_t left_index  = CdGetGlyphIndex(fn, left);
-    uint32_t right_index = CdGetGlyphIndex(fn, right);
+    struct omf_cursor cur;
+    KeOmfInitCursor(&cur, &fn->tf->omf);
+    uint32_t left_index  = CdGetGlyphIndex(fn, &cur, left);
+    uint32_t right_index = CdGetGlyphIndex(fn, &cur, right);
     if (left_index == BAD_GLYPH_CHAR || right_index == BAD_GLYPH_CHAR) {
         return 0;
     }
 
-    return (int)CdLookupKernByGlyphIndex(fn, left_index, right_index);
+    return (int)CdLookupKernByGlyphIndex(fn, &cur, left_index, right_index);
 }
 
 /*

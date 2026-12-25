@@ -62,9 +62,6 @@ struct text_job {
     uint8_t mask[TEXT_BUF_BYTES];   /* only used if !single_rect */
 };
 
-static inline int CdMin(int a, int b) { return a < b ? a : b; }
-static inline int CdMax(int a, int b) { return a > b ? a : b; }
-
 indirect static pageable int CdCountRectsCallback(struct rect r, void* ctxt, int rv, bool* cancel) {
     (void) r;
     int* count = ctxt;
@@ -84,10 +81,10 @@ indirect static pageable int CdTextMaskCallback(struct rect r, void* ctxt, int r
         return rv;
     }
 
-    int x0 = CdMax(r.x, j->wx);
-    int x1 = CdMin(r.x + r.w, CdMin(j->wx + j->ns * 8, j->cx1));
-    int y0 = CdMax(r.y, j->band_y);
-    int y1 = CdMin(r.y + r.h, band_end);
+    int x0 = MAX(r.x, j->wx);
+    int x1 = MIN(r.x + r.w, MIN(j->wx + j->ns * 8, j->cx1));
+    int y0 = MAX(r.y, j->band_y);
+    int y1 = MIN(r.y + r.h, band_end);
     if (x0 >= x1 || y0 >= y1) {
         return rv;
     }
@@ -95,8 +92,8 @@ indirect static pageable int CdTextMaskCallback(struct rect r, void* ctxt, int r
     x0 -= j->wx;
     x1 -= j->wx;
     for (int s = x0 >> 3; s <= (x1 - 1) >> 3; ++s) {
-        int lo = CdMax(x0, s * 8) - s * 8;          /* first and one-past-last pixel within this strip */
-        int hi = CdMin(x1, s * 8 + 8) - s * 8;
+        int lo = MAX(x0, s * 8) - s * 8;          /* first and one-past-last pixel within this strip */
+        int hi = MIN(x1, s * 8 + 8) - s * 8;
         uint8_t bits = (uint8_t) ((0xFF >> lo) & (0xFF << (8 - hi)));
         uint8_t* strip = &j->mask[s * j->nb];
         for (int y = y0; y < y1; ++y) {
@@ -134,7 +131,7 @@ static pageable void CdTextFlushWindow(struct text_job* j) {
     struct rect bound;
     bound.x = j->wx;
     bound.y = j->band_y;
-    bound.w = CdMin(j->wx + j->ns * 8, j->cx1) - j->wx;
+    bound.w = MIN(j->wx + j->ns * 8, j->cx1) - j->wx;
     bound.h = j->nb;
     CdActualDrawGlyph(j->dc, j->wx, j->band_y, bound, j->colour, j->ns * 8, j->nb, j->buf);
 }
@@ -266,7 +263,7 @@ static pageable int CdTextDrawBand(struct text_job* j, const char* str, int bx, 
                 continue;                       /* nothing to see, or all to the left of the clip */
             }
             if (!j->have_window) {
-                CdTextStartWindow(j, CdMax(gx, j->cx0));
+                CdTextStartWindow(j, MAX(gx, j->cx0));
             } else if (gx >= j->wx + j->ns * 8) {
                 /* The glyph begins past the window. Send it; the next one starts at the carried glyph if there
                  * was one (it'll come round again), and at this glyph if not. */
@@ -411,10 +408,10 @@ export pageable int CdDrawTextLine(struct dc* dc, struct font* fn, const char* s
     job.fn = fn;
     job.rgn = rgn;
     job.colour = text_colour;
-    job.cx0 = CdMax(rb.x, bx);
-    job.cy0 = CdMax(rb.y, by);
-    job.cx1 = CdMin(rb.x + rb.w, bx + bounds.w);
-    job.cy1 = CdMin(CdMin(rb.y + rb.h, by + bounds.h), by + (int) fn->height_px);
+    job.cx0 = MAX(rb.x, bx);
+    job.cy0 = MAX(rb.y, by);
+    job.cx1 = MIN(rb.x + rb.w, bx + bounds.w);
+    job.cy1 = MIN(MIN(rb.y + rb.h, by + bounds.h), by + (int) fn->height_px);
     job.have_window = false;
     job.dirty = false;
     job.wx = 0;
@@ -432,7 +429,7 @@ export pageable int CdDrawTextLine(struct dc* dc, struct font* fn, const char* s
     job.single_rect = rect_count == 1;
     for (int y = job.cy0; y < job.cy1 && err == 0; y += job.nb) {
         job.band_y = y;
-        job.nb = CdMin(job.cy1 - y, TEXT_MAX_BAND_ROWS);
+        job.nb = MIN(job.cy1 - y, TEXT_MAX_BAND_ROWS);
         err = CdTextDrawBand(&job, str, bx, by, taken, flags, interchar_spacing_addon);
     }
 

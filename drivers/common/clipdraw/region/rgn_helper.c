@@ -22,7 +22,7 @@ export bool CdIsRegionEmpty(struct region rgn) {
     return rgn.data == NULL || ((struct region_data*) rgn.data)->num_bands == 0;
 }
 
-export pageable struct rect CdGetRegionBounds(struct region rgn) {
+export struct rect CdGetRegionBounds(struct region rgn) {
     /* Bad regions have no bounds, same as empty ones. */
     if (CdIsRegionBad(rgn) || CdIsRegionEmpty(rgn)) {
         struct rect empty = {0};

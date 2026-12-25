@@ -5,6 +5,7 @@
 #include <spinlock.h>
 #include <heapex.h>
 #include <string.h>
+#include <errno.h>
 
 /* THIS FILE IS BYO LOCKING */
 
@@ -238,6 +239,7 @@ static userexec void SetSizeTags(struct block* block, size_t size) {
     *(((size_t*) block) + (size / sizeof(size_t)) - 1) = size;
 }
 
+
 /**
  * Allocates a new block from the system that is able to hold the amount of data
  * specified. Also allocated enough memory for fenceposts on either side of the 
@@ -267,6 +269,9 @@ static userexec struct block* RequestBlock(struct heap* heap, size_t total_size)
     struct block* actual_block = (struct block*) (((size_t*) block) + actual_block_offset);
     struct block* right_fence  = (struct block*) (((size_t*) block) + right_block_offset);
 
+    left_fence->size = 0;       /* get_memory() may give back memory that has something in it already, and SetSizeTags() keeps the flags. */
+    actual_block->size = 0;
+    right_fence->size = 0;
     SetSizeTags(left_fence, MIN_REQ_SIZE);
     SetSizeTags(actual_block, total_size - 2 * MIN_REQ_SIZE);
     SetSizeTags(right_fence, MIN_REQ_SIZE);
@@ -419,6 +424,7 @@ static userexec struct block* AllocateBlock(
 
         size_t offset = leftover / sizeof(size_t);
         struct block* allocated_block = (struct block*) (((size_t*) block) + offset);
+        allocated_block->size = 0;      /* This is in the middle of a free block, so holds whatever was there (and SetSizeTags() keeps the flags). */
         SetSizeTags(allocated_block, total_size);
 
         /*
@@ -558,6 +564,102 @@ export userexec void FreeHeapEx(struct heap* heap, void* ptr) {
     AddBlock(heap, block);
 }
 
+/**
+ * Gives the heap a piece of memory that already has some data in it. The heap takes the memory over as a new chunk 
+ * (as if it had come from get_memory), and the data becomes an ordinary allocation in it, so it doesn't need to be 
+ * copied into a block from somewhere else. What isn't needed by the data becomes free memory in the heap. 
+ *
+ * `ptr` must be aligned to ALIGNMENT. `block_len` is the length of the memory (a length that isn't a multiple of 
+ * ALIGNMENT loses its last few bytes). The first `used_len` bytes of it are the data to keep. There has to be room 
+ * for the heap's metadata as well, or EINVAL is returned and nothing is touched.
+ *
+ * The data is moved forward in the memory to make room for the metadata in front of it, so it is not at `ptr` any 
+ * more. Its new address is put in `*new_data`. This can be used with FreeHeapEx(), ReallocHeapEx() etc like any 
+ * other allocation. Once it is freed (and if nothing else in the chunk is allocated) the whole chunk will be given 
+ * to return_memory by PurgeFreeAreasFromHeapEx(), just like one that get_memory made, so return_memory must be able 
+ * to deal with this memory.
+ *
+ * It ends up like this (the free block is missing if there would be too little left to make one):
+ *
+ *      | left fence | size | DATA ... | trailing size | free block | right fence |
+ *                   '------ allocated block ----------'
+ *
+ * Assumes that contents of `ptr` locked during the call.
+ */
+export int YieldToHeapEx(struct heap* heap, void* ptr, size_t used_len, size_t block_len, void** new_data) {
+    size_t meta_needed = 
+        MIN_REQ_SIZE * 2 +      /* two fenceposts */
+        METADATA_TOTAL          /* the allocated section */
+    ;
+
+    if (((size_t) ptr & (ALIGNMENT - 1)) != 0) {
+        return EINVAL;
+    }
+    block_len &= ~((size_t) ALIGNMENT - 1);
+
+    /* Check the block is big enough to be moved to heap (without any of this being able to overflow). */
+    if (used_len > block_len) {
+        return EINVAL;
+    }
+    size_t copy_len = used_len;
+    used_len = RoundUpSize(used_len);
+    if (block_len < meta_needed || used_len > block_len - meta_needed) {
+        return EINVAL;
+    }
+
+    /* What is left after the fenceposts and the allocation. Can't have gone negative, from the check above. */
+    size_t free_len = block_len - meta_needed - used_len;
+    bool has_free_block = free_len >= MIN_REQ_SIZE + METADATA_TOTAL;
+
+    /* 
+     * If what's left is too small to be a free block, then the allocation takes it. (It can't just be left, as 
+     * it'd make a hole, and the heap needs one block to follow the next without any gaps.)
+     */
+    size_t alloc_total = used_len + METADATA_TOTAL;
+    if (!has_free_block) {
+        alloc_total += free_len;
+    }
+
+    /* Move forward to give enough room before. Has to be done before anything is written, as it overlaps. */
+    memmove(AddVoidPtr(ptr, MIN_REQ_SIZE + METADATA_LEADING), ptr, copy_len);
+
+    struct block* left_fence   = ptr;
+    struct block* actual_block = AddVoidPtr(ptr, MIN_REQ_SIZE);
+    struct block* free_block   = AddVoidPtr(actual_block, alloc_total);
+    struct block* right_fence  = AddVoidPtr(ptr, block_len - MIN_REQ_SIZE);
+
+    /* 
+     * Set up fenceposts. The size fields have whatever was in the memory before, so SetSizeTags() (which keeps the 
+     * flags) needs them cleared first. 
+     */
+    left_fence->size = 0;
+    right_fence->size = 0;
+    SetSizeTags(left_fence, MIN_REQ_SIZE);
+    SetSizeTags(right_fence, MIN_REQ_SIZE);
+    MarkFencepost(left_fence);
+    MarkFencepost(right_fence);
+    MarkAllocated(left_fence);
+    MarkAllocated(right_fence);
+
+    /* Set up the allocated block. */
+    actual_block->size = 0;
+    SetSizeTags(actual_block, alloc_total);
+    MarkAllocated(actual_block);
+    heap->outstanding_allocated_memory += alloc_total;
+
+    /* Set up the free block (to the right of the allocated block), if room. */
+    if (has_free_block) {
+        free_block->size = 0;
+        SetSizeTags(free_block, free_len);
+        free_block->prev = NULL;
+        free_block->next = NULL;
+        AddBlock(heap, free_block);
+    }
+
+    *new_data = AddVoidPtr(actual_block, METADATA_LEADING);
+    return 0;
+}
+
 /*
  * Gives back the end of an allocated block, if there is enough of it to make a free block of its own. `new_total` is the
  * size (including the metadata) that the block is to have. What is split off is added to the free lists, and joins the
@@ -582,6 +684,7 @@ static userexec void TrimBlock(struct heap* heap, struct block* block, size_t ne
     heap->outstanding_allocated_memory -= leftover;
     AddBlock(heap, rest);
 }
+
 
 export userexec void* ReallocHeapEx(struct heap* heap, void* ptr, size_t new_size) {
     if (ptr == NULL) {

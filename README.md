@@ -14,6 +14,7 @@ Minimum hardware requirements:
 
 Supported security features (where supported by hardware):
 - user mode instruction prevention (UMIP)
+- supervisor mode execution prevention (SMEP)
 - supervisor mode access prevention (SMAP)
 - flushes branch predictor entering and exiting usermode (IBPB)
 - no-execute (NX) pages where supported (PAE used)

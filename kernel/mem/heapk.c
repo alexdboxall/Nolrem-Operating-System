@@ -16,7 +16,7 @@ static bool given_bootstrap_heap = false;
 static struct spinlock heap_lock;
 static struct heap kernel_heap;
 
-export void* KeAllocHeap(size_t bytes) {
+export void* KeAllocHeapEx(size_t bytes, int flags) {
     if (bytes == 0) {
         return NULL;
     }
@@ -27,9 +27,13 @@ export void* KeAllocHeap(size_t bytes) {
         return NULL;
     }
     bytes = (bytes + ALIGN - 1) & ~(ALIGN - 1);
-    void* retv = AllocHeapEx(&kernel_heap, bytes);
+    void* retv = AllocHeapEx(&kernel_heap, bytes, flags);
     KeReleaseSpinlock(&heap_lock);
     return retv;
+}
+
+export void* KeAllocHeap(size_t bytes) {
+    return KeAllocHeapEx(bytes, 0);
 }
 
 export void* KeAllocPermanentHeap(size_t bytes) {

@@ -360,7 +360,7 @@ static int KeRunCompressionOnStackPage(
      * If we save less than 1/8th of a page, not worth the decompression and
      * heap overhead cost, so don't bother.
      */
-    return (bytes_saved >= MAX(64, PAGE_SIZE / 8)) ? 0 : EOVERFLOW;
+    return (bytes_saved >= PAGE_SIZE / 8) ? 0 : EOVERFLOW;
 }
 
 static void KeInitStackCompressContext(struct emit_context* ec, bool dry, size_t* in) {
@@ -381,8 +381,19 @@ static void KeInitStackCompressContext(struct emit_context* ec, bool dry, size_t
  * Set `suitable_for_heap_yield` if the memory behind it was allocated via the
  * standard VMM allocation functions (i.e. can be freed via KeFreeMemory),
  * otherwise the heap purge will choke on a foreign memory type.
+ * 
+ * Four options for what ends up happening, tried in order:
+ * 
+ * 1.) Stack page is compressed, and uses an existing small heap block to store
+ *     it. This means the frame is freeable.
+ * 2.) Stack page is compressed, and the remainder of the page is usable as
+ *     free heap memory - in place. Then, hopefully later calls can use such 
+ *     memory to let result 1 happen.
+ * 3.) Stack page is compressed, and the remainder of the page is usable as
+ *     free heap memory - but temporarily we need extra RAM to do a copy.
+ * 4.) The stack page is not compressed
  */
-void* KeCompressStackPage(
+export void* KeCompressStackPage(
     size_t* in, size_t in_page, size_t initial_deadzone,
     size_t exec_base, size_t heap_base, size_t exec_len, size_t heap_len,
     size_t* out_len, bool suitable_for_heap_yield
@@ -406,7 +417,18 @@ void* KeCompressStackPage(
     
     void* heap_ptr = NULL;
     size_t length = ec.out_idx * sizeof(size_t);
-    if (!suitable_for_heap_yield) {
+
+    /* 
+     * The best option is always to try stick the stack in EXISTING heap memory,
+     * so try that first.
+     */
+    heap_ptr = KeAllocHeapEx(length, HEAP_NO_REQUEST_MEM);
+
+    if (heap_ptr == NULL && !suitable_for_heap_yield) {
+        /*
+         * If it doesn't fit in heap, and we can't yield the existing page, we must
+         * just accept a new heap allocation.
+         */
         heap_ptr = AllocHeap(length);
         if (heap_ptr == NULL) {
             return NULL;
@@ -422,7 +444,8 @@ void* KeCompressStackPage(
     }
 
     *out_len = length;
-    if (suitable_for_heap_yield) {
+    if (suitable_for_heap_yield && heap_ptr == NULL) {
+        /* Do this if we couldn't fit it into an existing heap block. */
         void* new_ptr;
         int res = KeYieldToHeap(in, length, PAGE_SIZE, &new_ptr);
         if (res != 0) {
@@ -430,10 +453,7 @@ void* KeCompressStackPage(
             /* We're a bit stuffed if this is the case. But, KeYieldToHeap
              * really shoudln't fail, as we asked for a saving of at least
              * 1/8 * PAGE_SIZE. */
-            if (new_ptr == NULL) {
-                KePanic(PANIC_ASSERTION_FAILURE);
-            }
-            memcpy(new_ptr, in, length);
+            KePanic(PANIC_ASSERTION_FAILURE);
         }
         return new_ptr;
 

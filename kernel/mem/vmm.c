@@ -84,7 +84,7 @@ indirect void* VmmSpecialHeapGetMemory(size_t* bytes) {
 struct spinlock vmm_heap_lock;
 void* KeAllocVmmHeap(size_t bytes) {
     KeAcquireSpinlock(&vmm_heap_lock);
-    void* retv = AllocHeapEx(&vmm_special_heap, bytes);
+    void* retv = AllocHeapEx(&vmm_special_heap, bytes, 0);
     KeReleaseSpinlock(&vmm_heap_lock);
     return retv;
 }

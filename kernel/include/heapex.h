@@ -6,6 +6,8 @@
 
 #define TOTAL_NUM_FREE_LISTS 24
 
+#define HEAP_NO_REQUEST_MEM         (1 << 0)
+
 struct block;
 
 struct heap {
@@ -28,7 +30,8 @@ struct heap {
 
 void InitHeapEx(struct heap*, void*(*get_memory)(size_t*), void(*return_memory)(void*, size_t));
 
-void* AllocHeapEx(struct heap* heap, size_t bytes);
+
+void* AllocHeapEx(struct heap* heap, size_t bytes, int flags);
 void FreeHeapEx(struct heap* heap, void* ptr);
 void* ReallocHeapEx(struct heap* heap, void* ptr, size_t new_size);
 size_t GetAllocationSizeEx(struct heap* heap, void* ptr);

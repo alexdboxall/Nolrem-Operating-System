@@ -477,7 +477,7 @@ restart:
  * memory from the system if required. If it returns NULL, then there is not 
  * enough memory of the system to satisfy the request.
  */
-static userexec struct block* FindBlock(struct heap* heap, size_t user_requested_size) {
+static userexec struct block* FindBlock(struct heap* heap, size_t user_requested_size, bool no_request_new) {
     struct block** head_list = GetHeap(heap);
 
     /*
@@ -508,6 +508,10 @@ static userexec struct block* FindBlock(struct heap* heap, size_t user_requested
         }
     }
 
+    if (no_request_new) {
+        return NULL;
+    }
+
     /*
      * If we can't find a block that will fit, then we must allocate memory.
      * Round up to the next block size, so we ensure we are in the next bucket.
@@ -525,7 +529,6 @@ static userexec struct block* FindBlock(struct heap* heap, size_t user_requested
         return NULL;
     }
 
-    
     /*  
      * Put the new memory in the free list (which ought to be empty, as wouldn't
      * need to request new memory otherwise). Then we can allocate the block.
@@ -535,13 +538,13 @@ static userexec struct block* FindBlock(struct heap* heap, size_t user_requested
     return AllocateBlock(heap, inserted, inserted_index, user_requested_size);
 }
 
-export userexec void* AllocHeapEx(struct heap* heap, size_t size) {
+export userexec void* AllocHeapEx(struct heap* heap, size_t size, int flags) {
     if (size == 0) {
         return NULL;
     }
 
     size = RoundUpSize(size);
-    struct block* block = FindBlock(heap, size);
+    struct block* block = FindBlock(heap, size, !!(flags & HEAP_NO_REQUEST_MEM));
     
     if (block == NULL) {
         return NULL;
@@ -688,7 +691,7 @@ static userexec void TrimBlock(struct heap* heap, struct block* block, size_t ne
 
 export userexec void* ReallocHeapEx(struct heap* heap, void* ptr, size_t new_size) {
     if (ptr == NULL) {
-        return AllocHeapEx(heap, new_size);
+        return AllocHeapEx(heap, new_size, 0);
     }
 
     struct block* block = SubVoidPtr(ptr, METADATA_LEADING);
@@ -719,7 +722,7 @@ export userexec void* ReallocHeapEx(struct heap* heap, void* ptr, size_t new_siz
         }
     }
 
-    void* new_ptr = AllocHeapEx(heap, new_size);
+    void* new_ptr = AllocHeapEx(heap, new_size, 0);
     if (new_ptr == NULL) {
         return NULL;
     }

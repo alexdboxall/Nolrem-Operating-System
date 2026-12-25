@@ -1,8 +1,11 @@
 #pragma once
 
 #include <stddef.h>
+#include <heapex.h>
 
 void* AllocHeap(size_t bytes);
+void* KeAllocHeapEx(size_t bytes, int flags);
+
 void* KeAllocPermanentHeap(size_t bytes);
 void FreeHeap(void* ptr);
 void* ReallocHeap(void* ptr, size_t new_size);

@@ -574,10 +574,12 @@ export void KeBlockThread(void) {
     if (thr->pf_depth == 0) {
         KeReleaseThreadDiscardPins(thr);
         thr->pf_instr = 0;
+#ifndef NDEBUG
         if (thr->pf_hashes_used) {
             memset(thr->pf_progress_hashes, 0, sizeof(thr->pf_progress_hashes));
             thr->pf_hashes_used = false;
         }
+#endif
     }
     KeSchedule();
 }

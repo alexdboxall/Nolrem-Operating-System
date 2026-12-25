@@ -21,7 +21,7 @@ struct sem;
 #define TF_ALLOW_KERNEL_FPU     (1 << 1)    /* see KeSetKernelFpuAllowed() */
 
 /* See KeHandlePageFault(): how many of a thread's last faults it remembers, to tell when it is going round in circles. */
-#define NUM_PF_PROGRESS_HASHES  32
+#define NUM_PF_PROGRESS_HASHES  16
 
 struct process;
 struct phys_page;
@@ -50,6 +50,7 @@ struct thread {
     uint64_t total_time;
     uint32_t time_since_last_quanta_charge;
     int block_return_val;
+    struct thread* next_all;
     struct thread* next_ready;
     struct thread* next_waiting_sem;
     struct thread* next_waiting_timer;
@@ -93,9 +94,12 @@ struct thread {
      *   pf_pins:            the frames that the thread's retries of pf_instr have faulted in, each of which has one of
      *                       its soft_pins for this thread. num_pf_pins of them.
      */
+#ifndef NDEBUG
     uint32_t pf_progress_hashes[NUM_PF_PROGRESS_HASHES];
     uint8_t prog_hash_next_idx;
     bool pf_hashes_used;
+#endif
+
     uint8_t pf_depth;
     uint8_t num_pf_pins;
     size_t pf_instr;

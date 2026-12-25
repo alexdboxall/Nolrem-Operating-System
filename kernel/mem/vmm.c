@@ -1072,10 +1072,11 @@ static void KePinFrameForThread(struct thread* thr, struct phys_page* pp) {
  *
  * That is not meant to happen at all with the pins above, so this is here to turn a hang into an error.
  */
-#define PF_LIVELOCK_CYCLES      3
+#define PF_LIVELOCK_CYCLES      2
 #define PF_LIVELOCK_MAX_PERIOD  ARCH_WORST_CASE_MAX_PAGES_TO_PROGRESS_INSTR
 _Static_assert(NUM_PF_PROGRESS_HASHES >= PF_LIVELOCK_CYCLES * PF_LIVELOCK_MAX_PERIOD, "the fault history is too short for the longest cycle");
 
+#ifndef NDEBUG
 static bool KeIsFaultLivelocked(struct thread* thr, uint64_t progress_hash) {
     uint32_t hash = (uint32_t) (progress_hash ^ (progress_hash >> 32));
     if (hash == 0) {
@@ -1099,6 +1100,7 @@ static bool KeIsFaultLivelocked(struct thread* thr, uint64_t progress_hash) {
     #undef recent
     return false;
 }
+#endif
 
 static void KeHandlePageFaultInner(size_t virt, int fault_flags, uint64_t progress_hash, size_t instr) {
     struct vas* vas = KeGetCurrentVas();
@@ -1189,6 +1191,9 @@ retry:
             KeReleaseThreadDiscardPins(thr);        /* on to another instruction: the last one is through */
             thr->pf_instr = instr;
         }
+
+        (void) progress_hash;                       /* unused parameter on release*/
+#ifndef NDEBUG
         if (KeIsFaultLivelocked(thr, progress_hash)) {
             KeLogPrintf("Livelock: thread keeps faulting at EIP 0x%X on 0x%X\n", (unsigned) instr, (unsigned) virt);
             KeDerefObject(origin);
@@ -1205,6 +1210,7 @@ retry:
             memset(thr->pf_progress_hashes, 0, sizeof(thr->pf_progress_hashes));
             goto retry;
         }
+#endif
         KeMakeRoomForPin(thr);                      /* (for the frame that this fault ends in) */
     }
 

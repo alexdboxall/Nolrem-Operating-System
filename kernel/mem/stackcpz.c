@@ -393,10 +393,11 @@ static void KeInitStackCompressContext(struct emit_context* ec, bool dry, size_t
  *     free heap memory - but temporarily we need extra RAM to do a copy.
  * 4.) The stack page is not compressed
  */
+
 export void* KeCompressStackPage(
     size_t* in, size_t in_page, size_t initial_deadzone,
     size_t exec_base, size_t heap_base, size_t exec_len, size_t heap_len,
-    size_t* out_len, bool suitable_for_heap_yield
+    size_t* out_len, bool suitable_for_heap_yield, bool* page_consumed_out
 ) {
     /* Heap pointers are at least 4 byte aligned */
     heap_len >>= 2;
@@ -449,16 +450,17 @@ export void* KeCompressStackPage(
         void* new_ptr;
         int res = KeYieldToHeap(in, length, PAGE_SIZE, &new_ptr);
         if (res != 0) {
-            new_ptr = AllocHeap(length);
             /* We're a bit stuffed if this is the case. But, KeYieldToHeap
              * really shoudln't fail, as we asked for a saving of at least
              * 1/8 * PAGE_SIZE. */
             KePanic(PANIC_ASSERTION_FAILURE);
         }
+        *page_consumed_out = true;
         return new_ptr;
 
     } else {
         memcpy(heap_ptr, in, length);
+        *page_consumed_out = false;
         return heap_ptr;
     }
 }

@@ -63,8 +63,8 @@ static bool Verify(const uint8_t* p, size_t n, uint8_t seed) {
 
 static void TestShrinkGivesBack(void) {
     SetUpHeap();
-    uint8_t* p = AllocHeapEx(&test_heap, 1000);
-    uint8_t* guard = AllocHeapEx(&test_heap, 64);       /* so that p isn't at the end of anything free */
+    uint8_t* p = AllocHeapEx(&test_heap, 1000, 0);
+    uint8_t* guard = AllocHeapEx(&test_heap, 64, 0);       /* so that p isn't at the end of anything free */
     CHECK(p != NULL && guard != NULL);
     Fill(p, 1000, 3);
 
@@ -76,7 +76,7 @@ static void TestShrinkGivesBack(void) {
     CHECK(test_heap.outstanding_allocated_memory < before - 800);
 
     /* What was given back can be allocated again. */
-    uint8_t* s = AllocHeapEx(&test_heap, 800);
+    uint8_t* s = AllocHeapEx(&test_heap, 800, 0);
     CHECK(s != NULL);
     CHECK(s + 800 <= r || s >= r + 104);
 
@@ -88,8 +88,8 @@ static void TestShrinkGivesBack(void) {
 
 static void TestShrinkTooSmallToSplit(void) {
     SetUpHeap();
-    uint8_t* p = AllocHeapEx(&test_heap, 100);
-    uint8_t* guard = AllocHeapEx(&test_heap, 64);
+    uint8_t* p = AllocHeapEx(&test_heap, 100, 0);
+    uint8_t* guard = AllocHeapEx(&test_heap, 64, 0);
     size_t before = test_heap.outstanding_allocated_memory;
     size_t size_before = GetAllocationSizeEx(&test_heap, p);
 
@@ -107,8 +107,8 @@ static void TestShrinkTooSmallToSplit(void) {
 static void TestGrowInPlace(void) {
     SetUpHeap();
     /* Blocks are made from the end of the free space downwards, so `b` is below `a`: a is what follows b. */
-    uint8_t* a = AllocHeapEx(&test_heap, 200);
-    uint8_t* b = AllocHeapEx(&test_heap, 200);
+    uint8_t* a = AllocHeapEx(&test_heap, 200, 0);
+    uint8_t* b = AllocHeapEx(&test_heap, 200, 0);
     CHECK(a != NULL && b != NULL);
     CHECK(b < a);
     Fill(b, 200, 9);
@@ -123,8 +123,8 @@ static void TestGrowInPlace(void) {
     FreeHeapEx(&test_heap, moved);
 
     /* Once it's free, it does. */
-    uint8_t* c = AllocHeapEx(&test_heap, 200);
-    uint8_t* d = AllocHeapEx(&test_heap, 200);
+    uint8_t* c = AllocHeapEx(&test_heap, 200, 0);
+    uint8_t* d = AllocHeapEx(&test_heap, 200, 0);
     CHECK(d < c);
     Fill(d, 200, 21);
     FreeHeapEx(&test_heap, c);
@@ -134,9 +134,9 @@ static void TestGrowInPlace(void) {
     CHECK(GetAllocationSizeEx(&test_heap, grown) >= 350);
 
     /* ... and when it is a lot bigger than needed, the rest goes back. */
-    uint8_t* e = AllocHeapEx(&test_heap, 100);
-    uint8_t* f = AllocHeapEx(&test_heap, 3000);
-    uint8_t* g = AllocHeapEx(&test_heap, 100);
+    uint8_t* e = AllocHeapEx(&test_heap, 100, 0);
+    uint8_t* f = AllocHeapEx(&test_heap, 3000, 0);
+    uint8_t* g = AllocHeapEx(&test_heap, 100, 0);
     CHECK(g < f && f < e);
     FreeHeapEx(&test_heap, f);
     Fill(g, 100, 40);
@@ -145,7 +145,7 @@ static void TestGrowInPlace(void) {
     CHECK(g2 == g);
     CHECK(Verify(g2, 100, 40));
     CHECK(test_heap.outstanding_allocated_memory < out_before + 200);          /* not the whole 3000 */
-    uint8_t* h = AllocHeapEx(&test_heap, 2000);
+    uint8_t* h = AllocHeapEx(&test_heap, 2000, 0);
     CHECK(h != NULL && h > g2 && h < e);
 
     FreeHeapEx(&test_heap, h);
@@ -232,9 +232,46 @@ static void TestStress(void) {
     CHECK(test_heap.outstanding_allocated_memory == 0);
 
     /* Everything given back joined up again: one allocation as big as most of what was taken fits. */
-    void* big = AllocHeapEx(&test_heap, arena_used / 2);
+    void* big = AllocHeapEx(&test_heap, arena_used / 2, 0);
     CHECK(big != NULL);
     FreeHeapEx(&test_heap, big);
+    CHECK(test_heap.outstanding_allocated_memory == 0);
+}
+
+/* HEAP_NO_REQUEST_MEM: uses what the heap already has, but never asks the system for more. */
+static void TestNoRequestMemory(void) {
+    SetUpHeap();
+
+    /* Nothing yet, so there is nothing to use. */
+    CHECK(AllocHeapEx(&test_heap, 100, HEAP_NO_REQUEST_MEM) == NULL);
+    CHECK(arena_used == 0);
+
+    /* Asking normally gets a chunk, whose leftovers can then be used. */
+    uint8_t* a = AllocHeapEx(&test_heap, 100, 0);
+    CHECK(a != NULL);
+    size_t used = arena_used;
+    CHECK(used > 0);
+
+    uint8_t* b = AllocHeapEx(&test_heap, 200, HEAP_NO_REQUEST_MEM);
+    CHECK(b != NULL);
+    CHECK(arena_used == used);
+    Fill(a, 100, 3);
+    Fill(b, 200, 9);
+
+    /* Too big for what is left: refused, rather than getting more. */
+    CHECK(AllocHeapEx(&test_heap, CHUNK * 8, HEAP_NO_REQUEST_MEM) == NULL);
+    CHECK(arena_used == used);
+
+    /* The same size is fine if it is allowed to ask. */
+    uint8_t* c = AllocHeapEx(&test_heap, CHUNK * 8, 0);
+    CHECK(c != NULL);
+    CHECK(arena_used > used);
+
+    CHECK(Verify(a, 100, 3));
+    CHECK(Verify(b, 200, 9));
+    FreeHeapEx(&test_heap, a);
+    FreeHeapEx(&test_heap, b);
+    FreeHeapEx(&test_heap, c);
     CHECK(test_heap.outstanding_allocated_memory == 0);
 }
 
@@ -248,6 +285,7 @@ void RunHeapTests(void) {
     RUN_TEST(TestShrinkTooSmallToSplit);
     RUN_TEST(TestGrowInPlace);
     RUN_TEST(TestStress);
+    RUN_TEST(TestNoRequestMemory);
     FreeHeap(raw);
     raw = NULL;
 }

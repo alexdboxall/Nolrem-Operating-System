@@ -132,6 +132,8 @@ export void KeSetLastUserError(int err) {
     KeGetCurrentThread()->last_error = err;
 }
 
+static struct thread* all_threads_head = NULL;
+
 export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), void* context, size_t kstack_size) {
     struct thread* thr = AllocHeap(sizeof(struct thread));
     if (thr == NULL) {
@@ -190,9 +192,7 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
     thr->flags = 0;
     thr->fpu_live = false;
     thr->fpu_state = NULL;
-    /* (thr->pf_progress_hashes and thr->pf_pins are cleared by the memset above) */
-    thr->prog_hash_next_idx = 0;
-    thr->pf_hashes_used = false;
+    /* (thr->pf_progress_hashes, thr->pf_hashes_used and thr->pf_pins are cleared by the memset above) */
     thr->pf_depth = 0;
     thr->num_pf_pins = 0;
     thr->pf_instr = 0;
@@ -246,6 +246,11 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
         ArchSetupNewThreadEntry(thr, entry, context);
     }
     KeAcquireScheduler();
+    /* Add the thread to the 'all threads' list. */
+    thr->next_all = all_threads_head;
+    all_threads_head = thr;
+
+    /* Start the thread. */
     KeUnblockThread(thr, 0);
     KeReleaseScheduler();
 
@@ -284,6 +289,25 @@ indirect static void KeCleanupThread(void* _thr) {
  */
 export void KeCleanupTerminatedThread(struct thread* thr) {
 	assert(thr != KeGetCurrentThread());
+
+    KeAcquireScheduler();
+    /* Remove from the all threads list. */
+    struct thread* curr = all_threads_head;
+    struct thread* prev = NULL;
+    while (curr) {
+        if (curr == thr) {
+            if (curr == all_threads_head) {
+                all_threads_head = all_threads_head->next_all;
+            } else {
+                prev->next_all = curr->next_all;
+            }
+            break;
+        }
+        prev = curr;
+        curr = curr->next_all;
+    }
+    KeReleaseScheduler();
+
 	while (true) {
 		KeAcquireScheduler();
 		bool in_use = thr->idling;

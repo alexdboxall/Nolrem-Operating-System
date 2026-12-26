@@ -853,10 +853,19 @@ bool KeVerifyPhysTable(void) {
         bool should_exist = is_ram && !KeIsPhysUnusable(j);
 
         /*
+         * The pages of the kernel that can be discarded are in the table (see KeMarkKernelPageDiscardable()), and are
+         * ordinary frames once they have been. The rest of the kernel is not, and the frame table's own memory isn't.
+         */
+        size_t addr = j * PAGE_SIZE;
+        if (is_ram && addr >= ARCH_KRNL_PHYSICAL_BASE && addr < sys_kernel_end_phys && !(addr >= sys_table_start_phys && addr < sys_table_end_phys)) {
+            should_exist = KeGetPhysPageFromIndex(j)->exists;
+        }
+
+        /*
          * Pages that were reserved in boot stage 1 should be put back in now
          * that stage 2 has been done too.
          */
-        if (is_ram && ArchIsPhysicalPageReservedInBootStage1(j)) {
+        if (is_ram && ArchIsPhysicalPageReservedInBootStage1(j * PAGE_SIZE)) {     /* (takes an address, not a frame number) */
             should_exist = true;
         }
         expected_exist += should_exist;

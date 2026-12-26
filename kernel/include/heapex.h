@@ -25,6 +25,9 @@ struct heap {
 
     uint32_t _free_list_bitmap;
     size_t outstanding_allocated_memory;
+
+    /* Linked list of chunks, via left fencepost */
+    struct block* first_chunk_left_fencepost;
 };
 
 

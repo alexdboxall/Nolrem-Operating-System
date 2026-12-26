@@ -49,6 +49,11 @@ struct block {
 
 #define MIN_REQ_SIZE (2 * sizeof(size_t))
 
+/* Left fence will also store 2 extra pointers, pointing to chunk next and chunk
+ * size. this allows chunks to be coalesced. */
+#define LEFT_FENCE_SIZE     (MIN_REQ_SIZE + 2 * sizeof(size_t))
+#define RIGHT_FENCE_SIZE    (MIN_REQ_SIZE)
+
 /*
  * heap->_free_list_bitmap (a uint32_t, which must be added to struct heap and
  * zeroed in InitHeapEx) has bit N set if and only if free list N is non-empty.
@@ -239,6 +244,84 @@ static userexec void SetSizeTags(struct block* block, size_t size) {
     *(((size_t*) block) + (size / sizeof(size_t)) - 1) = size;
 }
 
+static userexec size_t* GetLeftFenceAddrOfNextPtr(struct block* left_fence) {
+    size_t* specific_data = (size_t*) AddVoidPtr(left_fence, METADATA_LEADING);
+    return specific_data + 0;
+}
+
+static userexec size_t* GetLeftFenceAddrOfChunkSize(struct block* left_fence) {
+    size_t* specific_data = (size_t*) AddVoidPtr(left_fence, METADATA_LEADING);
+    return specific_data + 1;
+}
+
+static userexec void LinkChunkIn(struct heap* heap, struct block* left_fence, size_t chunk_size) {
+    size_t this_addr = (size_t) left_fence;
+
+    /* Record chunk size. */
+    *GetLeftFenceAddrOfChunkSize(left_fence) = chunk_size;
+
+    if (heap->first_chunk_left_fencepost == NULL) {
+        /* Initial chunk */
+        heap->first_chunk_left_fencepost = left_fence;
+        *GetLeftFenceAddrOfNextPtr(left_fence) = 0;  /* no next */
+    
+    } else {
+        /* Add to existing list. */
+        struct block* current_lf = heap->first_chunk_left_fencepost;
+        struct block* prev_lf = NULL;
+        bool found = false;
+        while (current_lf) {
+            size_t current_addr = (size_t) current_lf;
+            if (this_addr < current_addr) {
+                /* Got to insert before here. */
+
+                if (prev_lf == NULL) {
+                    /* First entry */
+                    heap->first_chunk_left_fencepost = left_fence;
+                    *GetLeftFenceAddrOfNextPtr(left_fence) = current_addr;
+                } else {
+                    *GetLeftFenceAddrOfNextPtr(prev_lf) = this_addr;
+                    *GetLeftFenceAddrOfNextPtr(left_fence) = current_addr;
+                }
+                found = true;
+                break;
+            }
+
+            prev_lf = current_lf;
+            current_lf = (struct block*) (*GetLeftFenceAddrOfNextPtr(current_lf));
+        }
+        if (!found) {
+            /* Add to end. */
+            if (prev_lf != NULL) {
+                *GetLeftFenceAddrOfNextPtr(prev_lf) = this_addr;
+            }
+            *GetLeftFenceAddrOfNextPtr(left_fence) = 0;
+        }
+    }
+}
+
+/**
+ * The opposite of LinkChunkIn(): takes a chunk out of the list of chunks, for when its memory is given back to the
+ * system. Must be done before return_memory(), as the list is made of the chunks' own memory (the next pointer of
+ * the one before it is in memory that is still ours, but this one's is about to go).
+ */
+static userexec void UnlinkChunk(struct heap* heap, struct block* left_fence) {
+    struct block* prev_lf = NULL;
+    struct block* current_lf = heap->first_chunk_left_fencepost;
+    while (current_lf != NULL) {
+        struct block* next_lf = (struct block*) (*GetLeftFenceAddrOfNextPtr(current_lf));
+        if (current_lf == left_fence) {
+            if (prev_lf == NULL) {
+                heap->first_chunk_left_fencepost = next_lf;
+            } else {
+                *GetLeftFenceAddrOfNextPtr(prev_lf) = (size_t) next_lf;
+            }
+            return;
+        }
+        prev_lf = current_lf;
+        current_lf = next_lf;
+    }
+}
 
 /**
  * Allocates a new block from the system that is able to hold the amount of data
@@ -251,7 +334,7 @@ static userexec struct block* RequestBlock(struct heap* heap, size_t total_size)
      * this before we round up to the nearest areana size (if we did it after, 
      * it wouldn't be aligned anymore).
      */
-    total_size += MIN_REQ_SIZE * 2;
+    total_size += LEFT_FENCE_SIZE + RIGHT_FENCE_SIZE;
     struct block* block = (struct block*) heap->get_memory(&total_size);
     if (block == NULL) {
         return NULL;
@@ -262,8 +345,8 @@ static userexec struct block* RequestBlock(struct heap* heap, size_t total_size)
      * Keep in mind that total_size now includes the fencepost metadata (see top
      * of function), so this sometimes needs to be subtracted off.
      */
-    size_t actual_block_offset = MIN_REQ_SIZE / sizeof(size_t);
-    size_t right_block_offset = (total_size - MIN_REQ_SIZE) / sizeof(size_t);
+    size_t actual_block_offset = LEFT_FENCE_SIZE / sizeof(size_t);
+    size_t right_block_offset = (total_size - RIGHT_FENCE_SIZE) / sizeof(size_t);
 
     struct block* left_fence = block;
     struct block* actual_block = (struct block*) (((size_t*) block) + actual_block_offset);
@@ -272,9 +355,9 @@ static userexec struct block* RequestBlock(struct heap* heap, size_t total_size)
     left_fence->size = 0;       /* get_memory() may give back memory that has something in it already, and SetSizeTags() keeps the flags. */
     actual_block->size = 0;
     right_fence->size = 0;
-    SetSizeTags(left_fence, MIN_REQ_SIZE);
-    SetSizeTags(actual_block, total_size - 2 * MIN_REQ_SIZE);
-    SetSizeTags(right_fence, MIN_REQ_SIZE);
+    SetSizeTags(left_fence, LEFT_FENCE_SIZE);
+    SetSizeTags(actual_block, total_size - LEFT_FENCE_SIZE - RIGHT_FENCE_SIZE);
+    SetSizeTags(right_fence, RIGHT_FENCE_SIZE);
 
     actual_block->prev = NULL;
     actual_block->next = NULL;
@@ -283,6 +366,8 @@ static userexec struct block* RequestBlock(struct heap* heap, size_t total_size)
     MarkAllocated(left_fence);
     MarkAllocated(right_fence);
     MarkFree(actual_block);
+
+    LinkChunkIn(heap, left_fence, total_size);
 
     return actual_block;
 }
@@ -462,7 +547,9 @@ restart:
             AllocateBlock(heap, block, TOTAL_NUM_FREE_LISTS - 1, GetSize(block) - METADATA_TOTAL);
 
             size_t start_addr = (size_t) left_fencepost;
-            size_t length = ((size_t) right_fencepost) + MIN_REQ_SIZE - start_addr;
+            size_t end_addr = ((size_t) right_fencepost) + RIGHT_FENCE_SIZE;
+            size_t length = end_addr - start_addr;
+            UnlinkChunk(heap, left_fencepost);      /* before it goes, or the list would still have it */
             heap->return_memory((void*) start_addr, length);
             goto restart;
             
@@ -590,10 +677,9 @@ export userexec void FreeHeapEx(struct heap* heap, void* ptr) {
  * Assumes that contents of `ptr` locked during the call.
  */
 export int YieldToHeapEx(struct heap* heap, void* ptr, size_t used_len, size_t block_len, void** new_data) {
-    size_t meta_needed = 
-        MIN_REQ_SIZE * 2 +      /* two fenceposts */
-        METADATA_TOTAL          /* the allocated section */
-    ;
+    size_t meta_needed = LEFT_FENCE_SIZE
+                       + RIGHT_FENCE_SIZE       /* two fenceposts */
+                       + METADATA_TOTAL;        /* the allocated section */
 
     if (((size_t) ptr & (ALIGNMENT - 1)) != 0) {
         return EINVAL;
@@ -624,12 +710,12 @@ export int YieldToHeapEx(struct heap* heap, void* ptr, size_t used_len, size_t b
     }
 
     /* Move forward to give enough room before. Has to be done before anything is written, as it overlaps. */
-    memmove(AddVoidPtr(ptr, MIN_REQ_SIZE + METADATA_LEADING), ptr, copy_len);
+    memmove(AddVoidPtr(ptr, LEFT_FENCE_SIZE + METADATA_LEADING), ptr, copy_len);
 
     struct block* left_fence   = ptr;
-    struct block* actual_block = AddVoidPtr(ptr, MIN_REQ_SIZE);
+    struct block* actual_block = AddVoidPtr(ptr, LEFT_FENCE_SIZE);
     struct block* free_block   = AddVoidPtr(actual_block, alloc_total);
-    struct block* right_fence  = AddVoidPtr(ptr, block_len - MIN_REQ_SIZE);
+    struct block* right_fence  = AddVoidPtr(ptr, block_len - RIGHT_FENCE_SIZE);
 
     /* 
      * Set up fenceposts. The size fields have whatever was in the memory before, so SetSizeTags() (which keeps the 
@@ -637,12 +723,14 @@ export int YieldToHeapEx(struct heap* heap, void* ptr, size_t used_len, size_t b
      */
     left_fence->size = 0;
     right_fence->size = 0;
-    SetSizeTags(left_fence, MIN_REQ_SIZE);
-    SetSizeTags(right_fence, MIN_REQ_SIZE);
+    SetSizeTags(left_fence, LEFT_FENCE_SIZE);
+    SetSizeTags(right_fence, RIGHT_FENCE_SIZE);
     MarkFencepost(left_fence);
     MarkFencepost(right_fence);
     MarkAllocated(left_fence);
     MarkAllocated(right_fence);
+
+    LinkChunkIn(heap, left_fence, block_len);
 
     /* Set up the allocated block. */
     actual_block->size = 0;
@@ -740,6 +828,8 @@ export userexec void InitHeapEx(struct heap* heap, void*(*get_memory)(size_t*), 
     InitSpinlock(&heap->lock);
     heap->get_memory = get_memory;
     heap->return_memory = return_memory;
+    heap->first_chunk_left_fencepost = NULL;
     memset(heap->_head_block, 0, sizeof(heap->_head_block));
     heap->_free_list_bitmap = 0;
+    heap->outstanding_allocated_memory = 0;
 }

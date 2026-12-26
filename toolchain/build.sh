@@ -1,5 +1,5 @@
 
-export TARGET=i386-elf
+export TARGET=x86_64-elf
 export PREFIX="/Users/alex/Desktop/TOS/toolchain/output"
 export PATH="$PREFIX/bin:$PATH"
 

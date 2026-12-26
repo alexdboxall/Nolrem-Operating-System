@@ -277,6 +277,15 @@ static void KeMarkKernelPageDiscardable(size_t existing_virt, size_t existing_ph
     pp->vp = vp;
     pp->chain = NULL;
 
+    /*
+     * The kernel's frames aren't in the pool (see KeIsPhysUnusable()), so this one has no reference and doesn't exist as
+     * far as the allocator goes. But once it is discardable the VMM drops "its" reference when the page is thrown away
+     * (see KeDiscardPage()), and that is what gives the frame back, so it needs to have one to drop. (Without it
+     * the discard was a double free, and in a release build the frame was just lost.) After that it is like any other.
+     */
+    pp->exists = true;
+    atomic_store(&pp->refs, 1);
+
     KeLogPrintf("Page VIRT=0x%X, PHYS=0x%X is now discardable.\n", existing_virt, existing_phys);
     KeRefObject(vp);
     KeRefObject(vas);

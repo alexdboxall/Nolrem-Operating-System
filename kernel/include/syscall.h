@@ -38,7 +38,8 @@
     X(GetUtcTime) X(QuerySystemInformation) X(LastError) \
     X(CreateSemaphore) X(AcquireSemaphore) X(ReleaseSemaphore) \
     X(CreateMutex) X(AcquireMutex) X(ReleaseMutex) \
-    X(CreateRwLock) X(AcquireRwLock) X(ReleaseRwLock)
+    X(CreateRwLock) X(AcquireRwLock) X(ReleaseRwLock) \
+    X(UserAppPtr)
 
 #define CD_SYSCALLS(X) \
     X(EmptyOrEveryRegion) X(GetRegionCombination) X(CreateRectRegion) X(CreateEllipseRegion) \

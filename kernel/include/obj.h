@@ -6,6 +6,7 @@
 #include <stdatomic.h>
 #include <spinlock.h>
 #include <objtypes.h>
+#include <avl.h>
 
 /*
  * Objects: reference counted things with a cleanup function per type.
@@ -60,8 +61,15 @@ void KeDerefObject(void* obj);
  * wrapper) on the handles to shared objects that live forever, such as the stock brushes: Ref() and Deref() of
  * these do nothing, so usermode can never free them.
  *
- * Later: the process this belongs to, ACLs, access rights.
+ * A handle belongs to the process that it was made in, and is only valid in that one (see process.h, which has
+ * the tree of them that each process keeps, and how the references between them go). `node` is how it is in that
+ * tree, or in the tree of the permanent handles, and `process` is the process (holding a reference to it) while it
+ * is in one. `process` is protected by `lock`, and `node` by the lock of whichever tree it is in.
+ *
+ * Later: ACLs, access rights.
  */
+struct process;
+
 struct user_obj_ref {
     struct obj_header hdr;
     struct spinlock lock;
@@ -69,9 +77,16 @@ struct user_obj_ref {
     uint32_t user_ref  : 31;
     uint32_t user_gone : 1;
     bool permanent;
+    struct process* process;
+    struct avl_node node;       /* its key is the address of this struct, which is the handle */
 };
 
 void KeInitUserRefType(void);
+
+/* The handle that a node of a tree of handles (a process's, or the permanent ones) is in. */
+static inline struct user_obj_ref* KeUserRefFromNode(struct avl_node* node) {
+    return (struct user_obj_ref*) ((uintptr_t) node - offsetof(struct user_obj_ref, node));
+}
 
 /*
  * Makes a handle for `obj`, with a user reference count of 1.
@@ -82,12 +97,22 @@ void KeInitUserRefType(void);
  * itself a handle. A NULL `obj` gives NULL and sets nothing, so a creation function that failed can be passed
  * straight through.
  *
- * The result is what usermode is given. The kernel doesn't hold it, other than for the calls below.
+ * The result is what usermode is given. The kernel doesn't hold it, other than for the calls below, and for
+ * the process that it is made in: if the calling thread has one the handle is made in it (KeAddHandleToProcess()),
+ * and it is the only one that it is valid in. A thread with no process is a kernel thread, and the handles that
+ * it makes belong to nothing.
+ *
+ * It also fails with whatever KeAddHandleToProcess() does (EGONE, for a process that is exiting).
  */
 struct user_obj_ref* KeCreateUserRef(void* obj);
 
-/* Call once on a new handle, before usermode can see it. The handle is then never freed, nor the object under it. */
+/* Call once on a new handle, before usermode can see it. The handle is then never freed, nor the object under it.
+   It must not be in a process (so make it with no process, which a kernel thread does), and is valid in all of them. */
 void KeMarkUserRefPermanent(struct user_obj_ref* ref);
+
+/* If `handle` (an untrusted value from usermode) is one of the permanent handles, takes a kernel reference to it and
+   returns it, which the caller gives back with KeDerefObject(). Otherwise returns NULL. */
+struct user_obj_ref* KeFindPermanentHandle(void* handle);
 
 /*
  * Usermode's Ref() and Deref(). Both return 0 or an errno, and do nothing (and return 0) on a permanent handle.
@@ -100,8 +125,8 @@ int KeUserRef(struct user_obj_ref* ref);
 int KeUserDeref(struct user_obj_ref* ref);
 
 /*
- * Checks that `handle` (an untrusted value from usermode) is a live handle, takes a kernel reference on the
- * object under it, and returns that object. If `type` isn't OBJ_ANYTYPE the object has to be of that type.
+ * Checks that `handle` (an untrusted value from usermode) is a live handle of the calling thread's process (or a
+ * permanent one), takes a kernel reference on the object under it, and returns that object. If `type` isn't OBJ_ANYTYPE the object has to be of that type.
  * Returns NULL if any of that isn't so. The caller must KeDerefObject() the result when done.
  *
  * This is the first thing every system call that takes a handle does, and the result is the object itself (a
@@ -115,8 +140,12 @@ void* KeValidateUserObjectAndAtomicallyRef(void* handle, int type);
 
 /*
  * The same, but for the handle itself rather than the object under it, for the few calls that work on that:
- * Ref() and Deref(). It checks that this is a handle and nothing more, so it can still succeed on one that has
- * been closed (and they then report EGONE). Takes a kernel reference on the wrapper, to be given back with
+ * Ref() and Deref(). It checks that this is a handle of the process and nothing more, so it can still succeed
+ * on one that is in the middle of being closed (and they then report EGONE). A handle that has been closed is out
+ * of the process by then, and isn't valid. Takes a kernel reference on the wrapper, to be given back with
  * KeDerefObject().
+ *
+ * A thread with no process (a kernel thread) isn't held to any of this: it is trusted to pass a real handle, which
+ * is all that has ever been checked of it.
  */
 struct user_obj_ref* KeValidateUserRefAndAtomicallyRef(void* handle);

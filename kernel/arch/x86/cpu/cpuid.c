@@ -34,7 +34,7 @@ pageable void x86Cpuid(uint32_t leaf, uint32_t* a, uint32_t* b, uint32_t* c, uin
 pageable bool x86HasCpuid(void) {
     uint32_t before, after;
     __asm__ volatile (
-        "pushfl\n\t"                    /* to put back at the end */
+        "pushfl\n\t"                    // to put back at the end
         "pushfl\n\t"
         "popl %0\n\t"
         "movl %0, %1\n\t"

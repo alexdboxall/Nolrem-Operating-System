@@ -2,6 +2,7 @@
 #include <bootloader.h>
 #include <common.h>
 #include <obj.h>
+#include <process.h>
 #include <log.h>
 #include <panic.h>
 #include <heap.h>
@@ -130,6 +131,7 @@ export no_ssp _Noreturn pageable void KeInitKernel(struct kernel_boot_info* boot
     KeInitFile();
     KeInitFilesystemTable();
     KeInitUserRefType();
+    KeInitProcess();
     KeInitSyscalls();
     KeInitVfs();
     KeInitDiskCache();

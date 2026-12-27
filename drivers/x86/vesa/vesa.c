@@ -1,6 +1,7 @@
 #include "vesa.h"
 #include <arch.h>
 #include <vmm.h>
+#include <driver_includeonce.h>
 
 /*
  * VESA.SYS: a graphics driver for a linear framebuffer in a direct colour mode (15, 16, 24 or 32 bits a pixel), at

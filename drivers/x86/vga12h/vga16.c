@@ -1,4 +1,5 @@
 #include "vga16.h"
+#include <driver_includeonce.h>
 
 static inline uint8_t VGAClipByteMask(int byteX, int clipX0, int clipX1) {
     uint8_t mask = 0;

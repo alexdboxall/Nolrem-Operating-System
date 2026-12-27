@@ -3,7 +3,10 @@
 #include <common.h>
 #include <string.h>
 #include <heapex.h>
+#include <spinlock.h>
 #include "uprocess.h"
+#include "format.h"
+#include "internal.h"
 #include <_WINMGR/winmgr_internal.h>
 
 /* Kernel export. */
@@ -50,10 +53,14 @@ export indirect void InitUserEnvironment(void) {
     upb.app->modifier_state = 0;        /* probably TODO: get system's caps/numlk etc. state?*/
     memset(upb.app->keystate, 0, sizeof(upb.app->keystate));
 
-    /*
-    struct locale* locale;
-    struct spinlock lock;
-    */
+    upb.locale = AllocHeapEx(&user_heap, sizeof(struct locale), 0);
+    if (upb.locale == NULL) {
+        UserInitFailed(ENOMEM);
+    }
+    /* TODO: this is the 'fallback' locale, or if the user sets en_AU */
+    LoadAustralianLocale(upb.locale);
+
+    InitSpinlock(&upb.lock);
 
     int user_res = UserMain();
     (void) user_res;

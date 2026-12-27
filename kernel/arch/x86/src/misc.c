@@ -1,5 +1,11 @@
 
-void ArchIndicateSpinLoop(void) {
+#include <common.h>
+
+export userexec void ArchUserIndicateSpinLoop(void) {
+    asm volatile("pause");
+}
+
+export void ArchIndicateSpinLoop(void) {
     asm volatile("pause");
 }
 

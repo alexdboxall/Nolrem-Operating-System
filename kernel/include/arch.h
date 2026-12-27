@@ -1,7 +1,7 @@
 #pragma once
 
-#include <machine/config.h>
-#include <common.h>
+#include <stddef.h>
+
 
 /*
  * The architecture interface.
@@ -17,9 +17,25 @@
  * in its source file. Code outside arch/ must not call those.
  */
 
+/* ---- System calls ------------------------------------------------ */
+
+/* THE FOLLOWING NEED TO BE DECLARED IN MACHINE/CONFIG.H, ideally STATIC INLINE */
+#if 0
+size_t SystemCall(int call, size_t arg1, size_t arg2, size_t arg3, size_t arg4);
+size_t SystemCall1(size_t arg1);
+size_t SystemCall2(size_t arg1, size_t arg2);
+size_t SystemCall3(size_t arg1, size_t arg2, size_t arg3);
+size_t SystemCall4(size_t arg1, size_t arg2, size_t arg3, size_t arg4);
+#endif
+#include <machine/config.h>
+
+#include <common.h>
+
+
 /* ---- Startup, CPU and idling ------------------------------------------------ */
 
-void ArchIndicateSpinLoop(void);
+void ArchUserIndicateSpinLoop(void);    /* must be exported */
+void ArchIndicateSpinLoop(void);        /* must be exported */
 void ArchIdle(void);
 
 void ArchInit(void);    // very early on

@@ -8,6 +8,7 @@
 #include <vmm.h>
 #include <log.h>
 #include <panic.h>
+#include <driver_includeonce.h>
 
 /*
  * ClipDraw doesn't know how to drive any particular graphics hardware: that is what a graphics driver is, and it

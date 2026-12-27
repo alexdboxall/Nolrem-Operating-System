@@ -6,7 +6,7 @@
 
 export uintptr_t __stack_chk_guard = 0x46e9fb00;
 
-_Noreturn export void __stack_chk_fail(void) {
+export no_ssp _Noreturn void __stack_chk_fail(void) {
     KePanic(PANIC_STACK_SMASH_PROTECTOR);
 }
 

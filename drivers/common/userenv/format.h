@@ -17,7 +17,7 @@ struct locale {
     /* ---- monetary (%$) ---------------------------------------------- */
     char currency_symbol[16];    /* "$" */
     char int_curr_symbol[16];    /* "AUD " = ISO code + separator char */
-    char currency_space[16];    /* "AUD " = ISO code + separator char */
+    char currency_space[16];    /* between symbol and number when *_sep_by_space is 1 or 2; "" means " " */
     char mon_decimal_point[8];  /* "." */
     char mon_thousands_sep[8];  /* "," */
     char mon_grouping[32];       /* as grouping */
@@ -39,7 +39,7 @@ struct locale {
     char d_fmt[64];              /* %x */
     char t_fmt[64];              /* %X */
     char t_fmt_ampm[64];         /* %r */
-};
+} __attribute__((packed));
 
 
 int FormatStringGeneric(

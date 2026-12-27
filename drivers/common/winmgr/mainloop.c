@@ -22,6 +22,7 @@
 #include <reclaim.h>
 #include <_WINMGR/winmgr_internal.h>
 #include <CLIPDRAW/font/font_structures.h>
+#include <driver_includeonce.h>
 
 bool wm_mainloop_started = false;
 

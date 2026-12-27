@@ -1,5 +1,8 @@
 #pragma once
 
+// For the system call wrappers
+#include <arch.h>
+
 #include <stddef.h>
 #include <stdint.h>
 #include <errno.h>
@@ -92,13 +95,6 @@ WM_SYSCALLS(SYSCALL_PROTOTYPE)
 #define SYSCALL_U64_LO(v)       ((size_t) (uint32_t) (v))
 #define SYSCALL_U64_HI(v)       ((size_t) (uint32_t) ((uint64_t) (v) >> 32))
 #define SYSCALL_U64(lo, hi)     (((uint64_t) (uint32_t) (hi) << 32) | (uint32_t) (lo))
-
-// User side - requests it
-size_t SystemCall(int call, size_t arg1, size_t arg2, size_t arg3, size_t arg4);
-size_t SystemCall1(size_t arg1);
-size_t SystemCall2(size_t arg1, size_t arg2);
-size_t SystemCall3(size_t arg1, size_t arg2, size_t arg3);
-size_t SystemCall4(size_t arg1, size_t arg2, size_t arg3, size_t arg4);
 
 // Kernel side - handles it
 typedef size_t (*ke_syscall_handler_t)(size_t, size_t, size_t, size_t);

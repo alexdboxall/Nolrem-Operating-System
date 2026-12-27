@@ -44,7 +44,7 @@ static inline char* strcpy(char* restrict dst, const char* restrict src)
 	return ret;
 }
 
-static inline size_t strlen(const char* str)
+static inline size_t _strlen(const char* str)
 {
 	size_t len = 0;
 	while (str[len]) {
@@ -52,3 +52,16 @@ static inline size_t strlen(const char* str)
 	}
 	return len;
 }
+
+static inline int strcmp(const char* s1, const char* s2)
+{
+	while ((*s1) && (*s1 == *s2)) {
+		++s1;
+		++s2;
+	}
+
+	return (*(uint8_t*) s1 - *(uint8_t*) s2);
+}
+
+#define strlen(s) (__builtin_constant_p(s) ? __builtin_strlen(s) : _strlen(s))
+

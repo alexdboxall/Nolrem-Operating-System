@@ -6,6 +6,7 @@
 #include <vmm.h>
 #include <errno.h>
 #include <module.h>
+#include <driver_includeonce.h>
 
 /*
  * Starting ACPICA up, in the order that it wants (this is the order in its documentation, and in what Linux does):

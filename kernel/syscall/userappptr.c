@@ -8,6 +8,10 @@
 #define TYPE_REF    0
 #define TYPE_DEREF  1
 
+/* 
+ * On read, returns 0 if fail (not yet set), otherwise the address.
+ * On write, returns 0 if fail (already set), otherwise the PID.
+ */
 indirect pageable size_t SysUserAppPtr(size_t ptr, size_t, size_t, size_t) {
     struct process* prcs = KeGetCurrentProcessAndRef();
     size_t retv = 0;
@@ -24,10 +28,10 @@ indirect pageable size_t SysUserAppPtr(size_t ptr, size_t, size_t, size_t) {
         /* Write. */
         if (prcs->user_ptr == NULL) {
             prcs->user_ptr = (void*) ptr;
-            retv = 0;
+            retv = prcs->process_id;
         } else {
             KeSetLastUserError(EALREADY);
-            retv = EALREADY;
+            retv = 0;
         }
     }
 

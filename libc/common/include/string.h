@@ -5,16 +5,8 @@
  */
 
 #include <stddef.h>
-
-#ifdef COMPILE_KERNEL
-#include <common.h>
+#include <stdint.h>
 #include <cmn_string_header.h>
-#define EXPORT_
-#else
-#define EXPORT_
-void* memcpy(void* restrict dst, const void* restrict src, size_t n);
-void* memset(void* addr, int c, size_t n);
-#endif
 
 #ifndef NULL
 #define NULL ((void*) 0)

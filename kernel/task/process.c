@@ -11,6 +11,9 @@
 #include <log.h>
 #include <assert.h>
 
+/* 0 is reserved */
+_Atomic int next_pid = 1;
+
 export struct process* KeCreateProcess() {
     struct process* prcs = AllocHeap(sizeof(struct process));
     if (prcs == NULL) {
@@ -19,6 +22,7 @@ export struct process* KeCreateProcess() {
     KeInitObject(prcs, OBJ_PROCESS);
     KeInitSpinlock(&prcs->handle_lock);
     prcs->handles = NULL;
+    prcs->process_id = next_pid++;  /* _Atomic */
     prcs->handle_count = 0;
     prcs->handles_closed = false;
     prcs->user_ptr = NULL;

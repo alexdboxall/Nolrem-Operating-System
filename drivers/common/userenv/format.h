@@ -52,9 +52,6 @@ int FormatStringGeneric(
     va_list ap
 );
 
-uint64_t UInt64Div10(uint64_t n, int* rem);
-
-ssize_t FormatInt(char* out, size_t max, uint64_t v, int base);
 ssize_t FormatIntLocale(const struct locale* loc, char* out, size_t max, uint64_t v, int base, bool negative, bool group);
  
 #define CURRENCY_ALIGN_LEFT     0

@@ -9,8 +9,10 @@
 #define TIMEOUT_INFINITE (-1LL)
 #define TIMEOUT_INSTANT  (0)
 
-#ifdef COMPILE_KERNEL
+#ifndef COMPILE_BOOTLOADER
 #include <sys/types.h>
+uint64_t UInt64Div10(uint64_t n, int* rem);
+ssize_t FormatInt(char* out, size_t max, uint64_t v, int base);
 #endif
 
 #define MS_TO_NS(ms) ((ms) * 1000ULL * 1000ULL)
@@ -83,7 +85,6 @@ void KeInitStackSmashProtector();
 
 #define AddVoidPtr(p, o) ((void*)(((uint8_t*)(p))+(o)))
 #define SubVoidPtr(p, o) ((void*)(((uint8_t*)(p))-(o)))
-
 
 #ifdef COMPILE_KERNEL
 

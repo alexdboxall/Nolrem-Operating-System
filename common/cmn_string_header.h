@@ -6,7 +6,6 @@
 #ifdef USE_BUILTIN_MEMCPY
 #define memcpy(dst, src, n) __builtin_memcpy(dst, src, n)
 #else
-//void* memcpy(void* restrict dst, const void* restrict src, size_t n);
 static inline void* memcpy(void* restrict dst, const void* restrict src, size_t n)
 {
 	uint8_t* a = (uint8_t*) dst;
@@ -23,7 +22,6 @@ static inline void* memcpy(void* restrict dst, const void* restrict src, size_t 
 #ifdef USE_BUILTIN_MEMSET
 #define memset(dst, c, n) __builtin_memset(dst, c, n)
 #else
-//void* memset(void* addr, int c, size_t n);
 __attribute__((always_inline)) static inline void* memset(void* addr, int c, size_t n)
 {
 	uint8_t* ptr = (uint8_t*) addr;
@@ -34,3 +32,23 @@ __attribute__((always_inline)) static inline void* memset(void* addr, int c, siz
 	return addr;
 }
 #endif
+
+static inline char* strcpy(char* restrict dst, const char* restrict src)
+{
+	char* ret = dst;
+
+	while ((*dst++ = *src++)) {
+		;
+	}
+
+	return ret;
+}
+
+static inline size_t strlen(const char* str)
+{
+	size_t len = 0;
+	while (str[len]) {
+		++len;
+	}
+	return len;
+}

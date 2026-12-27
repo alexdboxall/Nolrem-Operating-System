@@ -63,23 +63,3 @@ CMN_STRING_ATTR int strcmp(const char* s1, const char* s2)
 
 	return (*(uint8_t*) s1 - *(uint8_t*) s2);
 }
-
-CMN_STRING_ATTR char* strcpy(char* restrict dst, const char* restrict src)
-{
-	char* ret = dst;
-
-	while ((*dst++ = *src++)) {
-		;
-	}
-
-	return ret;
-}
-
-CMN_STRING_ATTR size_t strlen(const char* str)
-{
-	size_t len = 0;
-	while (str[len]) {
-		++len;
-	}
-	return len;
-}

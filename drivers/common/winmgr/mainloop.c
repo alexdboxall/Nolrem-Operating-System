@@ -21,7 +21,6 @@
 #include <stdatomic.h>
 #include <reclaim.h>
 #include <_WINMGR/winmgr_internal.h>
-#include <_USERENV/format.h>
 #include <CLIPDRAW/font/font_structures.h>
 
 bool wm_mainloop_started = false;

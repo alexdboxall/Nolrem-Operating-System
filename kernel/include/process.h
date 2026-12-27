@@ -18,6 +18,8 @@ struct process {
     size_t handle_count;
     bool handles_closed;        /* set once, by KeCloseProcessHandles() */
 
+    int process_id;
+    
     /* 
      * A system call is used to set, and retrieve this pointer from usermode.
      * The kernel doesn't use it for anything.

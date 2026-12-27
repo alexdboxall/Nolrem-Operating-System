@@ -27,11 +27,18 @@ OUTPUT_FORMAT("elf32-i386")
  * object has for code that isn't position independent, which is what a driver is (it is relocated as it is loaded,
  * so the link is made with '-z notext').
  */
-/* 0x100000 is PF_PAGEABLE. Flags: 1 = X, 2 = W, 4 = R. */
+/*
+ * 0x100000 is PF_PAGEABLE, 0x200000 is PF_USEREXEC. Flags: 1 = X, 2 = W, 4 = R.
+ *
+ * What usermode may run (pageableuserexec, pageableuserrodata) is a segment of its own, as it is mapped a second time, into
+ * every user address space that uses the driver (see 'Usermode' in module.h). The driver's own mapping of it is the kernel's
+ * (not a user page: a CPU with SMEP won't let the kernel run from one), so it can't be in the pages of anything else.
+ */
 PHDRS
 {
 	locked		PT_LOAD FLAGS(5);
 	pageable	PT_LOAD FLAGS(0x100005);
+	userexec	PT_LOAD FLAGS(0x300005);
 	data		PT_LOAD FLAGS(6);
 	dynamic		PT_DYNAMIC FLAGS(6);
 }
@@ -57,15 +64,20 @@ SECTIONS
 	{
 		*(.pageable)
 		*(.pageablerodata .pageablerodata.*)
-		/* Code that usermode runs (pageableuserexec). In a module it is kernel-only memory like the rest. */
-		*(.pageablekuser)
-		*(.pageablekuserrodata)
 	} :pageable
 
 	.gnu.hash	: { *(.gnu.hash) } :pageable
 	.dynsym		: { *(.dynsym) } :pageable
 	.dynstr		: { *(.dynstr) } :pageable
 	.rel.dyn	: { *(.rel.dyn) } :pageable
+
+	/* Code that usermode runs (pageableuserexec), and what it reads (pageableuserrodata): pages of their own, at the end of
+	   the part that is not written to. (It is after the tables for the loader, as a segment has to be all in one piece.) */
+	.userexec BLOCK(4096) : ALIGN(4096)
+	{
+		*(.pageablekuser)
+		*(.pageablekuserrodata)
+	} :userexec
 
 	.dynamic BLOCK(4096) : ALIGN(4096)
 	{

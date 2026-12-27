@@ -15,6 +15,23 @@ typedef struct x86_regs* irqcontext_t;
 #define ARCH_USER_AREA_BASE         0x08000000
 #define ARCH_USER_AREA_LIMIT        0xC0000000
 
+/*
+ * A program (as opposed to a library) is linked to run at ARCH_USER_APP_BASE and is always loaded there, so it is below
+ * the part of the address space that the allocator hands out (ARCH_USER_AREA_BASE up), and it can have everything up to there.
+ */
+#define ARCH_USER_APP_BASE          0x00400000
+#define ARCH_USER_APP_LIMIT         ARCH_USER_AREA_BASE
+
+/*
+ * The end of every user address space is where usermode sees the 'userexec' pages of the kernel and of the drivers
+ * (see KeOpenModule()). The kernel's own mapping of those pages is not a user one (a CPU with SMEP faults if the kernel
+ * runs code from a page that is), so every user address space has a mapping of the same frames of its own, and they are
+ * at the same place in all of them: so what a library has resolved its imports to is true for every process that uses
+ * it. The allocator for user address spaces stops where this starts.
+ */
+#define ARCH_USER_KALIAS_BASE       0xBF000000
+#define ARCH_USER_KALIAS_LIMIT      ARCH_USER_AREA_LIMIT
+
 #define ARCH_KRNL_MAPPING_BASE      0xC0000000
 
 /*

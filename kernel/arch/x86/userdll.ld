@@ -1,10 +1,17 @@
 OUTPUT_FORMAT("elf32-i386")
 
+/*
+ * Libraries for usermode (and, with userapp.ld, programs): linked as shared objects from address 0, and relocated by the
+ * kernel as their pages are read in, like a driver (see driver.ld, and 'Usermode' in module.h for how they differ).
+ *
+ * 0x100000 is PF_PAGEABLE and 0x400000 is PF_USERIMAGE (which is what makes a module one that is for usermode; it is on
+ * every segment). Flags: 1 = X, 2 = W, 4 = R. The code can be run and not written, and what is read is not run.
+ */
 PHDRS
 {
-	executable	PT_LOAD FLAGS(0x100004);
-	pageable	PT_LOAD FLAGS(0x100005);
-	data		PT_LOAD FLAGS(6);
+	executable	PT_LOAD FLAGS(0x500005);
+	pageable	PT_LOAD FLAGS(0x500004);
+	data		PT_LOAD FLAGS(0x400006);
 	dynamic		PT_DYNAMIC FLAGS(6);
 }
 

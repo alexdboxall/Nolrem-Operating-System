@@ -147,7 +147,7 @@ bootloader:
 cstdlib:
 #	$(MAKE) -C $(LIBC_MAKEFILE_DIR)
 
-applications: #app_header app_all
+applications: app_header app_all
 drivers: driver_header driver_all driver_patch driver_compress
 osrelease: DRIVER_CPPDEFINES = -DNDEBUG
 osrelease: common_header release_compile bootloader cstdlib drivers applications common_footer

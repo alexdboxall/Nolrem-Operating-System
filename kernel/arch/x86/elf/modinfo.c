@@ -94,7 +94,9 @@ static int x86ReadSegments(size_t mem, size_t size, struct module_segment** out_
         segs[at].flags = ((ph->p_flags & PF_R) ? MODSEG_READ : 0)
                        | ((ph->p_flags & PF_W) ? MODSEG_WRITE : 0)
                        | ((ph->p_flags & PF_X) ? MODSEG_EXEC : 0)
-                       | ((ph->p_flags & PF_PAGEABLE) ? MODSEG_PAGEABLE : 0);
+                       | ((ph->p_flags & PF_PAGEABLE) ? MODSEG_PAGEABLE : 0)
+                       | ((ph->p_flags & PF_USEREXEC) ? MODSEG_USEREXEC : 0)
+                       | ((ph->p_flags & PF_USERIMAGE) ? MODSEG_USERIMAGE : 0);
     }
 
     for (int i = 1; i < count; ++i) {
@@ -405,6 +407,31 @@ static int x86ReadModuleInfoFromMapping(size_t mem, size_t size, struct module* 
         return res;
     }
 
+    /*
+     * What the image is for. A module made for usermode has every segment marked so (a driver has none), and a program is a
+     * module that is linked to be above ARCH_USER_APP_BASE, so it is where it is and not relocated. It has to be somewhere
+     * that is its to have, and it is the only kind that can be above 0 (the rest are linked from 0 and put where they fit).
+     */
+    bool user_image = true;
+    for (int i = 0; i < num_segs; ++i) {
+        if (!(segs[i].flags & MODSEG_USERIMAGE)) {
+            user_image = false;
+        }
+    }
+    for (int i = 0; i < num_segs; ++i) {
+        /* What usermode runs from a driver is code (not something that can be written to), and a module of usermode has none. */
+        if ((segs[i].flags & MODSEG_USEREXEC) && (user_image || (segs[i].flags & MODSEG_WRITE))) {
+            FreeHeap(segs);
+            return ENOEXEC;
+        }
+    }
+    size_t image_start = segs[0].vaddr & ~((size_t) PAGE_SIZE - 1);
+    bool fixed = image_start != 0;
+    if (fixed && (!user_image || image_start < ARCH_USER_APP_BASE || image_size > ARCH_USER_APP_LIMIT)) {
+        FreeHeap(segs);
+        return ENOEXEC;
+    }
+
     struct module_deps* deps;
     int num_deps;
     char* name;
@@ -433,6 +460,10 @@ static int x86ReadModuleInfoFromMapping(size_t mem, size_t size, struct module* 
     mod->segments = segs;
     mod->num_segments = num_segs;
     mod->image_size = image_size;
+    mod->image_start = image_start;
+    mod->fixed = fixed;
+    mod->user_image = user_image;
+    mod->entry = elf_header->e_entry;
     mod->dependencies = deps;
     mod->num_dependencies = num_deps;
     mod->module_name = name;

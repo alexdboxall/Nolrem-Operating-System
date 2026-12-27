@@ -49,6 +49,10 @@ void ArchInit3(void);   // in its own thread, once clipdraw and winmgr loaded
 //      #define ARCH_KRNL_VIRT_RANGE_BYTES
 //      #define ARCH_USER_AREA_BASE
 //      #define ARCH_USER_AREA_LIMIT
+//      #define ARCH_USER_APP_BASE
+//      #define ARCH_USER_APP_LIMIT
+//      #define ARCH_USER_KALIAS_BASE
+//      #define ARCH_USER_KALIAS_LIMIT
 //      #define ARCH_KRNL_MAPPING_BASE
 //      #define ARCH_KRNL_BOOT_MAPPED_BYTES
 //      #define ARCH_KRNL_FRAME_TABLE_LIMIT

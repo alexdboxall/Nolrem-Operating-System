@@ -164,6 +164,8 @@ void KeRelocBuilderAbort(struct module_reloc_builder* b);
 #define MODSEG_EXEC     4
 #define MODSEG_PAGEABLE 8       /* may be paged out. Without it, a segment in the kernel's address space is read in and
                                    pinned when the module is opened (so it can be used where a page fault can't be served) */
+#define MODSEG_USEREXEC 16      /* of a kernel module: what usermode may run (see 'Usermode' below) */
+#define MODSEG_USERIMAGE 32     /* the module is made for usermode */
 
 struct module_segment {
     size_t vaddr;
@@ -192,7 +194,11 @@ struct module {
     int num_segments;
     struct module_segment* segments;        // sorted by `vaddr`
 
-    size_t image_size;          // the address space an instance takes up, whole pages
+    size_t image_size;          // the address space an instance takes up, whole pages (from 0, so for a `fixed` one that is up to its end)
+    size_t image_start;         // where the first page of the image is: 0, except for a `fixed` module
+    size_t entry;               // where it starts, as linked (add `reloc_base`)
+    bool fixed;                 // a program: linked to be at `image_start`, and always loaded there (so its `reloc_base` is 0)
+    bool user_image;            // made for usermode (a program or a library). It can only be opened in a user address space.
     struct file* file;          // what the pages of an instance are loaded (and relocated) from
     struct cpz_image* cpz;      // if that is CPZ compressed (see cpz.h): the image of it, and every file offset in
                                 // `segments` is in the decompressed image. NULL for a plain file. Held for the module's life.
@@ -218,10 +224,31 @@ struct module_instance_use {
     struct module_instance_use* next;
 };
 
+/*
+ * Where usermode sees the 'userexec' pages of an instance that is in the kernel's address space (the kernel, or a driver).
+ * See 'Usermode' above KeOpenModule().
+ */
+#define MODULE_MAX_ALIASES  2
+
+struct module_alias {
+    size_t kernel_addr;                     // where the pages are in the kernel's address space
+    size_t pages;
+    size_t user_addr;                       // and where every user address space that uses the instance has them
+    struct page_origin** origins;           // of the frames that are the same ones
+    bool owns_origins;                      // (as opposed to the instance's own, for a segment of it)
+};
+
 struct module_instance {
     struct obj_header hdr;
     struct module* mod;                     // holds a reference
     size_t reloc_base;
+    bool user;                              // is in user address spaces, as opposed to the kernel's: its imports are what
+                                            // usermode can see (the aliases of the instances that are in the kernel's)
+    bool aliases_ready;                     // `aliases` is set (set once, with all of it written first)
+    int num_aliases;
+    struct module_alias aliases[MODULE_MAX_ALIASES];
+    size_t alias_base;                      // all of them are in this range of the user alias area
+    size_t alias_bytes;
     struct module_instance** open_deps;     // `mod->num_dependencies` of them, each a reference
     size_t* fixup_values;                   // S for each of `mod->fixups`, worked out when the instance is made
     struct page_origin*** seg_origins;      // for each segment, the pages of it that are the same in every
@@ -233,6 +260,29 @@ struct module_instance {
     struct module_instance* next_instance;  // the others of the same module
     struct module_instance_use* uses;
 };
+
+/*
+ * Usermode.
+ *
+ * A module is either made for the kernel (a driver) or for usermode (a program or a library, see PF_USERIMAGE in
+ * elf.h), and only opens in the address spaces of its own kind.
+ *
+ *  - A library is relocated like a driver is, to one address that is picked at random the first time it is used, and it is
+ *    shared by every address space that has that address free (a different instance, at another address, if one hasn't).
+ *    Its code and read only data are the same frames in all of them, and relocated once. The rest (the data and the bss)
+ *    is each address space's own.
+ *  - A program is linked for ARCH_USER_APP_BASE and goes there, whatever else is in the address space.
+ *    (There are no relocations to do for where it is, but it has the ones for what it imports, like anything else.)
+ *  - What a program or a library can import from the kernel or from a driver is only what they have marked 'userexec'
+ *    (so it is code that is made to run in usermode). The kernel's mapping of those pages is not for usermode (SMEP would
+ *    stop the kernel using them if it were), so each user address space has a mapping of its own of the same frames, and
+ *    the import is the address in that: the same one in every address space (ARCH_USER_KALIAS_BASE and up). Anything
+ *    else of the kernel's, even if it is exported, is not found by usermode.
+ *    A driver is a single instance (so its data is, too), which is in the kernel's address space; the instance that a
+ *    user address space gets of a driver is that one, with that part of it mapped.
+ *  - A dependency (the NEEDS of a module) that isn't loaded yet is looked for in drv0:/SYSTEM/ by its name
+ *    (NAME.SYS) when it is for usermode.
+ */
 
 /*
  * Opens the module in the file `path`, and gives back an instance of it in `vas` (the kernel's, for a driver). The
@@ -254,6 +304,16 @@ int KeOpenModuleByName(struct vas* vas, const char* name, int ver_mode, uint16_t
 
 /* Undoes KeOpenModule()/KeOpenModuleByName(): gives back the address space and the reference. */
 void KeCloseModule(struct vas* vas, struct module_instance* inst);
+
+/*
+ * Loads the program in `path` into the user address space `vas` (at ARCH_USER_APP_BASE), along with the libraries it needs,
+ * and gives where it starts in `*entry`. Give it back with KeCloseModule(). ENOEXEC if the file is a library or a driver.
+ * Doesn't start anything: that is up to whoever makes the process.
+ */
+int KeLoadUserProgram(struct vas* vas, const char* path, struct module_instance** out, size_t* entry);
+
+/* Where a module's own start is (its entry point, for a program), in the address space it is in. */
+size_t KeGetModuleEntry(struct module_instance* inst);
 
 /*
  * For a kernel resident module (one that was opened with KeLoadResidentModule(), and has not been closed) to say that

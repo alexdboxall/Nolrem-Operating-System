@@ -187,7 +187,7 @@ export pageable struct vas* KeCreateVas(void) {
     int res = ENOMEM;
     if (vas->lock != NULL && vas->va != NULL && vas->mappings != NULL) {
         /* The size, not the end address. */
-        res = KeInitVirtArena(vas->va, ARCH_USER_AREA_BASE, ARCH_USER_AREA_LIMIT - ARCH_USER_AREA_BASE);
+        res = KeInitVirtArena(vas->va, ARCH_USER_AREA_BASE, ARCH_USER_KALIAS_BASE - ARCH_USER_AREA_BASE);
     }
 
     if (res != 0) {
@@ -254,7 +254,15 @@ static struct page_origin* KeCreatePageOrigin(struct file* file, size_t file_off
 
 static int KeKernelPageReload(size_t frame, struct virt_loader* vr, struct page_origin* po);
 
-static void KeMarkKernelPageDiscardable(size_t existing_virt, size_t existing_phys, bool allow_user, struct file* file, size_t file_offset) {
+/*
+ * The origins of the pageable pages of the kernel that usermode runs (what is between __start_pageablekuser and
+ * __end_pageablekuser), for KeCreateKernelAliasOrigins(). NULL for one that wasn't made discardable.
+ */
+static struct page_origin** kuser_origins;
+static size_t kuser_origins_virt;
+static size_t kuser_origins_count;
+
+static struct page_origin* KeMarkKernelPageDiscardable(size_t existing_virt, size_t existing_phys, bool allow_user, struct file* file, size_t file_offset) {
     struct virt_page* vp = KeAllocVmmHeap(sizeof(struct virt_page));
     if (vp == NULL) {
         KePanic(PANIC_OUT_OF_MEMORY);       /* boot time: no way to carry on without it */
@@ -265,7 +273,12 @@ static void KeMarkKernelPageDiscardable(size_t existing_virt, size_t existing_ph
     vp->virt = existing_virt;
     vp->executable = 1;
     vp->write = false;
-    vp->user = allow_user;
+    /*
+     * Never a user page, whatever the page is for: with SMEP, the kernel can't run code from one. What usermode runs is
+     * mapped for it separately, in every user address space (`allow_user` is that: see KeCreateKernelAliasOrigins()).
+     */
+    (void) allow_user;
+    vp->user = false;
     vp->accessed = 0;
     vp->busy = 0;
     vp->dirty = 0;
@@ -323,6 +336,7 @@ static void KeMarkKernelPageDiscardable(size_t existing_virt, size_t existing_ph
     vp->dirty = 0;
     vp->accessed = 0;
     KeLogPrintf("Done.\n");
+    return pp->origin;
 }
 
 #define KERNEL_EXECUTABLE_PATH      "drv0:/SYSTEM/KERNEL.EXE"
@@ -355,6 +369,15 @@ static pageable void KeMakeKernelRangeDiscardable(struct file* kernel_file, size
         return;
     }
     size_t pages = end_page - first_page;
+    if (allow_user) {
+        /* Zeroed, as a page that isn't made discardable is left as NULL. */
+        kuser_origins = KeAllocPermanentHeap(pages * sizeof(struct page_origin*));
+        if (kuser_origins != NULL) {
+            memset(kuser_origins, 0, pages * sizeof(struct page_origin*));
+            kuser_origins_virt = first_page * PAGE_SIZE;
+            kuser_origins_count = pages;
+        }
+    }
     size_t file_offset;
     int res = ArchLocateInExecutable(kernel_file, first_page * PAGE_SIZE, pages * PAGE_SIZE, &file_offset);
     if (res != 0) {
@@ -387,8 +410,12 @@ static pageable void KeMakeKernelRangeDiscardable(struct file* kernel_file, size
                             page * PAGE_SIZE, KERNEL_EXECUTABLE_PATH);
                 continue;
             }
-            KeMarkKernelPageDiscardable(page * PAGE_SIZE, page * PAGE_SIZE - ARCH_KRNL_MAPPING_BASE, allow_user, 
-                                        kernel_file, file_offset + (done + i) * PAGE_SIZE);
+            struct page_origin* origin = KeMarkKernelPageDiscardable(page * PAGE_SIZE, page * PAGE_SIZE - ARCH_KRNL_MAPPING_BASE,
+                                                                     allow_user, kernel_file, file_offset + (done + i) * PAGE_SIZE);
+            if (allow_user && kuser_origins != NULL) {
+                KeRefObject(origin);                /* kept for good (it is for the pages of the kernel) */
+                kuser_origins[page - first_page] = origin;
+            }
             ++made;
         }
     }
@@ -651,6 +678,52 @@ export void KeUnmapMemoryAt(struct vas* vas, size_t virt, size_t bytes) {
     for (size_t i = 0; i < pages; ++i) {
         KeReleaseVirtPage(vas, virt + i * PAGE_SIZE);
     }
+}
+
+export bool KeIsVirtRangeUnmapped(struct vas* vas, size_t virt, size_t bytes) {
+    bool free = true;
+    KeLockVas(vas);
+    for (size_t at = virt; free && at < virt + bytes; at += PAGE_SIZE) {
+        struct virt_page** slot = KeGetVirtualPageSlot(vas, at, false);
+        free = slot == NULL || *slot == NULL;
+    }
+    KeUnlockVas(vas);
+    return free;
+}
+
+/*
+ * A page of the kernel that usermode may run is in one of two places. One that is pageable (pageableuserexec) is made
+ * discardable at boot, and has the origin that does that, which is what a user mapping has to use to be the same
+ * frame, and to follow it when it goes and comes back. The rest are always there, and are mapped as they are, as a fixed
+ * page (which the VMM never takes away, as it doesn't own the frame).
+ */
+export struct page_origin** KeCreateKernelAliasOrigins(size_t kvirt, size_t pages) {
+    if (pages == 0 || (kvirt & (PAGE_SIZE - 1)) != 0 || kvirt < ARCH_KRNL_MAPPING_BASE) {
+        return NULL;
+    }
+    struct page_origin** origins = AllocHeap(pages * sizeof(struct page_origin*));
+    if (origins == NULL) {
+        return NULL;
+    }
+    for (size_t i = 0; i < pages; ++i) {
+        size_t kva = kvirt + i * PAGE_SIZE;
+        struct page_origin* po = NULL;
+        if (kuser_origins != NULL && kva >= kuser_origins_virt && kva < kuser_origins_virt + kuser_origins_count * PAGE_SIZE) {
+            po = kuser_origins[(kva - kuser_origins_virt) / PAGE_SIZE];
+            if (po != NULL) {
+                KeRefObject(po);
+            }
+        }
+        if (po == NULL) {
+            po = KeCreatePageOrigin(NULL, 0, NULL, kva - ARCH_KRNL_MAPPING_BASE, true);
+        }
+        if (po == NULL) {
+            KeFreeFileOrigins(origins, i);
+            return NULL;
+        }
+        origins[i] = po;
+    }
+    return origins;
 }
 
 static void KeSynchroniseVirt(struct virt_page* vp) {

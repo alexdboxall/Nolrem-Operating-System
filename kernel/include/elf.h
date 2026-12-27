@@ -200,3 +200,9 @@ struct Elf32_Dyn
 
 /* OS specific (PF_MASKOS is 0x0FF00000): a module segment that is allowed to be paged out. See driver.ld. */
 #define PF_PAGEABLE	0x00100000
+
+/* OS specific: a segment of a kernel module (a driver) that usermode may run: the 'userexec' code. See driver.ld. */
+#define PF_USEREXEC	0x00200000
+
+/* OS specific: a segment of a module that is made for usermode (a program or a library), rather than for the kernel. See userdll.ld. */
+#define PF_USERIMAGE	0x00400000

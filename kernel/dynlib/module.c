@@ -55,6 +55,9 @@
 static struct module* module_list_head;
 static struct spinlock modlock;
 
+/* Where the aliases of the kernel's 'userexec' pages are in every user address space (see 'Usermode' in module.h). */
+static struct virt_arena user_alias_arena;
+
 /* The pages of the image that a segment is in: from this one (an offset from the start of the module), for this many. */
 static size_t KeSegmentFirstPage(const struct module_segment* seg) {
     return seg->vaddr & ~((size_t) PAGE_SIZE - 1);
@@ -129,6 +132,14 @@ indirect static void KeCleanupModuleInstance(void* _inst) {
     if (inst->fixup_values != NULL) {
         FreeHeap(inst->fixup_values);
     }
+    for (int i = 0; i < inst->num_aliases; ++i) {
+        if (inst->aliases[i].owns_origins) {
+            KeFreeFileOrigins(inst->aliases[i].origins, inst->aliases[i].pages);
+        }
+    }
+    if (inst->alias_bytes != 0) {
+        KeFreeVirtEx(&user_alias_arena, inst->alias_base, inst->alias_bytes);
+    }
     KeDerefObject(inst->mod);
     FreeHeap(inst);
 }
@@ -138,6 +149,9 @@ pageable void KeInitModule(void) {
     KeRegisterObjectType(OBJ_MODULE_INSTANCE, KeCleanupModuleInstance);
     KeInitSpinlock(&modlock);
     KeInitModuleSymbolAtoms();
+    if (KeInitVirtArena(&user_alias_arena, ARCH_USER_KALIAS_BASE, ARCH_USER_KALIAS_LIMIT - ARCH_USER_KALIAS_BASE) != 0) {
+        KePanic(PANIC_OUT_OF_MEMORY);       /* boot time: a user address space can't be used without it */
+    }
 }
 
 /* ---- Symbols ----------------------------------------------------------------- */
@@ -174,6 +188,164 @@ static struct module_sym_entry* KeFindModuleSymbol(struct module* mod, modsymato
     return NULL;
 }
 
+/* ---- What usermode sees of the kernel and the drivers ------------------------------------------- */
+
+/*
+ * The address that usermode has for `addr`, which is in `dep` (an instance in the kernel's address space), or 0 if it has
+ * none, which is when `addr` isn't in what is 'userexec': what is exported is not for usermode to call unless it is.
+ */
+static size_t KeUserAddressOf(const struct module_instance* dep, size_t addr) {
+    if (!__atomic_load_n(&dep->aliases_ready, __ATOMIC_ACQUIRE)) {
+        return 0;
+    }
+    for (int i = 0; i < dep->num_aliases; ++i) {
+        const struct module_alias* a = &dep->aliases[i];
+        if (addr >= a->kernel_addr && addr - a->kernel_addr < a->pages * PAGE_SIZE) {
+            return a->user_addr + (addr - a->kernel_addr);
+        }
+    }
+    return 0;
+}
+
+/*
+ * Works out (once) what an instance in the kernel's address space has that usermode may run, and where it will be seen in
+ * the user address spaces: the same place in every one, taken from `user_alias_arena`. For the kernel that is what is in
+ * .kuser and .pageablekuser; for a driver it is the segments that its linker script marks (PF_USEREXEC), which are
+ * mapped from the same origins as the kernel's own mapping of them (so they are the same frames).
+ */
+static pageable int KeEnsureAliases(struct module_instance* inst) {
+    if (__atomic_load_n(&inst->aliases_ready, __ATOMIC_ACQUIRE)) {
+        return 0;
+    }
+    struct module* mod = inst->mod;
+    struct module_alias found[MODULE_MAX_ALIASES];
+    int n = 0;
+    int res = 0;
+    memset(found, 0, sizeof(found));
+
+    if (mod->builtin) {
+        extern char __start_kuser[], __end_kuser[], __start_pageablekuser[], __end_pageablekuser[];
+        size_t ranges[2][2] = {
+            { (size_t) __start_kuser, (size_t) __end_kuser },
+            { (size_t) __start_pageablekuser, (size_t) __end_pageablekuser },
+        };
+        for (int i = 0; i < 2 && res == 0; ++i) {
+            size_t first = ranges[i][0] & ~((size_t) PAGE_SIZE - 1);
+            size_t end = (ranges[i][1] + PAGE_SIZE - 1) & ~((size_t) PAGE_SIZE - 1);
+            if (end <= first) {
+                continue;
+            }
+            found[n].kernel_addr = first;
+            found[n].pages = (end - first) / PAGE_SIZE;
+            found[n].origins = KeCreateKernelAliasOrigins(first, found[n].pages);
+            found[n].owns_origins = true;
+            if (found[n].origins == NULL) {
+                res = ENOMEM;
+            } else {
+                ++n;
+            }
+        }
+    } else {
+        for (int i = 0; i < mod->num_segments && res == 0; ++i) {
+            const struct module_segment* seg = &mod->segments[i];
+            if (!(seg->flags & MODSEG_USEREXEC)) {
+                continue;
+            }
+            if (n == MODULE_MAX_ALIASES || inst->seg_origins == NULL || inst->seg_origins[i] == NULL) {
+                res = ENOEXEC;
+                break;
+            }
+            found[n].kernel_addr = inst->reloc_base + KeSegmentFirstPage(seg);
+            found[n].pages = KeSegmentPages(seg);
+            found[n].origins = inst->seg_origins[i];
+            ++n;
+        }
+    }
+
+    size_t bytes = 0;
+    size_t base = 0;
+    if (res == 0 && n > 0) {
+        for (int i = 0; i < n; ++i) {
+            bytes += found[i].pages * PAGE_SIZE;
+        }
+        base = KeAllocVirtEx(&user_alias_arena, bytes);
+        if (base == 0) {
+            res = ENOMEM;
+        }
+    }
+    if (res != 0) {
+        for (int i = 0; i < n; ++i) {
+            if (found[i].owns_origins) {
+                KeFreeFileOrigins(found[i].origins, found[i].pages);
+            }
+        }
+        return res;
+    }
+    size_t at = base;
+    for (int i = 0; i < n; ++i) {
+        found[i].user_addr = at;
+        at += found[i].pages * PAGE_SIZE;
+    }
+
+    KeAcquireSpinlock(&modlock);
+    bool mine = !inst->aliases_ready;
+    if (mine) {
+        memcpy(inst->aliases, found, sizeof(found));
+        inst->num_aliases = n;
+        inst->alias_base = base;
+        inst->alias_bytes = bytes;
+        __atomic_store_n(&inst->aliases_ready, true, __ATOMIC_RELEASE);
+    }
+    KeReleaseSpinlock(&modlock);
+
+    if (!mine) {
+        /* Someone else got there first, and theirs is what the address spaces use. */
+        for (int i = 0; i < n; ++i) {
+            if (found[i].owns_origins) {
+                KeFreeFileOrigins(found[i].origins, found[i].pages);
+            }
+        }
+        if (bytes != 0) {
+            KeFreeVirtEx(&user_alias_arena, base, bytes);
+        }
+    }
+    return 0;
+}
+
+/* Maps the aliases of `inst` in the user address space `vas`: read and run, and not to be written to. */
+static pageable int KeMapAliases(struct vas* vas, struct module_instance* inst) {
+    for (int i = 0; i < inst->num_aliases; ++i) {
+        const struct module_alias* a = &inst->aliases[i];
+        int res = KeMapOriginsAt(vas, a->user_addr, a->origins, a->pages, VP_USER | VP_EXEC);
+        if (res != 0) {
+            for (int j = 0; j < i; ++j) {
+                KeUnmapMemoryAt(vas, inst->aliases[j].user_addr, inst->aliases[j].pages * PAGE_SIZE);
+            }
+            return res;
+        }
+    }
+    return 0;
+}
+
+static pageable void KeUnmapAliases(struct vas* vas, struct module_instance* inst) {
+    for (int i = 0; i < inst->num_aliases; ++i) {
+        KeUnmapMemoryAt(vas, inst->aliases[i].user_addr, inst->aliases[i].pages * PAGE_SIZE);
+    }
+}
+
+/*
+ * What a symbol of `dep` is to `user`: what its address is in the address space of `user`. For the usermode, an instance
+ * of the kernel's is what the aliases show, and only the symbols in them; for anything else it is where it is.
+ * (That is the address of `sym`, which is dep->mod's own entry for it.)
+ */
+static size_t KeSymbolAddressFor(const struct module_instance* user, const struct module_instance* dep, const struct module_sym_entry* sym) {
+    size_t addr = sym->address + dep->reloc_base;
+    if (user->user && !dep->user) {
+        return KeUserAddressOf(dep, addr);
+    }
+    return addr;
+}
+
 export size_t KeResolveSymbolAtom(struct module_instance* user_of_symbol, modsymatom_t sym_name) {
     if (user_of_symbol == NULL || sym_name == MODSYMATOM_NONE) {
         return 0;
@@ -188,7 +360,10 @@ export size_t KeResolveSymbolAtom(struct module_instance* user_of_symbol, modsym
         struct module_instance* dep = user_of_symbol->open_deps[i];
         struct module_sym_entry* found = KeFindModuleSymbol(dep->mod, sym_name);
         if (found != NULL) {
-            return found->address + dep->reloc_base;
+            size_t addr = KeSymbolAddressFor(user_of_symbol, dep, found);
+            if (addr != 0) {
+                return addr;
+            }
         }
     }
     return 0;
@@ -366,8 +541,12 @@ static bool KeResolveImport(struct module_instance* inst, modsymatom_t atom, siz
         struct module_instance* dep = inst->open_deps[i];
         struct module_sym_entry* found = KeFindModuleSymbol(dep->mod, atom);
         if (found != NULL) {
-            *out = found->address + dep->reloc_base;
-            return true;
+            /* For usermode, one that is in the kernel's (or a driver's) address space is only there if it is 'userexec'. */
+            size_t addr = KeSymbolAddressFor(inst, dep, found);
+            if (addr != 0) {
+                *out = addr;
+                return true;
+            }
         }
     }
     return false;
@@ -1058,6 +1237,85 @@ static no_inline struct module_instance* KeRefNthInstance(struct module* mod, in
 static void KeUnreserveInstance(struct vas* vas, struct module_instance* inst);
 
 /*
+ * The address space that an instance of `mod` at `base` takes in `vas`. A program isn't in the part that is allocated from
+ * (it is at ARCH_USER_APP_BASE, where nothing else is put), so all there is to do is see that nothing is there.
+ * Returns 0, EALREADY if it isn't free, or ENOMEM.
+ */
+static int KeTakeInstanceRange(struct vas* vas, const struct module* mod, size_t base) {
+    if (mod->fixed) {
+        return KeIsVirtRangeUnmapped(vas, mod->image_start, mod->image_size - mod->image_start) ? 0 : EALREADY;
+    }
+    int res = KeAllocParticularVirtRange(vas->va, base, mod->image_size);
+    return res == 0 ? 0 : (res == ENOMEM ? ENOMEM : EALREADY);
+}
+
+static void KeGiveInstanceRange(struct vas* vas, const struct module* mod, size_t base) {
+    if (!mod->fixed) {
+        KeFreeVirtEx(vas->va, base, mod->image_size);
+    }
+}
+
+/*
+ * The user address space `vas` using `inst`, which is in the kernel's address space (the kernel, or a driver), is only
+ * a matter of having its aliases mapped. It is counted in the same way as for any other.
+ */
+static int KeReserveAliasUse(struct vas* vas, struct module_instance* inst) {
+    int res = KeEnsureAliases(inst);
+    if (res != 0) {
+        return res;
+    }
+    struct module_instance_use* new_use = AllocHeap(sizeof(struct module_instance_use));
+    if (new_use == NULL) {
+        return ENOMEM;
+    }
+
+    KeAcquireSpinlock(&modlock);
+    struct module_instance_use* use = KeFindInstanceUse(inst, vas);
+    if (use != NULL) {
+        use->count++;
+        KeReleaseSpinlock(&modlock);
+        FreeHeap(new_use);
+        return 0;
+    }
+    KeReleaseSpinlock(&modlock);
+
+    /* (As with any other, two threads opening the same thing in the same address space at once can lose: one gets an error.) */
+    res = KeMapAliases(vas, inst);
+    if (res != 0) {
+        FreeHeap(new_use);
+        return res;
+    }
+
+    KeRefObject(inst);              /* the use keeps it for as long as the aliases are mapped */
+    new_use->vas = vas;
+    new_use->count = 1;
+    KeAcquireSpinlock(&modlock);
+    new_use->next = inst->uses;
+    inst->uses = new_use;
+    KeReleaseSpinlock(&modlock);
+    return 0;
+}
+
+static void KeUnreserveAliasUse(struct vas* vas, struct module_instance* inst) {
+    KeAcquireSpinlock(&modlock);
+    struct module_instance_use** link = &inst->uses;
+    while (*link != NULL && (*link)->vas != vas) {
+        link = &(*link)->next;
+    }
+    struct module_instance_use* use = *link;
+    if (use == NULL || --use->count > 0) {
+        KeReleaseSpinlock(&modlock);
+        return;
+    }
+    *link = use->next;
+    KeReleaseSpinlock(&modlock);
+
+    KeUnmapAliases(vas, inst);
+    FreeHeap(use);
+    KeDerefObject(inst);
+}
+
+/*
  * Makes `inst` (and everything it depends on) take up space in `vas`, so that the address space is used the same
  * as it is by wherever else the instance is. Returns 0, EALREADY if what it needs isn't free in `vas`, or ENOMEM.
  * It is counted, so that if it is already there (e.g. two things that depend on the same one) that is fine, and
@@ -1067,6 +1325,9 @@ static void KeUnreserveInstance(struct vas* vas, struct module_instance* inst);
  * and get EALREADY. They can only lose by ending up with a copy of the instance each.
  */
 static int KeReserveInstance(struct vas* vas, struct module_instance* inst) {
+    if (vas != KeGetKernelVas() && !inst->user) {
+        return KeReserveAliasUse(vas, inst);        /* the kernel, or a driver, for usermode */
+    }
     if (inst->mod->builtin) {
         return 0;
     }
@@ -1087,10 +1348,10 @@ static int KeReserveInstance(struct vas* vas, struct module_instance* inst) {
     }
     KeReleaseSpinlock(&modlock);
 
-    int res = KeAllocParticularVirtRange(vas->va, inst->reloc_base, inst->mod->image_size);
+    int res = KeTakeInstanceRange(vas, inst->mod, inst->reloc_base);
     if (res != 0) {
         FreeHeap(new_use);
-        return res == ENOMEM ? ENOMEM : EALREADY;
+        return res;
     }
 
     for (int i = 0; i < inst->mod->num_dependencies; ++i) {
@@ -1099,7 +1360,7 @@ static int KeReserveInstance(struct vas* vas, struct module_instance* inst) {
             for (int j = 0; j < i; ++j) {
                 KeUnreserveInstance(vas, inst->open_deps[j]);
             }
-            KeFreeVirtEx(vas->va, inst->reloc_base, inst->mod->image_size);
+            KeGiveInstanceRange(vas, inst->mod, inst->reloc_base);
             FreeHeap(new_use);
             return res;
         }
@@ -1110,7 +1371,7 @@ static int KeReserveInstance(struct vas* vas, struct module_instance* inst) {
         for (int j = 0; j < inst->mod->num_dependencies; ++j) {
             KeUnreserveInstance(vas, inst->open_deps[j]);
         }
-        KeFreeVirtEx(vas->va, inst->reloc_base, inst->mod->image_size);
+        KeGiveInstanceRange(vas, inst->mod, inst->reloc_base);
         FreeHeap(new_use);
         return res;
     }
@@ -1126,6 +1387,10 @@ static int KeReserveInstance(struct vas* vas, struct module_instance* inst) {
 }
 
 static void KeUnreserveInstance(struct vas* vas, struct module_instance* inst) {
+    if (vas != KeGetKernelVas() && !inst->user) {
+        KeUnreserveAliasUse(vas, inst);
+        return;
+    }
     if (inst->mod->builtin) {
         return;
     }
@@ -1148,7 +1413,7 @@ static void KeUnreserveInstance(struct vas* vas, struct module_instance* inst) {
     KeReleaseSpinlock(&modlock);
 
     KeUnmapInstance(vas, inst);
-    KeFreeVirtEx(vas->va, inst->reloc_base, inst->mod->image_size);
+    KeGiveInstanceRange(vas, inst->mod, inst->reloc_base);
     FreeHeap(use);
     for (int i = 0; i < inst->mod->num_dependencies; ++i) {
         KeUnreserveInstance(vas, inst->open_deps[i]);
@@ -1173,18 +1438,31 @@ static no_inline void KeAddNewInstanceUse(struct module_instance* inst, struct m
 
 /* A new instance at a new address. `mod` has to be a loaded module that is not builtin. */
 static pageable int KeCreateInstance(struct vas* vas, struct module* mod, int depth, struct module_instance** out) {
-    size_t base = KeAllocVirtExRandom(vas->va, mod->image_size);
-    KeLogPrintf("Creating instance of module at: 0x%X\n", base);
-    if (base == 0) {
-        return ENOMEM;
+    /*
+     * A library goes where there is room for it, picked at random (and the instance is then used by every address space where
+     * that is free: so it is the one address for as long as there is one instance). A program goes where it was linked to
+     * go, which no instance but one for another address space is at, so there isn't a choice to make.
+     */
+    size_t base = 0;
+    if (mod->fixed) {
+        int taken = KeTakeInstanceRange(vas, mod, 0);
+        if (taken != 0) {
+            return taken;
+        }
+    } else {
+        base = KeAllocVirtExRandom(vas->va, mod->image_size);
+        if (base == 0) {
+            return ENOMEM;
+        }
     }
+    KeLogPrintf("Creating instance of module %s at: 0x%X\n", mod->module_name, base == 0 ? mod->image_start : base);
 
     struct module_instance* inst = AllocHeap(sizeof(struct module_instance));
     struct module_instance_use* use = AllocHeap(sizeof(struct module_instance_use));
     if (inst == NULL || use == NULL) {
         if (inst != NULL)   FreeHeap(inst);
         if (use != NULL)    FreeHeap(use);
-        KeFreeVirtEx(vas->va, base, mod->image_size);
+        KeGiveInstanceRange(vas, mod, base);
         return ENOMEM;
     }
     memset(inst, 0, sizeof(struct module_instance));
@@ -1192,12 +1470,13 @@ static pageable int KeCreateInstance(struct vas* vas, struct module* mod, int de
     KeRefObject(mod);
     inst->mod = mod;
     inst->reloc_base = base;
+    inst->user = vas != KeGetKernelVas();
 
     if (mod->num_dependencies > 0) {
         inst->open_deps = AllocHeap(mod->num_dependencies * sizeof(struct module_instance*));
         if (inst->open_deps == NULL) {
             FreeHeap(use);
-            KeFreeVirtEx(vas->va, base, mod->image_size);
+            KeGiveInstanceRange(vas, mod, base);
             KeDerefObject(inst);
             return ENOMEM;
         }
@@ -1231,7 +1510,7 @@ static pageable int KeCreateInstance(struct vas* vas, struct module* mod, int de
             KeUnreserveInstance(vas, inst->open_deps[j]);
         }
         FreeHeap(use);
-        KeFreeVirtEx(vas->va, base, mod->image_size);
+        KeGiveInstanceRange(vas, mod, base);
         KeDerefObject(inst);        /* gives back the references to the ones that were opened */
         return res;
     }
@@ -1244,17 +1523,62 @@ static pageable int KeCreateInstance(struct vas* vas, struct module* mod, int de
     return 0;
 }
 
+/* The instance of a module that is in the kernel's address space (there is at most one), with a reference, or NULL. */
+static no_inline struct module_instance* KeRefKernelInstance(struct module* mod) {
+    struct vas* kvas = KeGetKernelVas();
+    KeAcquireSpinlock(&modlock);
+    struct module_instance* inst = mod->instances;
+    while (inst != NULL && (inst->user || KeFindInstanceUse(inst, kvas) == NULL)) {
+        inst = inst->next_instance;
+    }
+    if (inst != NULL) {
+        KeRefObject(inst);
+    }
+    KeReleaseSpinlock(&modlock);
+    return inst;
+}
+
 /* One that is already there if it fits, otherwise a new one. */
 static pageable int KeInstantiateModule(struct vas* vas, struct module* mod, int depth, struct module_instance** out) {
     if (depth > MODULE_MAX_DEPENDENCY_DEPTH) {
         return ELOOP;
     }
+    bool user_vas = vas != KeGetKernelVas();
 
     if (mod->builtin) {
-        /* It is where it is, and is all there is of it: nothing to fit. */
+        /* It is where it is, and is all there is of it: nothing to fit. (For usermode, there are its aliases to map.) */
         struct module_instance* inst = KeRefNthInstance(mod, 0);
         if (inst == NULL) {
             return ENOENT;
+        }
+        if (user_vas) {
+            int res = KeReserveInstance(vas, inst);
+            if (res != 0) {
+                KeDerefObject(inst);
+                return res;
+            }
+        }
+        *out = inst;
+        return 0;
+    }
+
+    /* A module is for the kernel or for usermode, not both. */
+    if (mod->user_image != user_vas) {
+        if (!user_vas) {
+            return ENOEXEC;
+        }
+        /*
+         * A driver, wanted by something of usermode: the one that is in the kernel, which is what usermode gets
+         * (its data is not usermode's to have, so there isn't one of its own). If it isn't loaded, there isn't one.
+         */
+        struct module_instance* inst = KeRefKernelInstance(mod);
+        if (inst == NULL) {
+            return ENOENT;
+        }
+        int res = KeReserveInstance(vas, inst);
+        if (res != 0) {
+            KeDerefObject(inst);
+            return res;
         }
         *out = inst;
         return 0;
@@ -1264,6 +1588,10 @@ static pageable int KeInstantiateModule(struct vas* vas, struct module* mod, int
         struct module_instance* inst = KeRefNthInstance(mod, n);
         if (inst == NULL) {
             break;
+        }
+        if (inst->user != user_vas) {
+            KeDerefObject(inst);
+            continue;
         }
         int res = KeReserveInstance(vas, inst);
         if (res == 0) {
@@ -1279,6 +1607,30 @@ static pageable int KeInstantiateModule(struct vas* vas, struct module* mod, int
 }
 
 /* ---- The interface ---------------------------------------------------------------- */
+
+#define MODULE_PATH_MAX         64
+#define MODULE_LIBRARY_PATH     "drv0:/SYSTEM/"
+#define MODULE_LIBRARY_EXT      ".SYS"
+
+/* The path of the library called `name` ("USERENV" is drv0:/SYSTEM/USERENV.SYS). False if it isn't a name that has one. */
+static bool KeMakeLibraryPath(const char* name, char* path, size_t size) {
+    size_t prefix = sizeof(MODULE_LIBRARY_PATH) - 1;
+    size_t ext = sizeof(MODULE_LIBRARY_EXT) - 1;
+    size_t len = strlen(name);
+    if (len == 0 || len > 16 || prefix + len + ext + 1 > size) {
+        return false;
+    }
+    for (size_t i = 0; i < len; ++i) {
+        char c = name[i];
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) {
+            return false;
+        }
+    }
+    memcpy(path, MODULE_LIBRARY_PATH, prefix);
+    memcpy(path + prefix, name, len);
+    memcpy(path + prefix + len, MODULE_LIBRARY_EXT, ext + 1);
+    return true;
+}
 
 static int KeOpenModuleInternal(struct vas* vas, const char* path, int ver_mode, uint16_t major, uint16_t minor,
                                 int depth, struct module_instance** out) {
@@ -1320,10 +1672,18 @@ static pageable int KeOpenModuleByNameInternal(struct vas* vas, const char* name
         return EINVAL;
     }
 
-    /* TODO: if it isn't loaded, look for it (in the directories that modules are in) and load it. */
     struct module* mod = KeFindLoadedModuleByName(name, ver_mode, major, minor);
     if (mod == NULL) {
-        return ENOENT;
+        /*
+         * For usermode, what isn't loaded yet is looked for where the libraries are (the kernel's drivers are loaded by
+         * whoever starts them, and there is nothing to find for one that isn't). It has to be a plain name.
+         */
+        char path[MODULE_PATH_MAX];
+        if (vas == KeGetKernelVas() || !KeMakeLibraryPath(name, path, sizeof(path))) {
+            return ENOENT;
+        }
+        int res = KeOpenModuleInternal(vas, path, ver_mode, major, minor, depth, out);
+        return res == ENOENT || res == ENOEXEC ? ENOENT : res;
     }
     int res = KeInstantiateModule(vas, mod, depth, out);
     KeDerefObject(mod);
@@ -1341,6 +1701,29 @@ export pageable void KeCloseModule(struct vas* vas, struct module_instance* inst
     }
     KeUnreserveInstance(vas, inst);
     KeDerefObject(inst);
+}
+
+export pageable int KeLoadUserProgram(struct vas* vas, const char* path, struct module_instance** out, size_t* entry) {
+    if (vas == NULL || vas == KeGetKernelVas() || out == NULL || entry == NULL) {
+        return EINVAL;
+    }
+    struct module_instance* inst;
+    int res = KeOpenModule(vas, path, MODVER_ANY, 0, 0, &inst);
+    if (res != 0) {
+        return res;
+    }
+    size_t start = KeGetModuleEntry(inst);
+    if (!inst->mod->fixed || start < inst->mod->image_start || start >= inst->mod->image_size) {
+        KeCloseModule(vas, inst);       /* a library, or a program that doesn't start in itself */
+        return ENOEXEC;
+    }
+    *out = inst;
+    *entry = start;
+    return 0;
+}
+
+export size_t KeGetModuleEntry(struct module_instance* inst) {
+    return inst->mod->entry == 0 ? 0 : inst->reloc_base + inst->mod->entry;
 }
 
 /* No `pageable`: it can be called with the scheduler lock held, so it can't wait for a page. Everything it calls stays resident too. */

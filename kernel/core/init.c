@@ -50,6 +50,10 @@
 #define CLIPDRAW_PATH   "drv0:/SYSTEM/CLIPDRAW.SYS"
 #define WINMGR_PATH     "drv0:/SYSTEM/WINMGR.SYS"
 
+#ifndef NDEBUG
+extern void RunUserModuleTests(void);
+#endif
+
 export pageable struct module_instance* KeLoadResidentModule(const char* path) {
     struct module_instance* inst;
     int res = KeOpenModule(KeGetKernelVas(), path, MODVER_ANY, 0, 0, &inst);
@@ -83,6 +87,9 @@ export _Noreturn void KeInitKernelResidentPortion(void) {
     /* WINMGR.SYS */
     struct module_instance* winmgr = KeLoadResidentModule(WINMGR_PATH);
     ((void (*)(void)) KeFindResidentModuleSymbol(winmgr, WINMGR_PATH, "InitDriver"))();
+#ifndef NDEBUG
+    RunUserModuleTests();       /* the libraries of usermode need the window manager */
+#endif
     ((wm_mainloop_func_t) KeFindResidentModuleSymbol(winmgr, WINMGR_PATH, "WmMainloop"))();
 }
 

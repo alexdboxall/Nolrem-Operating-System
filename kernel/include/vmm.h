@@ -158,6 +158,10 @@ struct vas {
 
 void KeInitVmm(void);
 
+/* The lock on the page tables of an address space, for what looks at them (KeGetVirtualPageFromVirt()). */
+void KeLockVas(struct vas* vas);
+void KeUnlockVas(struct vas* vas);
+
 struct vas* KeCreateVas(void);
 void KeCreateInitialVas(void);
 
@@ -186,6 +190,20 @@ int  KeMapOriginsAt(struct vas* vas, size_t virt, struct page_origin** origins, 
 int  KeMapFileMemoryAt(struct vas* vas, size_t virt, struct file* file, size_t file_offset, size_t bytes,
                        int flags, const struct virt_loader* loader);
 void KeUnmapMemoryAt(struct vas* vas, size_t virt, size_t bytes);
+
+/*
+ * Whether nothing is mapped in [virt, virt + bytes) of `vas`. For where an address space isn't being allocated from
+ * (e.g. the one that programs are loaded into), so nothing has reserved the range.
+ */
+bool KeIsVirtRangeUnmapped(struct vas* vas, size_t virt, size_t bytes);
+
+/*
+ * The origins to map, with KeMapOriginsAt() and VP_USER, to give usermode the 'userexec' pages of the kernel (the pages
+ * of it that start at `kvirt`, which has to be in the part of its image that is made of them). They are the origins of the
+ * frames that the kernel itself uses, so it is the same memory, and when the kernel lets go of a pageable one that is
+ * let go of for the user mappings too. Free with KeFreeFileOrigins(). NULL if there is no memory.
+ */
+struct page_origin** KeCreateKernelAliasOrigins(size_t kvirt, size_t pages);
 
 /*
  * Faults in every page overlapping [ptr, ptr + bytes) in the current VAS and

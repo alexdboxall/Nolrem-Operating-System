@@ -21,12 +21,21 @@ struct compat_bitmap {
     uint8_t* data;
 };
 
+/*
+ * What CdGetGlyphUnderlyingData() says about a glyph. `width_px`, `height_px` and `advance` are at the size the font
+ * was opened at, which is also the shape of what CdCopyOutGlyphRows() gives. If the typeface doesn't have that size
+ * and the font is stretching a bitmap of another size (see `scale_to` in struct font), the bitmap in the file is
+ * `src_width_px` by `src_height_px`; otherwise those are the same as `width_px` and `height_px`.
+ */
 struct glyph_data {
     uint16_t width_px;
     uint16_t height_px;
     uint16_t advance;
     uint32_t absolute_offset_to_bitmap;
     bool error;
+    uint16_t src_width_px;
+    uint16_t src_height_px;
+    uint32_t code_point;
 };
 
 struct font_metrics {

@@ -71,18 +71,47 @@ indirect void CdPurgeScaledGlyphCacheIfNeeded(void) {
     }
     bool very_low = KeIsMemoryLow();
     KeAcquireSpinlock(&lock);
-    for (int i = 0; i < NUM_CACHED_GLYPHS; ++i) {
-        if (scaled_font_cache[i].in_use == 0 && scaled_font_cache[i].data != NULL) {
-            if (very_low || scaled_font_cache[i].lru == 0) {
-                FreeHeap(scaled_font_cache[i].data);
-                scaled_font_cache[i].data = NULL;
-                --num_cached;
+    /* The cache can have gone between the check above and getting the lock. */
+    if (scaled_font_cache != NULL) {
+        for (int i = 0; i < NUM_CACHED_GLYPHS; ++i) {
+            if (scaled_font_cache[i].in_use == 0 && scaled_font_cache[i].data != NULL) {
+                if (very_low || scaled_font_cache[i].lru == 0) {
+                    FreeHeap(scaled_font_cache[i].data);
+                    scaled_font_cache[i].data = NULL;
+                    --num_cached;
+                }
             }
         }
+        if (num_cached == 0) {
+            FreeHeap(scaled_font_cache);
+            scaled_font_cache = NULL;
+        }
     }
-    if (num_cached == 0) {
-        FreeHeap(scaled_font_cache);
-        scaled_font_cache = NULL;
+    KeReleaseSpinlock(&lock);
+}
+
+/*
+ * The cache finds a glyph by the address of the font, so when a font is destroyed everything of its has to go: the next
+ * font that is allocated there would otherwise be given its glyphs. (A font can't be destroyed while something is using
+ * one of its glyphs, so nothing here is held; if it somehow is, that entry is left alone.)
+ */
+void CdForgetScaledGlyphsForFont(struct font* font) {
+    KeAcquireSpinlock(&lock);
+    if (scaled_font_cache != NULL) {
+        for (int i = 0; i < NUM_CACHED_GLYPHS; ++i) {
+            if (scaled_font_cache[i].fnt == font && scaled_font_cache[i].in_use == 0) {
+                if (scaled_font_cache[i].data != NULL) {
+                    FreeHeap(scaled_font_cache[i].data);
+                    scaled_font_cache[i].data = NULL;
+                    --num_cached;
+                }
+                scaled_font_cache[i].fnt = NULL;
+            }
+        }
+        if (num_cached == 0) {
+            FreeHeap(scaled_font_cache);
+            scaled_font_cache = NULL;
+        }
     }
     KeReleaseSpinlock(&lock);
 }
@@ -91,8 +120,14 @@ export void CdSuggestAddScaledGlyphToCache(struct font* font, font_style_id styl
     if (c < 0x20 || c > 0x7F || KeIsMemoryRunningLow()) {
         return;
     }
-    uint16_t lowest_lru = 0xFFFF;
-    int lowest_index = 0;
+    /*
+     * Where it goes: a slot that has nothing in it if there is one, and if not the one that has been used least
+     * (that isn't in use, as that one can't be freed). Every call halves everyone's `lru`, and a use sets the top bit
+     * again, so what hasn't been used for a while is what has the lowest.
+     */
+    uint32_t lowest_lru = 0x10000;
+    int lowest_index = -1;
+    int empty_index = -1;
     bool found_exact_match = false;
     KeAcquireSpinlock(&lock);
     if (scaled_font_cache == NULL) {
@@ -104,17 +139,18 @@ export void CdSuggestAddScaledGlyphToCache(struct font* font, font_style_id styl
         memset(scaled_font_cache, 0, sizeof(struct glyph_cache_entry) * NUM_CACHED_GLYPHS);
     }
     for (int i = 0; i < NUM_CACHED_GLYPHS; ++i) {
-        if (scaled_font_cache[i].data != NULL 
-            && scaled_font_cache[i].lru < lowest_lru
-            && scaled_font_cache[i].in_use == 0)
-        {
+        if (scaled_font_cache[i].data == NULL) {
+            if (empty_index < 0 && scaled_font_cache[i].in_use == 0) {
+                empty_index = i;
+            }
+        } else if (scaled_font_cache[i].lru < lowest_lru && scaled_font_cache[i].in_use == 0) {
             lowest_lru = scaled_font_cache[i].lru;
             lowest_index = i;
         }
         scaled_font_cache[i].lru >>= 1;
 
-        if (scaled_font_cache[i].fnt == font 
-            && scaled_font_cache[i].ascii == c 
+        if (scaled_font_cache[i].fnt == font
+            && scaled_font_cache[i].ascii == c
             && scaled_font_cache[i].style == style
             && scaled_font_cache[i].data != NULL
         ) {
@@ -123,8 +159,10 @@ export void CdSuggestAddScaledGlyphToCache(struct font* font, font_style_id styl
             scaled_font_cache[i].lru |= 0x8000;
         }
     }
-    if (scaled_font_cache[lowest_index].in_use == 0
-        && !found_exact_match) 
+    if (empty_index >= 0) {
+        lowest_index = empty_index;
+    }
+    if (lowest_index >= 0 && !found_exact_match)
     {
         if (scaled_font_cache[lowest_index].data != NULL) {
             FreeHeap(scaled_font_cache[lowest_index].data);
@@ -134,6 +172,10 @@ export void CdSuggestAddScaledGlyphToCache(struct font* font, font_style_id styl
         uint8_t* copy = AllocHeap(size);
         if (copy == NULL) {
             /* The slot is empty and uncounted, which is what it now is. */
+            if (num_cached == 0) {
+                FreeHeap(scaled_font_cache);
+                scaled_font_cache = NULL;
+            }
             KeReleaseSpinlock(&lock);
             return;
         }

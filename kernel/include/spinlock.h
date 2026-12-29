@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
 
 struct spinlock {
     _Atomic char lock;
@@ -8,7 +9,7 @@ struct spinlock {
 
 struct rw_spinlock {
     _Atomic uint32_t lock;
-} __attribute__((packed));
+};
 
 void KeAcquireSpinlock(struct spinlock* lock);
 bool KeTryAcquireSpinlock(struct spinlock* lock);

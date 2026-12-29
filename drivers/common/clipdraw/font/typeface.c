@@ -51,6 +51,72 @@ fail_after_open:
 }
 
 
+/*
+ * The tallest a font can be once it's been stretched to a size that the typeface doesn't have, in pixels. Any more
+ * and a single glyph is a large part of the heap, so a request like that fails to open instead of failing at every draw.
+ */
+#define FNT_MAX_SCALED_PX   256
+
+/* A length from the file, at the size that the font was asked for. (A font that isn't scaled has scale_to == 0.) */
+static pageable uint32_t CdScaleLength(const struct font* fn, uint32_t v) {
+    if (fn->scale_to == 0) {
+        return v;
+    }
+    /* At most 0xFFFF * 0xFFFF + 0x7FFF, which fits. */
+    return (v * fn->scale_to + fn->scale_from / 2) / fn->scale_from;
+}
+
+/* As above, but for a length that is only 0 if it was in the file: ink or an advance doesn't shrink away to nothing. */
+static pageable uint16_t CdScaleLengthKeepingNonZero(const struct font* fn, uint32_t v) {
+    uint32_t s = CdScaleLength(fn, v);
+    if (s == 0 && v != 0) {
+        s = 1;
+    }
+    return s > 0xFFFF ? 0xFFFF : (uint16_t) s;
+}
+
+static pageable int CdScaleSignedLength(const struct font* fn, int v) {
+    if (fn->scale_to == 0) {
+        return v;
+    }
+    if (v > 0x7FFF) {
+        v = 0x7FFF;             /* a corrupt file; keeps the multiplication in range */
+    } else if (v < -0x7FFF) {
+        v = -0x7FFF;
+    }
+    return v < 0 ? -(int) CdScaleLength(fn, (uint32_t) -v) : (int) CdScaleLength(fn, (uint32_t) v);
+}
+
+/*
+ * Sets up `scale_to` and `scale_from` from the size that was asked for and the size of the bitmaps that CdOpenFont got.
+ * Returns false if the font can't be used at the size asked for (it would have no height, or be absurdly tall).
+ */
+static pageable bool CdWorkOutFontScale(struct font* fn) {
+    fn->scale_to = 0;
+    fn->scale_from = 0;
+
+    uint32_t want = (uint32_t) CdGetFontStylePointsIn20ths(fn->requested_style);
+    uint32_t have = (uint32_t) CdGetFontStylePointsIn20ths(fn->underlying_style);
+    if (want == 0 || have == 0 || want == have || fn->height_px == 0) {
+        return true;
+    }
+
+    fn->scale_to = (uint16_t) want;
+    fn->scale_from = (uint16_t) have;
+    uint32_t height = CdScaleLength(fn, fn->height_px);
+    if (height == fn->height_px) {
+        /* The sizes differ by less than a row of pixels, so stretching would cost something and change nothing. */
+        fn->scale_to = 0;
+        fn->scale_from = 0;
+        return true;
+    }
+    return height != 0 && height <= FNT_MAX_SCALED_PX && CdScaleLength(fn, fn->lineheight_px) <= FNT_MAX_SCALED_PX;
+}
+
+export pageable int CdGetFontHeightPx(struct font* fn) {
+    return (int) CdScaleLength(fn, fn->height_px);
+}
+
 export pageable struct font* CdOpenFont(struct typeface* tf, font_style_id style) {
     if (tf == NULL || style == INVALID_FONT_STYLE) {
         return NULL;
@@ -99,10 +165,13 @@ export pageable struct font* CdOpenFont(struct typeface* tf, font_style_id style
         fn->codepoint_size = FNT_CODEPOINT_SIZE_8;
     }
 
-    /* Now everything's set up, we can destroy if it's invalid (to ensure that 
-     * everything initialised for the cleanup hander instead of it seeing a 
+    bool scale_ok = CdWorkOutFontScale(fn);
+
+    /* Now everything's set up, we can destroy if it's invalid (to ensure that
+     * everything initialised for the cleanup hander instead of it seeing a
      * partially set up object.) */
-    if (fn->underlying_style == INVALID_FONT_STYLE 
+    if (fn->underlying_style == INVALID_FONT_STYLE
+        || !scale_ok
         || cur.error
         || underlying_again != fn->underlying_style
         || (fn->min_char > 0x10FFFF)    /* above UTF32 range - prevent overflow when adding*/
@@ -378,8 +447,8 @@ export pageable uint8_t* CdScaleGlyphData(uint8_t* glyph, int old_w, int old_h, 
 
 export pageable struct font_metrics CdGetTypefaceMetrics(struct font* fn) {
     struct font_metrics retv;
-    retv.lineheight_px = fn->lineheight_px;
-    retv.ascend_px = fn->ascend_px;
+    retv.lineheight_px = CdScaleLengthKeepingNonZero(fn, fn->lineheight_px);
+    retv.ascend_px = CdScaleLengthKeepingNonZero(fn, fn->ascend_px);
     return retv;
 }
 
@@ -471,15 +540,11 @@ static pageable int CdReadStyledStripRows(struct font* fn, struct omf_cursor* cu
 }
 
 /*
- * Copies `num_rows` rows, starting at `first_row`, of one 8-pixel-wide column strip of a glyph's bitmap. A
- * glyph bitmap is stored as strips (left to right) of `height_px` bytes each, one byte per row, with the
- * leftmost pixel in bit 7. This lets a caller that only needs part of a (possibly tall) glyph read just that,
- * into a small buffer, rather than the whole bitmap.
- *
- * `data` must be what CdGetGlyphUnderlyingData gave for the glyph, as it says how wide the (maybe faked bold
- * and italic) glyph is.
+ * CdCopyOutGlyphRows for the bitmap as it is in the file (with the bold and italic that is faked on top of it).
+ * `data` has the file's size in `width_px` and `height_px`, which is the size that CdGetGlyphUnderlyingData gave if
+ * the font isn't scaled, and `src_width_px` and `src_height_px` if it is.
  */
-export pageable int CdCopyOutGlyphRows(struct font* fn, const struct glyph_data* data, int strip, int first_row, int num_rows, uint8_t* out) {
+static pageable int CdCopyOutFileGlyphRows(struct font* fn, const struct glyph_data* data, int strip, int first_row, int num_rows, uint8_t* out) {
     if (fn == NULL || data == NULL || out == NULL) {
         return EINVAL;
     }
@@ -547,6 +612,100 @@ export pageable int CdCopyOutGlyphRows(struct font* fn, const struct glyph_data*
     return 0;
 }
 
+/* Stretches the whole of a glyph from the file to the size that the font was opened at. The caller frees `*scaled_out`. */
+static pageable int CdMakeScaledGlyph(struct font* fn, const struct glyph_data* data, uint8_t** scaled_out) {
+    struct glyph_data file_glyph = *data;
+    file_glyph.width_px = data->src_width_px;
+    file_glyph.height_px = data->src_height_px;
+
+    size_t strip_bytes = file_glyph.height_px;
+    int strips = (file_glyph.width_px + 7) >> 3;
+    size_t file_bytes = (size_t) strips * strip_bytes;
+    if (file_bytes == 0) {
+        return EINVAL;
+    }
+
+    /* On the heap, not the stack: a tall glyph is a lot more than the 2K that CdDrawTextLine asked KeEnsureKernelStack for. */
+    uint8_t* file_bits = AllocHeap(file_bytes);
+    if (file_bits == NULL) {
+        return ENOMEM;
+    }
+    for (int s = 0; s < strips; ++s) {
+        int err = CdCopyOutFileGlyphRows(fn, &file_glyph, s, 0, (int) strip_bytes, file_bits + (size_t) s * strip_bytes);
+        if (err != 0) {
+            FreeHeap(file_bits);
+            return err;
+        }
+    }
+
+    uint8_t* scaled = CdScaleGlyphData(file_bits, file_glyph.width_px, file_glyph.height_px, data->width_px, data->height_px);
+    FreeHeap(file_bits);
+    if (scaled == NULL) {
+        return ENOMEM;
+    }
+    *scaled_out = scaled;
+    return 0;
+}
+
+/*
+ * CdCopyOutGlyphRows when the font is stretching a bitmap of another size. A stretched glyph is the same shape as an
+ * unstretched one (strips of `height_px` bytes), so it's the same copy, from the cache if it's there and from a fresh
+ * stretch if it isn't. (A character that can't be cached, or that wasn't, is stretched again for each strip of it that
+ * is drawn, and for each band; it only costs time, and glyphs that are wide enough for that to matter are rare.)
+ */
+static pageable int CdCopyOutScaledGlyphRows(struct font* fn, const struct glyph_data* data, int strip, int first_row, int num_rows, uint8_t* out) {
+    int cache_index = 0;
+    uint8_t* bits = CdGetCacheScaledGlyph(fn, fn->requested_style, data->code_point, &cache_index);
+    uint8_t* made = NULL;
+    if (bits == NULL) {
+        int err = CdMakeScaledGlyph(fn, data, &made);
+        if (err != 0) {
+            return err;
+        }
+        bits = made;
+    }
+
+    memcpy(out, bits + (size_t) strip * data->height_px + first_row, (size_t) num_rows);
+
+    if (made != NULL) {
+        /* The cache copies it (if it wants it), so what we made is ours to free either way. */
+        size_t size = (size_t) ((data->width_px + 7) >> 3) * data->height_px;
+        CdSuggestAddScaledGlyphToCache(fn, fn->requested_style, data->code_point, made, size);
+        FreeHeap(made);
+    } else {
+        CdReleaseCachedScaledGlyph(cache_index);
+    }
+    return 0;
+}
+
+/*
+ * Copies `num_rows` rows, starting at `first_row`, of one 8-pixel-wide column strip of a glyph's bitmap. A
+ * glyph bitmap is stored as strips (left to right) of `height_px` bytes each, one byte per row, with the
+ * leftmost pixel in bit 7. This lets a caller that only needs part of a (possibly tall) glyph read just that,
+ * into a small buffer, rather than the whole bitmap.
+ *
+ * `data` must be what CdGetGlyphUnderlyingData gave for the glyph, as it says how wide the (maybe faked bold
+ * and italic) glyph is. The rows are of the glyph at the size that `data` says, which is the size that the font was
+ * opened at, even if the typeface doesn't have a bitmap of that size and the font has stretched another one.
+ */
+export pageable int CdCopyOutGlyphRows(struct font* fn, const struct glyph_data* data, int strip, int first_row, int num_rows, uint8_t* out) {
+    if (fn == NULL || data == NULL || out == NULL) {
+        return EINVAL;
+    }
+    if (fn->scale_to == 0) {
+        return CdCopyOutFileGlyphRows(fn, data, strip, first_row, num_rows, out);
+    }
+    if (strip < 0 || first_row < 0 || num_rows < 0
+        || strip >= ((data->width_px + 7) >> 3)
+        || first_row + num_rows > data->height_px) {
+        return EINVAL;
+    }
+    if (num_rows == 0) {
+        return 0;
+    }
+    return CdCopyOutScaledGlyphRows(fn, data, strip, first_row, num_rows, out);
+}
+
 export pageable struct glyph_data CdGetGlyphUnderlyingData(struct font* fn, uint32_t c) {
     struct glyph_data data;
     data.width_px = 0;
@@ -554,6 +713,9 @@ export pageable struct glyph_data CdGetGlyphUnderlyingData(struct font* fn, uint
     data.advance = 0;
     data.absolute_offset_to_bitmap = 0;
     data.error = false;
+    data.src_width_px = 0;
+    data.src_height_px = 0;
+    data.code_point = c;
 
     if (fn == NULL) {
         data.error = true;
@@ -592,6 +754,15 @@ export pageable struct glyph_data CdGetGlyphUnderlyingData(struct font* fn, uint
     }
     if (CdIsNeedingItalicEmulation(fn)) {
         data.width_px += CdItalicExtraWidth(fn);
+    }
+
+    /* That's the glyph as the file has it (with the bold and italic that is faked). Now at the size that was asked for. */
+    data.src_width_px = data.width_px;
+    data.src_height_px = data.height_px;
+    if (fn->scale_to != 0) {
+        data.width_px = CdScaleLengthKeepingNonZero(fn, data.width_px);
+        data.height_px = (uint16_t) CdScaleLength(fn, data.height_px);
+        data.advance = CdScaleLengthKeepingNonZero(fn, data.advance);
     }
     return data;
 }
@@ -658,7 +829,7 @@ export pageable int CdGetKern(struct font* fn, uint32_t left, uint32_t right) {
         return 0;
     }
 
-    return (int)CdLookupKernByGlyphIndex(fn, &cur, left_index, right_index);
+    return CdScaleSignedLength(fn, (int) CdLookupKernByGlyphIndex(fn, &cur, left_index, right_index));
 }
 
 /*
@@ -711,7 +882,7 @@ export pageable int CdGetTextLineBounds(struct font* fn, const char* str, struct
 
     struct font_metrics fm = CdGetTypefaceMetrics(fn);
     int ascend_px = fm.ascend_px;
-    int line_height = use_leading ? fm.lineheight_px : fn->height_px;
+    int line_height = use_leading ? fm.lineheight_px : CdGetFontHeightPx(fn);
 
     int i = 0;                  /* byte index of the next character */
     int taken = 0;              /* characters that fit so far */
@@ -819,6 +990,7 @@ indirect static void CdCleanupFont(void* _fn) {
     if (fn == NULL) {
         return;
     }
+    CdForgetScaledGlyphsForFont(fn);        /* the cache goes by the address, which something else could get */
     KeDerefObject(fn->tf);
     FreeHeap(fn);
 }

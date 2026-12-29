@@ -58,6 +58,20 @@ struct font {
     int index;
     uint8_t codepoint_size : 2;
 
+    /*
+     * A typeface only has bitmaps at some sizes. If the size that was asked for isn't one of them, the closest one is
+     * used (`underlying_style`), and everything that this font reports (its metrics, the size of each glyph, the
+     * kerning) and draws is that bitmap stretched to the size asked for (`requested_style`): see CdScaleGlyphData().
+     * These are the two sizes, in 20ths of a point, so a length in the file is multiplied by `scale_to` and divided
+     * by `scale_from` (rounding to the nearest). Both are 0 when the font is used just as it is in the file, which is
+     * when the sizes are the same, or are too close to make a difference of a whole pixel.
+     *
+     * The fields below are always the file's own (unscaled) values: use CdGetTypefaceMetrics(), CdGetFontHeightPx(),
+     * CdGetGlyphUnderlyingData() and CdGetKern() to find out what the font looks like to someone drawing with it.
+     */
+    uint16_t scale_to;
+    uint16_t scale_from;
+
     /* Read from the typeface file data */
     uint32_t file_offset;
     uint32_t font_length;
@@ -92,8 +106,33 @@ struct font* CdOpenFont(struct typeface* tf, font_style_id style);
 
 /* Kerning adjustment in pixels (usually <= 0) to apply between two characters.
  * Takes code points. Returns 0 if the font has no kern table, either character
- * has no glyph, the pair isn't in the table, or the file is corrupt. */
+ * has no glyph, the pair isn't in the table, or the file is corrupt. It is at
+ * the size that the font was opened at (so it is scaled with everything else). */
 int CdGetKern(struct font* fn, uint32_t left, uint32_t right);
+
+/* How tall the tallest glyph bitmap is, in pixels, at the size that the font was opened at. */
+int CdGetFontHeightPx(struct font* fn);
+
+/*
+ * Stretches (or shrinks) a glyph bitmap: `glyph` is `old_w` x `old_h` and the result, which is from AllocHeap() and
+ * which the caller frees, is `new_w` x `new_h`. Both are in strips of 8 columns, `h` bytes to a strip, leftmost pixel
+ * in bit 7 (the layout that draw_glyph and CdCopyOutGlyphRows use). NULL if the size is invalid or there's no memory.
+ */
+uint8_t* CdScaleGlyphData(uint8_t* glyph, int old_w, int old_h, int new_w, int new_h);
+
+/*
+ * The cache of scaled glyphs (scale_glyph_cache.c), which saves doing the stretching each time a character is drawn.
+ * Only for ASCII, and it only keeps a few. It's a hint, so anything in it can go whenever memory is short.
+ *
+ * CdGetCacheScaledGlyph() gives the bitmap, if it's there, and holds it in the cache until it is given back with
+ * CdReleaseCachedScaledGlyph(*index_out); NULL if it isn't there. CdSuggestAddScaledGlyphToCache() copies `bitmap`
+ * into the cache (or doesn't; the caller still owns `bitmap` either way). CdForgetScaledGlyphsForFont() has to be
+ * called when a font is destroyed, as the cache goes by the font's address.
+ */
+uint8_t* CdGetCacheScaledGlyph(struct font* font, font_style_id style, uint32_t c, int* index_out);
+void CdReleaseCachedScaledGlyph(int index);
+void CdSuggestAddScaledGlyphToCache(struct font* font, font_style_id style, uint32_t c, uint8_t* bitmap, size_t size);
+void CdForgetScaledGlyphsForFont(struct font* font);
 
 /* Flags for CdGetTextLineBounds and CdDrawTextLine (see CdGetTextLineBounds, in typeface.c). */
 #define TEXTLINEOUT_CLIP			        0

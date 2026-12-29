@@ -411,7 +411,7 @@ export pageable int CdDrawTextLine(struct dc* dc, struct font* fn, const char* s
     job.cx0 = MAX(rb.x, bx);
     job.cy0 = MAX(rb.y, by);
     job.cx1 = MIN(rb.x + rb.w, bx + bounds.w);
-    job.cy1 = MIN(MIN(rb.y + rb.h, by + bounds.h), by + (int) fn->height_px);
+    job.cy1 = MIN(MIN(rb.y + rb.h, by + bounds.h), by + CdGetFontHeightPx(fn));
     job.have_window = false;
     job.dirty = false;
     job.wx = 0;

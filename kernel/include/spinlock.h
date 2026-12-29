@@ -6,6 +6,10 @@ struct spinlock {
     _Atomic char lock;
 } __attribute__((packed));
 
+struct rw_spinlock {
+    _Atomic uint32_t lock;
+} __attribute__((packed));
+
 void KeAcquireSpinlock(struct spinlock* lock);
 bool KeTryAcquireSpinlock(struct spinlock* lock);
 

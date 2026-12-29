@@ -262,7 +262,7 @@ static struct page_origin** kuser_origins;
 static size_t kuser_origins_virt;
 static size_t kuser_origins_count;
 
-static struct page_origin* KeMarkKernelPageDiscardable(size_t existing_virt, size_t existing_phys, bool allow_user, struct file* file, size_t file_offset) {
+static struct page_origin* KeMarkKernelPageDiscardable(size_t existing_virt, size_t existing_phys, struct file* file, size_t file_offset) {
     struct virt_page* vp = KeAllocVmmHeap(sizeof(struct virt_page));
     if (vp == NULL) {
         KePanic(PANIC_OUT_OF_MEMORY);       /* boot time: no way to carry on without it */
@@ -273,11 +273,6 @@ static struct page_origin* KeMarkKernelPageDiscardable(size_t existing_virt, siz
     vp->virt = existing_virt;
     vp->executable = 1;
     vp->write = false;
-    /*
-     * Never a user page, whatever the page is for: with SMEP, the kernel can't run code from one. What usermode runs is
-     * mapped for it separately, in every user address space (`allow_user` is that: see KeCreateKernelAliasOrigins()).
-     */
-    (void) allow_user;
     vp->user = false;
     vp->accessed = 0;
     vp->busy = 0;
@@ -411,7 +406,7 @@ static pageable void KeMakeKernelRangeDiscardable(struct file* kernel_file, size
                 continue;
             }
             struct page_origin* origin = KeMarkKernelPageDiscardable(page * PAGE_SIZE, page * PAGE_SIZE - ARCH_KRNL_MAPPING_BASE,
-                                                                     allow_user, kernel_file, file_offset + (done + i) * PAGE_SIZE);
+                                                                     kernel_file, file_offset + (done + i) * PAGE_SIZE);
             if (allow_user && kuser_origins != NULL) {
                 KeRefObject(origin);                /* kept for good (it is for the pages of the kernel) */
                 kuser_origins[page - first_page] = origin;

@@ -52,6 +52,8 @@ int FormatStringGeneric(
     va_list ap
 );
 
+int GetCurrentLocaleData(struct locale* loc_out);
+
 ssize_t FormatIntLocale(const struct locale* loc, char* out, size_t max, uint64_t v, int base, bool negative, bool group);
  
 #define CURRENCY_ALIGN_LEFT     0
@@ -73,3 +75,4 @@ ssize_t FormatCurrency(
 );
 
 size_t EncodeUtf8(uint32_t cp, char out[4]);
+

@@ -361,15 +361,15 @@ export void KeDestroyStaticMutex(struct mutex* mtx) {
     KeDestroyStaticSem(&mtx->sem);
 }
 
-export int KeAcquireMutex(struct mutex* mtx, int64_t timeout) {
+export __attribute__((always_inline)) inline int KeAcquireMutex(struct mutex* mtx, int64_t timeout) {
     return KeAcquireSem((struct sem*) mtx, timeout);
 }
 
-export int KeReleaseMutex(struct mutex* mtx) {
+export __attribute__((always_inline)) inline int KeReleaseMutex(struct mutex* mtx) {
     return KeReleaseSem((struct sem*) mtx);
 }
 
-export int KeReleaseMutexChecked(struct mutex* mtx) {
+export __attribute__((always_inline)) inline int KeReleaseMutexChecked(struct mutex* mtx) {
     return KeReleaseSemChecked((struct sem*) mtx);
 }
 

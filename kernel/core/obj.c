@@ -19,7 +19,7 @@ export void KeInitObject(void* obj, uint8_t type) {
     atomic_thread_fence(memory_order_release);
 }
 
-export void KeRefObject(void* obj) {
+export __attribute__((always_inline)) inline void KeRefObject(void* obj) {
     struct obj_header* hdr = obj;
     hdr->ref_count++;
 }

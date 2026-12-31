@@ -11,7 +11,9 @@
  * The alignment keeps one CPU's data out of the cache lines of another's.
  */
 struct cpu_data {
-    struct vas* current_vas;
+    /* A pointer to this struct. Set when the table is made (and statically for the first CPU, as it is used before
+     * there is any code to make it). It is what KeGetCpu() reads. */
+    struct cpu_data* self;
     struct thread* current_thread;
     platform_cpu_data_t* platform_specific;
     int cpu_num;
@@ -22,10 +24,9 @@ struct cpu_data {
      * Assembly adds to it too (InterruptCommonHandler), so its offset is checked in cpu.c.
      */
     uint32_t irq_disable_counter;
+    
+    struct vas* current_vas;
 
-    /* A pointer to this struct. Set when the table is made (and statically for the first CPU, as it is used before
-     * there is any code to make it). It is what KeGetCpu() reads. */
-    struct cpu_data* self;
 }  __attribute__((aligned(64)));
 
 extern struct cpu_data ke_cpu_table[ARCH_MAX_CPUS];

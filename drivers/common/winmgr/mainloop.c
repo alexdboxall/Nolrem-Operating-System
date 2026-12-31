@@ -345,17 +345,28 @@ indirect static pageable int RamMonitorWindowProc(struct window* win, struct msg
     static uint64_t idle = 0;
     static uint64_t prev = 0;
     uint64_t now        = KeGetTimeSinceBoot();
-    uint64_t idle_delta = KeGetTimeSpentInIdle() - idle;
-    uint64_t time_delta = now - prev;
+    uint64_t idle_total = KeGetTimeSpentInIdle();
+    static uint64_t idle_delta = 0;
+    idle_delta += idle_total - idle;
+    static uint64_t time_delta = 0;
+    time_delta += now - prev;
     static int cpu_use_percent = 0;
+
     if (idle == 0 || prev == 0) {
         /* Prevent nonsense the first time */
         cpu_use_percent = -1;
-    } else if (time_delta != 0) {
-        cpu_use_percent = 10000 * (100 - idle_delta) / time_delta;
-    } 
-    
-    idle += idle_delta;
+    } else if (time_delta > MS_TO_NS(1000)) {
+        /* Idle time is summed over every CPU, so the time available is wall time x CPUs. */
+        uint64_t capacity = time_delta * (uint64_t) KeGetNumActiveCpus();
+        if (idle_delta > capacity) {
+            idle_delta = capacity;      /* the time is charged in whole ticks, so a short window can overshoot */
+        }
+        cpu_use_percent = (int) (100 * (capacity - idle_delta) / capacity);
+        time_delta = 0;
+        idle_delta = 0;
+    }
+
+    idle = idle_total;
     prev = now;
 
     switch (msg.type) {

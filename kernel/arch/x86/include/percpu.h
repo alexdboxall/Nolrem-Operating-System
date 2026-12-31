@@ -24,30 +24,14 @@
  */
 #define X86_SEL_PERCPU  0x30
 
-/* Reads or writes a field of the struct of the current CPU. Volatile, so a field is read each time it is asked for, and
- * a read is not moved across something that changes which CPU the code is running on (a context switch). */
-#define ARCH_PERCPU_READ32(field) __extension__ ({                                                                \
-    uint32_t percpu_value_;                                                                         \
-    __asm__ __volatile__("movl %%fs:%c1, %0" : "=r"(percpu_value_)                                  \
-        : "i"(offsetof(struct cpu_data, field)));                                                   \
-    percpu_value_;                                                                                  \
-})
+#define PERCPU_PTR(field) \
+    ((volatile __seg_fs __typeof__(((struct cpu_data *)0)->field) *)offsetof(struct cpu_data, field))
 
-#define ARCH_PERCPU_WRITE32(field, value) do {                                                      \
-    __asm__ __volatile__("movl %1, %%fs:%c0" : : "i"(offsetof(struct cpu_data, field)), "ir"((uint32_t) (value)));  \
-} while (0)
+#define ARCH_PERCPU_READ32(field)  ((uint32_t)(*PERCPU_PTR(field)))
+#define ARCH_PERCPU_WRITE32(field, value) do { *PERCPU_PTR(field) = (uint32_t)(value); } while (0)
 
-#define ARCH_PERCPU_READ8(field) __extension__ ({                                                                 \
-    uint8_t percpu_value_;                                                                          \
-    __asm__ __volatile__("movb %%fs:%c1, %0" : "=q"(percpu_value_)                                  \
-        : "i"(offsetof(struct cpu_data, field)));                                                   \
-    percpu_value_;                                                                                  \
-})
+#define ARCH_PERCPU_READ8(field)   ((uint8_t)(*PERCPU_PTR(field)))
+#define ARCH_PERCPU_WRITE8(field, value) do { *PERCPU_PTR(field) = (uint8_t)(value); } while (0)
 
-#define ARCH_PERCPU_WRITE8(field, value) do {                                                       \
-    __asm__ __volatile__("movb %1, %%fs:%c0" : : "i"(offsetof(struct cpu_data, field)), "iq"((uint8_t) (value)));   \
-} while (0)
-
-/* The struct of the CPU that is running this. (`self` points to the struct it is in: that is what lets the base of a
- * segment be found from inside it.) */
-#define ARCH_PERCPU_SELF() ((struct cpu_data*) ARCH_PERCPU_READ32(self))
+#define ARCH_PERCPU_SELF() \
+    ((struct cpu_data *)(uintptr_t)(*PERCPU_PTR(self)))

@@ -50,6 +50,7 @@
 #define EFBIG			38
 #define EREMOTE			39
 #define EBFONT			40
+#define ENODATA			41
 #ifndef COMPILE_KERNEL
 
 int* __thread_local_errno_();

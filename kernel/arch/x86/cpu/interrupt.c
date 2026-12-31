@@ -115,8 +115,16 @@ static void x86HandleInterruptProper(struct x86_regs* r) {
     }
     
     if (num >= PIC_IRQ_BASE && num < PIC_IRQ_BASE + 16) {
+        /*
+         * Held across the end of the interrupt, so that a thread switch that the handler asks for (the timer waking a thread that
+         * should take over, say) waits until the PIC has been told that it is over. Otherwise it is done inside the handler, and
+         * the interrupt is not acknowledged until the thread that was switched away from is next run: if what took over never
+         * blocks, that is never, and no more interrupts of that kind (or lower priority) come, the timer included.
+         */
+        KeAcquireScheduler();
         KeHandleInterrupt(num - PIC_IRQ_BASE, r);
         x86SendPicEoi(num);
+        KeReleaseScheduler();
     }
 
     KeProcessIrqPostMessage();    

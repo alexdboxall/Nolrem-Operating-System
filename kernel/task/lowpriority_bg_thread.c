@@ -26,7 +26,8 @@ indirect void KeLowPriorityBackgroundThread(void*) {
         if (!ArchAreInterruptsEnabled()) {
             KePanic(PANIC_FUCK_ME);
         }
-
+        
+        KeChargeToFromNow(CHARGE_TO_IDLE, NULL, true);
         ArchIdle();
         KeSchedule();
         

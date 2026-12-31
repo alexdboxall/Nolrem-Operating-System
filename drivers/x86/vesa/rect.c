@@ -10,6 +10,31 @@ indirect void VesaFillRect(struct graphics_driver*, int x1, int y1, int x2, int 
     uint32_t raw = VesaPack(colour);
     int count = x2 - x1;
     volatile uint8_t* row = VesaPixelAddress(x1, y1);
+
+    /*
+     * ClipDraw draws its lines with this, so a lot of what it is asked for is a pixel or two wide, and for those the cost
+     * is all in the going round: the call, the choice of size, and the REP's start-up (several clocks, before the first
+     * store, on a 486) are all more than the stores. So they are done here, with the choice made once.
+     */
+    if (count <= VESA_NARROW_PIXELS && vesa.bytes_pp != 3) {
+        if (vesa.bytes_pp == 4) {
+            for (int y = y1; y < y2; ++y) {
+                for (int i = 0; i < count; ++i) {
+                    VESA_P32(row)[i] = raw;
+                }
+                row += vesa.pitch;
+            }
+        } else {
+            for (int y = y1; y < y2; ++y) {
+                for (int i = 0; i < count; ++i) {
+                    VESA_P16(row)[i] = (uint16_t) raw;
+                }
+                row += vesa.pitch;
+            }
+        }
+        return;
+    }
+
     for (int y = y1; y < y2; ++y) {
         VesaFillSpan(row, count, raw);
         row += vesa.pitch;

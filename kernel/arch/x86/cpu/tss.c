@@ -16,6 +16,9 @@ static pageable void x86LoadTss(uint16_t tss_selector) {
  *
  * The CPU is looked up with interrupts off, so we can't be moved onto another
  * CPU between finding its TSS and writing to it.
+ *
+ * This is one of the few raw cli/popf's. It's all right as it does nothing in between that takes a lock (which, with
+ * the count at 0, would turn the interrupts on when it released it), and puts the flag back as it was.
  */
 void ArchSetKernelEntryStack(size_t kernel_esp) {
     unsigned long flags;

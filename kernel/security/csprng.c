@@ -302,7 +302,11 @@ static uint32_t pending_events, pending_pos;
 
 /* no lock: racing updates are harmless as this is only jitter. */
 export void KeAddIrqTimeAsCsprngEntropy(void) {
-    uint32_t t = (uint32_t) KeGetTimeSinceBoot();   /* plus PIT counter / TSC if available */
+	/* Low 32 is far faster than full 64 bits (as no atomicity loops) - and we
+	 * we only using the low 32 bits for this entropy add anyway! */
+    uint32_t t = KeGetTimeSinceBootLow32();   
+
+	/* plus PIT counter / TSC if available */
     if (ArchIsPerformanceCounterFastToRead()) {
         t ^= (uint32_t) ArchGetPerformanceCounter();
     }

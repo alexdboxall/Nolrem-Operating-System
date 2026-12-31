@@ -1,17 +1,22 @@
 #include <stddef.h>
 #include <cpu.h>
+#include <interrupt.h>
 #include <heap.h>
 #include <panic.h>
 #include <machine/x86.h>
 
+/*
+ * These count like everything else that turns the interrupts off. (They used to save the flags and cli/popf, which
+ * would turn them back on if a lock were taken and released in between, as that would see the counter at 0.)
+ */
 size_t ArchLockToCpu(void) {
-    size_t flags;
-    asm volatile ("pushf\n\tcli\n\tpop %0" : "=r"(flags) : : "memory");
-    return flags;
+    KeAcquireIrqPrevent();
+    return 0;
 }
 
 void ArchUnlockFromCpu(size_t rv) {
-    asm ("push %0\n\tpopf" : : "rm"(rv) : "memory","cc");
+    (void) rv;
+    KeReleaseIrqPrevent();
 }
 
 int ArchGetCpuNum(void) {
@@ -28,8 +33,9 @@ pageable void ArchInitPlatformSpecificData(struct cpu_data* cpu) {
     cpu->platform_specific->tss = NULL;
     cpu->platform_specific->gdt = NULL;
     cpu->platform_specific->idt = NULL;
-    cpu->irq_disable_counter = 0;
-    cpu->saved_interrupt_enabled = true;
+    /* A CPU starts with its interrupts off. The first one is the same as it was before this (KeInitKernel() releases
+     * it); any other one is held off until it has started, and so does the same. */
+    cpu->irq_disable_counter = 1;
     cpu->platform_specific->feature_flags = 0;        /* set by x86EnableFeatures */
     x86EnableFeatures(cpu->platform_specific);
 }

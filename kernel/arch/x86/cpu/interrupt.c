@@ -30,11 +30,11 @@ __attribute__((always_inline)) inline bool ArchAreInterruptsEnabled(void) {
 }
 
 __attribute__((always_inline)) inline void ArchEnableInterrupts(void) {
-    asm volatile ("sti");
+    asm volatile ("sti" ::: "memory");
 }
 
 __attribute__((always_inline)) inline void ArchDisableInterrupts(void) {
-    asm volatile ("cli");
+    asm volatile ("cli" ::: "memory");
 }
 
 static void x86HandleInterruptProper(struct x86_regs* r) {

@@ -3,6 +3,9 @@
 #include <common.h>
 
 uint64_t KeGetTimeSinceBoot(void);
+
+/* Only the bottom 32 bits (it wraps every 4.29 seconds): see timer.c. Cheaper, for short differences. */
+uint32_t KeGetTimeSinceBootLow32(void);
 void KeSleepUntil(uint64_t ns);
 void KeSleepNano(uint64_t ns);
 void KeSleepMilli(uint64_t ms);

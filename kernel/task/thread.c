@@ -210,7 +210,6 @@ export struct thread* KeCreateThreadEx(struct vas* vas, void(*entry)(void*), voi
     thr->affinity_bitmask = -1;     /* all processors */
     thr->idling = false;
     thr->irq_disable_counter = 2;   /* BeginThread does TWO pops to IF state */
-    thr->saved_interrupt_enabled = true;
     thr->process = NULL;
 	KeInitStaticMutex(&thr->termination_wait_gate);
 	/*

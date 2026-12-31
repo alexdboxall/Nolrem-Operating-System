@@ -420,11 +420,11 @@ static struct thread* KeIdleUntilRunnable(void) {
          * after this point must take the lock, so it will bump the seq. */
         uint32_t og_seq = something_unblocked_seq;
         KeReleaseSpinlock(&sched_lock);
-        ArchEnableInterrupts();
+        uint32_t held = KeOpenIrqsForIdle();
         do {
             ArchIdle();
         } while (something_unblocked_seq == og_seq);
-        ArchDisableInterrupts();
+        KeCloseIrqsAfterIdle(held);
         KeAcquireSpinlock(&sched_lock);
 
         /* Prefer resuming ourselves: we're already off the queue, so no queue
@@ -543,10 +543,8 @@ void KeSwitchToThread(struct thread* thr) {
     thr->quanta = KeCalculateQuanta(thr);
     
     struct cpu_data* cpu = KeGetCpu();
-    old_thr->irq_disable_counter     = cpu->irq_disable_counter;   /* per-thread copies in struct thread */
-    old_thr->saved_interrupt_enabled = cpu->saved_interrupt_enabled;
+    old_thr->irq_disable_counter     = cpu->irq_disable_counter;   /* a per-thread copy in struct thread */
     cpu->irq_disable_counter         = thr->irq_disable_counter;
-    cpu->saved_interrupt_enabled     = thr->saved_interrupt_enabled;
 
     /* Before the switch, and with the scheduler lock held: once that is gone another CPU can run the old thread. */
     KeFpuSwitchOut(old_thr);

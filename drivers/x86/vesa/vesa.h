@@ -100,6 +100,9 @@ static inline bool VesaClipRect(int* x1, int* y1, int* x2, int* y2) {
     return *x1 < *x2 && *y1 < *y2;
 }
 
+/* Spans this many pixels wide or less are stored a pixel at a time, not with a REP (see VesaFillRect()). */
+#define VESA_NARROW_PIXELS  8
+
 /* pixel.c: the memory moving that everything else is built on. */
 void VesaFillSpan(volatile uint8_t* dst, int pixels, uint32_t raw);
 void VesaCopyBytes(volatile void* dst, const volatile void* src, size_t bytes);

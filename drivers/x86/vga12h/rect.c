@@ -53,16 +53,15 @@ void VgaSimpleRect(int x1, int y1, int x2, int y2, uint8_t color) {
             *ptr = color;
         }
 
-        // 2. Middle Aligned Bytes (Single outb for all rows)
+        // 2. Middle Aligned Bytes (Single outb for all rows). The bit mask is all ones, so every bit of the byte comes
+        // from the write and none from the latches: there is no need to read it first (and a read is the slowest thing
+        // that can be done to the card), and it can be done as dwords, which is 32 pixels at a time.
         if (start_byte + 1 < end_byte) {
             outb(VGA_GC_INDEX, 0x08); 
             outb(VGA_GC_DATA, 0xFF);
+            int middle = end_byte - start_byte - 1;
             for (int y = y1; y < y2; y++) {
-                volatile uint8_t* ptr = vram + (y * BYTES_PER_ROW) + start_byte + 1;
-                for (int b = start_byte + 1; b < end_byte; b++) {
-                    dummy = *ptr;
-                    *ptr++ = color;
-                }
+                VgaFillBytes(vram + (y * BYTES_PER_ROW) + start_byte + 1, middle, color);
             }
         }
 

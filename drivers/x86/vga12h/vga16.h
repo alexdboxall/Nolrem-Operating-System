@@ -34,6 +34,26 @@ static inline uint8_t inb(uint16_t port) {
     return ret;
 }
 
+/*
+ * Writes `count` bytes of `value` to video memory, as dwords where it can (a dword is 32 pixels). Only for when the
+ * byte is wanted exactly as it is: write mode 2 with a bit mask of all ones, where the card takes each byte as a colour
+ * for the 8 pixels of it and has no use for what is in the latches, so nothing has to be read first. The dwords are
+ * not 4-aligned to begin with, so the bytes before the first aligned one are done singly.
+ */
+static inline void VgaFillBytes(volatile uint8_t* dst, int count, uint8_t value) {
+    while (count > 0 && ((uintptr_t) dst & 3)) {
+        *dst++ = value;
+        --count;
+    }
+    size_t dwords = (size_t) count >> 2;
+    if (dwords != 0) {
+        __asm__ volatile ("rep stosl" : "+D" (dst), "+c" (dwords) : "a" ((uint32_t) value * 0x01010101u) : "memory");
+    }
+    for (int i = 0; i < (count & 3); ++i) {
+        *dst++ = value;
+    }
+}
+
 void VgaGetDither(uint32_t col, uint8_t* outbuffer);
 
 uint8_t VgaNearestColour(uint32_t col);

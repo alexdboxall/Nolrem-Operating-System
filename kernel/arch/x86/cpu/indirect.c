@@ -86,6 +86,7 @@ void ArchPatchKernelCode(uint8_t* code, size_t virt, size_t bytes) {
  */
 static size_t x86PatchKernelInMemory(void) {
     /* Allow us to write to kernel memory. */
+    KeAcquireIrqPrevent();
     size_t cr0 = x86GetCr0();
     cr0 &= ~(size_t) CR0_WRITE_PROTECT;
     x86SetCr0(cr0);
@@ -99,6 +100,7 @@ static size_t x86PatchKernelInMemory(void) {
 
     /* A jump, so that a 486 that has already looked at the bytes it is about to run does it again. */
     asm volatile ("jmp 1f\n1:" : : : "memory");
+    KeReleaseIrqPrevent();
     return 0;
 }
 
@@ -111,7 +113,7 @@ pageable void x86InitIndirectBranchTracking(void) {
     }
 
     patching_pads = true;
-    ArchRunWithIrqsOff(x86PatchKernelInMemory);
+    x86PatchKernelInMemory();
     KeLogPrintf("CPU FEATURE: %d indirect entry points have ENDBR32\n",
                 (int) (__stop___patchable_function_entries - __start___patchable_function_entries));
 

@@ -41,7 +41,6 @@ struct thread {
     uint16_t low_side_recursion_count : 5;
     uint16_t state                    : 3;
     uint16_t idling                   : 1;
-    uint16_t saved_interrupt_enabled  : 1;
     uint16_t kstack_managed           : 1;
     uint16_t flags                    : 4;
     uint16_t kstack_heap              : 1;      /* the kernel stack is from the heap (a small one, which isn't managed): it is freed with FreeHeap() */

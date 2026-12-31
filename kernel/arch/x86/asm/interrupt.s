@@ -23,6 +23,13 @@ InterruptCommonHandler:
 	mov ax, 0x30        ; reload per-CPU segment - user might have changed it
 	mov fs, ax
 
+	; Everything that enters the kernel here (all the gates are interrupt gates) has had IF cleared by the CPU, so
+	; count it as one more thing that is holding the interrupts off. That keeps 'IF is set exactly when
+	; irq_disable_counter is 0' true for all of the C code below, and is what lets KeReleaseIrqPrevent() know
+	; whether it should turn them back on without having to remember what they were. (16 is the offset of
+	; irq_disable_counter in struct cpu_data, which is checked in cpu.c.)
+	inc dword [fs:16]
+
 	; Clear alignment check and single step flags.
 	pushf
 	and dword [esp], ~0x00040100    ; Clear bit 8 (TF) and bit 18 (AC)
@@ -38,6 +45,11 @@ InterruptCommonHandler:
 	cld
     call x86HandleInterrupt
     add esp, 4
+
+    ; The matching decrement. (FS is still the per-CPU segment, of the CPU we are on now, which is not necessarily
+    ; the one we entered on if the thread was switched away and then resumed elsewhere. The counter is swapped
+    ; with the thread, so it has this frame's increment in it wherever it is.) The IRET restores IF from the frame.
+    dec dword [fs:16]
 
     pop gs
     pop fs

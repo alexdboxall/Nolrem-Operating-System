@@ -115,6 +115,11 @@ ArchResumeHighSide:
 	mov ax, 0x10
 	mov gs, ax
 
+	; The interrupt frame of the `int 0x61` that brought us here was abandoned, so the matching decrement of
+	; irq_disable_counter in InterruptCommonHandler never happens: do it here. (It is back to what it was at the call,
+	; and the POPFD below puts IF back to what it was then.)
+	dec dword [fs:16]
+
 	xor eax, eax			; success
 
 	pop ebp

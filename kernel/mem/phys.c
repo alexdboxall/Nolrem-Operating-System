@@ -356,9 +356,10 @@ export void KeLeaveMemoryEmergency(void) {
  * from somewhere that could block.
  */
 static bool KeCanDiscardHere(void) {
-    if (!KeIsSchedulingInitialised() || KeGetCurrentThread() == NULL || !ArchAreInterruptsEnabled()) {
+    if (!KeIsSchedulingInitialised() || KeGetCurrentThread() == NULL) {
         return false;
     }
+    /* The interrupts are on if and only if this is 0 (see irqctrl.c), so this is the same as asking them. */
     return KeGetCpu()->irq_disable_counter == 0;
 }
 

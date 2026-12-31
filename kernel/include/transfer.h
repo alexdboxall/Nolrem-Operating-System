@@ -29,6 +29,9 @@ struct transfer {
 };
 
 
+/* For tests only: lets kernel threads (those with no process) pass pointers that are not in the user area. */
+void KeTrustKernelThreadPointers(bool trust);
+
 int KePerformTransfer(void* trusted_buffer, struct transfer* untrusted_buffer, uint64_t len);
 int KeRevertTransfer(struct transfer* untrusted, uint64_t len);
 

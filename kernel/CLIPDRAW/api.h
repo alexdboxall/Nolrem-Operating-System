@@ -173,6 +173,44 @@ bool IsOpaqueColour(colour_t argb);
 
 
 
+/* Coordinate mapping and clipping of a DC */
+
+/*
+ * Painting is done in logical coordinates, which are turned into device coordinates (those of the window, then moved
+ * to where it is on the screen) by the DC's mapping: a point x in the window (logical) rectangle goes to the same
+ * place in the viewport (device) rectangle, so with equal extents it is only moved (by viewport origin - window origin),
+ * and with other extents it is stretched too. It starts as the identity.
+ *
+ * The origins have to be from -32768 to 32767, and the extents (which can be negative, to flip, but not 0) from
+ * -32767 to 32767. The setters return 0, or EINVAL for anything outside of that; the getters and converters return 0
+ * or an error (EINVAL for a bad DC, or what a bad pointer gives).
+ */
+int SetWindowOrigin(dc_t dc, int x, int y);
+int SetWindowExtent(dc_t dc, int x, int y);
+int SetViewportOrigin(dc_t dc, int x, int y);
+int SetViewportExtent(dc_t dc, int x, int y);
+int GetWindowOrigin(dc_t dc, struct point* out);
+int GetWindowExtent(dc_t dc, struct point* out);
+int GetViewportOrigin(dc_t dc, struct point* out);
+int GetViewportExtent(dc_t dc, struct point* out);
+
+/* Converts the point in place, one way or the other. Results that don't fit in 16 bits are limited to what does. */
+int LogicalToDevicePoint(dc_t dc, struct point* pt);
+int DeviceToLogicalPoint(dc_t dc, struct point* pt);
+
+/*
+ * The clip region of a DC is where it is allowed to draw, and it starts as the part of the window that can be seen.
+ * It can only be made smaller, never larger, so that drawing can't get out of the window (so there is no call to set it).
+ *
+ * RestrictDcClipRegion() makes it what it has in common with `rgn`, which is in logical coordinates, like the painting
+ * calls. Returns 0 or an error. GetDcClipRegion() returns a copy of the clip region (in device coordinates), or NULL
+ * with the last error set.
+ */
+int RestrictDcClipRegion(dc_t dc, region_t rgn);
+region_t GetDcClipRegion(dc_t dc);
+
+
+
 /* Painting Functions */
 
 // All of these return 0 on success, or an errno. Drawing is clipped to the DC's
@@ -387,6 +425,12 @@ struct point GetPenOrigin(pen_t pen);
 #define WM_SETWINTEXT           15
 #define WM_GETWINTEXT           16
 #define WM_GETWINTEXTLEN        17
+
+#define WM_CLEARCLIPBOARD       18  /* Sent to previous clipboard owner when cleared */
+#define WM_EVALUATECLIPBOARD    19  /* Evaluate a lazy-load clipboard format (i.e. it's requested )*/
+#define WM_EVALUATECLIPBOARDALL 20  /* Evaluate all lazy-load clipboard formats (i.e. app terminating
+                                       so we can't do lazy anymore, must all be put on real clipboard
+                                     )*/
 
 #define HIT_TOP_BORDER      (1 << 0)
 #define HIT_LEFT_BORDER     (1 << 1)

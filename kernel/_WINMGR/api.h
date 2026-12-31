@@ -93,6 +93,32 @@ window_t GetForegroundWindow(void);
 int RaiseWindowToTop(window_t win);
 
 
+/*
+ * Brings `win` in front of the others and makes it the foreground (active) window, as clicking on it would, telling
+ * the window and the one that it replaces about it. Only the caller's own windows (EACCES for others). Returns 0 or an error.
+ */
+int SetForegroundWindow(window_t win);
+
+
+/* Window text (the title) */
+
+/*
+ * Sets the title of a window of the caller's, from the null terminated string `text`, which can have up to 1023
+ * characters (ENAMETOOLONG if there are more). The window is redrawn to show it. Returns 0 or an error.
+ */
+int SetWindowText(window_t win, const char* text);
+
+/* The number of characters in the title of any window (not counting the terminator), or 0 with the last error set if it isn't one. */
+size_t GetWindowTextLength(window_t win);
+
+/*
+ * Copies the title of any window (and the null terminator) into `buffer`, which is `size` bytes long. If it doesn't all
+ * fit (or is more than 1023 characters, which is all that is ever given) then the start of it is copied, and it is null
+ * terminated all the same, and ERANGE is returned. Returns 0 or an error.
+ */
+int GetWindowText(window_t win, char* buffer, size_t size);
+
+
 /* Position and size */
 
 /* The position of the window in its parent (or on the screen, if it is a toplevel window). */

@@ -61,6 +61,7 @@ uint64_t GetUtcTime(void);
  *                                                      be a CPU cycle or a good deal longer, so
  *                                                      always use this rather than assuming
  *      SYSINFO_MEMORY                  struct memory_info
+ *      SYSINFO_CPU_TIMES               struct cpu_times
  *
  * `size` is the size of the buffer, which has to be at least as big as the
  * type's result (any extra is left alone). The exception is the structs, like
@@ -79,6 +80,7 @@ uint64_t GetUtcTime(void);
 #define SYSINFO_PERFORMANCE_COUNTER     3
 #define SYSINFO_PERFORMANCE_FREQUENCY   4
 #define SYSINFO_MEMORY                  5
+#define SYSINFO_CPU_TIMES               6
 
 /*
  * All sizes are in bytes. `total` and `free` are of the memory that the system is able to use, which is at most what
@@ -93,6 +95,26 @@ struct memory_info {
     uint64_t available;
     uint64_t page_size;
     uint64_t installed;
+};
+
+/*
+ * Where the CPUs' time has gone since the system started, in nanoseconds (the time is only kept to the tick of the system
+ * timer, so a short stretch is rounded). `idle` and `system` are added up over all of the CPUs, so with more than one they can
+ * go up by more than the time that passes. `idle` is the time with nothing to run, and `system` the time that the kernel
+ * itself (and the drivers, and the window manager) spent working. The rest of the time was spent in user programs.
+ *
+ * To work out how busy the machine was between two readings, take the difference of each, and
+ *
+ *      busy = 1 - (idle2 - idle1) / ((time_since_boot2 - time_since_boot1) * num_cpus)
+ *
+ * Ask for it twice with some time in between (a second or more, for a figure that means something): one reading says
+ * nothing about the present.
+ */
+struct cpu_times {
+    uint64_t time_since_boot;
+    uint64_t idle;
+    uint64_t system;
+    uint64_t num_cpus;
 };
 
 bool QuerySystemInformation(int type, void* buffer, size_t size);
@@ -110,6 +132,7 @@ uint32_t GetCpuSpeed(void);                 /* SYSINFO_CPU_SPEED, in kilohertz *
 uint64_t GetPerformanceCounter(void);       /* SYSINFO_PERFORMANCE_COUNTER */
 uint64_t GetPerformanceFrequency(void);     /* SYSINFO_PERFORMANCE_FREQUENCY, in ticks per second */
 bool GetMemoryInfo(struct memory_info* info);   /* SYSINFO_MEMORY */
+bool GetCpuTimes(struct cpu_times* times);      /* SYSINFO_CPU_TIMES */
 
 /*
  * The error from the last call to fail on this thread, as an errno value. Calls

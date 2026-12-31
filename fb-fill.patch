@@ -1,0 +1,177 @@
+diff --git a/drivers/x86/vesa/pixel.c b/drivers/x86/vesa/pixel.c
+index 0d42c67..e990f3b 100644
+--- a/drivers/x86/vesa/pixel.c
++++ b/drivers/x86/vesa/pixel.c
+@@ -8,6 +8,51 @@ static inline void VesaStosl(volatile void* dst, uint32_t value, size_t count) {
+     __asm__ volatile ("rep stosl" : "+D" (dst), "+c" (count) : "a" (value) : "memory");
+ }
+ 
++/*
++ * 24 bits a pixel: the bytes are b0, b1, b2, b0, b1, b2... with no alignment, so what is written in a dword depends
++ * on where in that it falls. A whole number of dwords is a multiple of 12 bytes, 4 pixels, which has the same bytes in
++ * the same places, so those are made once and then stored 3 at a time: a third of the writes (and none of them narrower
++ * than the card can take in one) of doing a byte at a time.
++ */
++static void VesaFillSpan24(volatile uint8_t* dst, int pixels, uint32_t raw) {
++    const uint8_t c[3] = { (uint8_t) raw, (uint8_t) (raw >> 8), (uint8_t) (raw >> 16) };
++    size_t bytes = (size_t) pixels * 3;
++    unsigned phase = 0;         /* which of the 3 is next */
++
++    while (bytes != 0 && ((uintptr_t) dst & 3)) {
++        *dst++ = c[phase];
++        phase = phase == 2 ? 0 : phase + 1;
++        --bytes;
++    }
++
++    uint32_t w[3];
++    for (unsigned k = 0; k < 3; ++k) {
++        unsigned p = (phase + 4 * k) % 3;
++        w[k] = (uint32_t) c[p] | ((uint32_t) c[(p + 1) % 3] << 8) | ((uint32_t) c[(p + 2) % 3] << 16)
++             | ((uint32_t) c[(p + 3) % 3] << 24);
++    }
++
++    while (bytes >= 12) {
++        VESA_P32(dst)[0] = w[0];
++        VESA_P32(dst)[1] = w[1];
++        VESA_P32(dst)[2] = w[2];
++        dst += 12;
++        bytes -= 12;
++    }
++    unsigned k = 0;
++    while (bytes >= 4) {
++        *VESA_P32(dst) = w[k++];
++        dst += 4;
++        bytes -= 4;
++    }
++    phase = (phase + 4 * k) % 3;
++    while (bytes != 0) {
++        *dst++ = c[phase];
++        phase = phase == 2 ? 0 : phase + 1;
++        --bytes;
++    }
++}
++
+ /* Sets 'pixels' pixels in a row to 'raw' (what VesaPack() gave). */
+ void VesaFillSpan(volatile uint8_t* dst, int pixels, uint32_t raw) {
+     if (pixels <= 0) {
+@@ -32,12 +77,7 @@ void VesaFillSpan(volatile uint8_t* dst, int pixels, uint32_t raw) {
+         break;
+ 
+     default:
+-        for (int i = 0; i < pixels; ++i) {
+-            dst[0] = (uint8_t) raw;
+-            dst[1] = (uint8_t) (raw >> 8);
+-            dst[2] = (uint8_t) (raw >> 16);
+-            dst += 3;
+-        }
++        VesaFillSpan24(dst, pixels, raw);
+         break;
+     }
+ }
+diff --git a/drivers/x86/vesa/rect.c b/drivers/x86/vesa/rect.c
+index 3c791ea..319da61 100644
+--- a/drivers/x86/vesa/rect.c
++++ b/drivers/x86/vesa/rect.c
+@@ -10,6 +10,31 @@ indirect void VesaFillRect(struct graphics_driver*, int x1, int y1, int x2, int
+     uint32_t raw = VesaPack(colour);
+     int count = x2 - x1;
+     volatile uint8_t* row = VesaPixelAddress(x1, y1);
++
++    /*
++     * ClipDraw draws its lines with this, so a lot of what it is asked for is a pixel or two wide, and for those the cost
++     * is all in the going round: the call, the choice of size, and the REP's start-up (several clocks, before the first
++     * store, on a 486) are all more than the stores. So they are done here, with the choice made once.
++     */
++    if (count <= VESA_NARROW_PIXELS && vesa.bytes_pp != 3) {
++        if (vesa.bytes_pp == 4) {
++            for (int y = y1; y < y2; ++y) {
++                for (int i = 0; i < count; ++i) {
++                    VESA_P32(row)[i] = raw;
++                }
++                row += vesa.pitch;
++            }
++        } else {
++            for (int y = y1; y < y2; ++y) {
++                for (int i = 0; i < count; ++i) {
++                    VESA_P16(row)[i] = (uint16_t) raw;
++                }
++                row += vesa.pitch;
++            }
++        }
++        return;
++    }
++
+     for (int y = y1; y < y2; ++y) {
+         VesaFillSpan(row, count, raw);
+         row += vesa.pitch;
+diff --git a/drivers/x86/vesa/vesa.h b/drivers/x86/vesa/vesa.h
+index 401d672..a1ee19e 100644
+--- a/drivers/x86/vesa/vesa.h
++++ b/drivers/x86/vesa/vesa.h
+@@ -100,6 +100,9 @@ static inline bool VesaClipRect(int* x1, int* y1, int* x2, int* y2) {
+     return *x1 < *x2 && *y1 < *y2;
+ }
+ 
++/* Spans this many pixels wide or less are stored a pixel at a time, not with a REP (see VesaFillRect()). */
++#define VESA_NARROW_PIXELS  8
++
+ /* pixel.c: the memory moving that everything else is built on. */
+ void VesaFillSpan(volatile uint8_t* dst, int pixels, uint32_t raw);
+ void VesaCopyBytes(volatile void* dst, const volatile void* src, size_t bytes);
+diff --git a/drivers/x86/vga12h/rect.c b/drivers/x86/vga12h/rect.c
+index a86698c..935708a 100644
+--- a/drivers/x86/vga12h/rect.c
++++ b/drivers/x86/vga12h/rect.c
+@@ -53,16 +53,15 @@ void VgaSimpleRect(int x1, int y1, int x2, int y2, uint8_t color) {
+             *ptr = color;
+         }
+ 
+-        // 2. Middle Aligned Bytes (Single outb for all rows)
++        // 2. Middle Aligned Bytes (Single outb for all rows). The bit mask is all ones, so every bit of the byte comes
++        // from the write and none from the latches: there is no need to read it first (and a read is the slowest thing
++        // that can be done to the card), and it can be done as dwords, which is 32 pixels at a time.
+         if (start_byte + 1 < end_byte) {
+             outb(VGA_GC_INDEX, 0x08); 
+             outb(VGA_GC_DATA, 0xFF);
++            int middle = end_byte - start_byte - 1;
+             for (int y = y1; y < y2; y++) {
+-                volatile uint8_t* ptr = vram + (y * BYTES_PER_ROW) + start_byte + 1;
+-                for (int b = start_byte + 1; b < end_byte; b++) {
+-                    dummy = *ptr;
+-                    *ptr++ = color;
+-                }
++                VgaFillBytes(vram + (y * BYTES_PER_ROW) + start_byte + 1, middle, color);
+             }
+         }
+ 
+diff --git a/drivers/x86/vga12h/vga16.h b/drivers/x86/vga12h/vga16.h
+index dba27eb..15f52a9 100644
+--- a/drivers/x86/vga12h/vga16.h
++++ b/drivers/x86/vga12h/vga16.h
+@@ -34,6 +34,26 @@ static inline uint8_t inb(uint16_t port) {
+     return ret;
+ }
+ 
++/*
++ * Writes `count` bytes of `value` to video memory, as dwords where it can (a dword is 32 pixels). Only for when the
++ * byte is wanted exactly as it is: write mode 2 with a bit mask of all ones, where the card takes each byte as a colour
++ * for the 8 pixels of it and has no use for what is in the latches, so nothing has to be read first. The dwords are
++ * not 4-aligned to begin with, so the bytes before the first aligned one are done singly.
++ */
++static inline void VgaFillBytes(volatile uint8_t* dst, int count, uint8_t value) {
++    while (count > 0 && ((uintptr_t) dst & 3)) {
++        *dst++ = value;
++        --count;
++    }
++    size_t dwords = (size_t) count >> 2;
++    if (dwords != 0) {
++        __asm__ volatile ("rep stosl" : "+D" (dst), "+c" (dwords) : "a" ((uint32_t) value * 0x01010101u) : "memory");
++    }
++    for (int i = 0; i < (count & 3); ++i) {
++        *dst++ = value;
++    }
++}
++
+ void VgaGetDither(uint32_t col, uint8_t* outbuffer);
+ 
+ uint8_t VgaNearestColour(uint32_t col);

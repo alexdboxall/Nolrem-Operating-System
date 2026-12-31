@@ -5,6 +5,7 @@
 #include <arch.h>
 #include <log.h>
 #include <vmm.h>
+#include <thread.h>
 
 /*
  * Checks that [user_addr, user_addr + size) is something a user is allowed to touch: inside the user area, not wrapping,
@@ -15,9 +16,25 @@
  * What this can't do is stop the mapping going away between here and the copy (another thread unmapping it), so the
  * copy has to be able to survive a fault; that needs a fixup table for the copy routine, and is still to do.
  */
+static volatile bool trust_kernel_thread_pointers;
+
+/*
+ * For tests, which call the system call handlers directly from a kernel thread, with pointers of their own (which are not
+ * in the user area, so they would be refused). While this is on, a thread that has no process doesn't have its pointers
+ * checked. User code has a process, so it never gets this, and nothing but a test turns it on. Turn it off when done.
+ */
+export void KeTrustKernelThreadPointers(bool trust) {
+    trust_kernel_thread_pointers = trust;
+}
+
 static int KeValidateCopy(const void* user_addr, size_t size, bool write) {
     size_t initial_address = (size_t) user_addr;
     size_t final_address = initial_address + size;      /* exclusive */
+
+    /* Only ever on while a test has it on: see KeTrustKernelThreadPointers(). */
+    if (trust_kernel_thread_pointers && KeGetCurrentThread()->process == NULL) {
+        return 0;
+    }
 
     if (size == 0) {
         return 0;

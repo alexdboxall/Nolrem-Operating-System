@@ -1,0 +1,1528 @@
+diff --git a/drivers/common/clipdraw/test/test_dc_syscalls.c b/drivers/common/clipdraw/test/test_dc_syscalls.c
+index fe37802..14df012 100644
+--- a/drivers/common/clipdraw/test/test_dc_syscalls.c
++++ b/drivers/common/clipdraw/test/test_dc_syscalls.c
+@@ -1,7 +1,7 @@
+ /*
+  * Tests for the DC system calls (syscall/dcmapping.c and dcclipregion.c). They call the handlers directly from a kernel
+- * thread, as the dispatcher would, so they need the kernel to let a kernel thread pass kernel pointers as if they were
+- * user ones (trusted callers, see KeValidateCopy()). Call RunClipdrawDcSyscallTests() once CLIPDRAW is loaded; it is not
++ * thread, as the dispatcher would, so they turn on KeTrustKernelThreadPointers() while they run, to be able to pass pointers
++ * of their own. Call RunClipdrawDcSyscallTests() once CLIPDRAW is loaded; it is not
+  * part of the driver (the Makefile leaves out test/).
+  *
+  * Failures are logged and counted (rather than asserted) so that this also reports on a release build.
+@@ -12,6 +12,7 @@
+ #include <errno.h>
+ #include <log.h>
+ #include <syscall.h>
++#include <transfer.h>
+ #include <thread.h>
+ #include <CLIPDRAW/api.h>
+ #include <CLIPDRAW/clipdraw_internal.h>
+@@ -181,8 +182,10 @@ static void TestClipRegion(void) {
+ 
+ void RunClipdrawDcSyscallTests(void) {
+     failures = 0;
++    KeTrustKernelThreadPointers(true);
+     TestMapping();
+     TestClipRegion();
++    KeTrustKernelThreadPointers(false);
+     if (failures == 0) {
+         KeLogPrintf("clipdraw dc syscall tests: ALL PASSED\n");
+     } else {
+diff --git a/drivers/common/winmgr/test/test_syscalls.c b/drivers/common/winmgr/test/test_syscalls.c
+index 5851d8a..59897af 100644
+--- a/drivers/common/winmgr/test/test_syscalls.c
++++ b/drivers/common/winmgr/test/test_syscalls.c
+@@ -1,7 +1,7 @@
+ /*
+  * Tests for the window manager's text and foreground system calls (syscall/windowtext.c). They call the handlers
+- * directly from a kernel thread, as the dispatcher would, so they need the kernel to let a kernel thread pass kernel pointers
+- * as if they were user ones (trusted callers, see KeValidateCopy()). Call RunWmTextSyscallTests() once the window manager
++ * directly from a kernel thread, as the dispatcher would, so they turn on KeTrustKernelThreadPointers() while they run, to be able to pass pointers
++ * of their own. Call RunWmTextSyscallTests() once the window manager
+  * is running (it needs the desktop); it is not part of the driver (the Makefile leaves out test/).
+  *
+  * Failures are logged and counted (rather than asserted) so that this also reports on a release build.
+@@ -13,6 +13,7 @@
+ #include <errno.h>
+ #include <log.h>
+ #include <syscall.h>
++#include <transfer.h>
+ #include <thread.h>
+ #include <_WINMGR/api.h>
+ #include <_WINMGR/winmgr_internal.h>
+@@ -162,9 +163,11 @@ static void TestForeground(void) {
+ 
+ void RunWmTextSyscallTests(void) {
+     failures = 0;
++    KeTrustKernelThreadPointers(true);
+     TestText();
+     TestNotOwned();
+     TestForeground();
++    KeTrustKernelThreadPointers(false);
+     if (failures == 0) {
+         KeLogPrintf("wm text syscall tests: ALL PASSED\n");
+     } else {
+diff --git a/kernel/include/file.h b/kernel/include/file.h
+index a0cd8da..de448d2 100644
+--- a/kernel/include/file.h
++++ b/kernel/include/file.h
+@@ -4,6 +4,7 @@
+ #include <sys/types.h>
+ #include <spinlock.h>
+ #include <obj.h>
++#include <mutex.h>
+ 
+ struct vnode;
+ 
+@@ -11,6 +12,13 @@ struct file {
+     struct obj_header hdr;
+     size_t seek_position;
+     struct vnode* node;
++
++    /*
++     * Held by the system calls (syscall/userfile.c) for as long as it takes to read or write at the seek position and
++     * move it on, so that two threads using the same handle don't read the same bytes, or write over each other.
++     * Kernel code that passes its own offsets (as everything else does) doesn't use it.
++     */
++    struct mutex pos_lock;
+     int flags : 30;
+     int can_read : 1;
+     int can_write : 1;
+diff --git a/kernel/include/syscall.h b/kernel/include/syscall.h
+index b8fa132..0cd16be 100644
+--- a/kernel/include/syscall.h
++++ b/kernel/include/syscall.h
+@@ -42,7 +42,9 @@
+     X(CreateSemaphore) X(AcquireSemaphore) X(ReleaseSemaphore) \
+     X(CreateMutex) X(AcquireMutex) X(ReleaseMutex) \
+     X(CreateRwLock) X(AcquireRwLock) X(ReleaseRwLock) \
+-    X(UserAppPtr)
++    X(UserAppPtr) \
++    X(OpenFile) X(ReadFile) X(WriteFile) X(SeekFile) \
++    X(StatFile) X(SetFileSize) X(RemoveFile) X(RemoveDirectory)
+ 
+ #define CD_SYSCALLS(X) \
+     X(EmptyOrEveryRegion) X(GetRegionCombination) X(CreateRectRegion) X(CreateEllipseRegion) \
+diff --git a/kernel/include/transfer.h b/kernel/include/transfer.h
+index 1bc3262..ca68582 100644
+--- a/kernel/include/transfer.h
++++ b/kernel/include/transfer.h
+@@ -29,6 +29,9 @@ struct transfer {
+ };
+ 
+ 
++/* For tests only: lets kernel threads (those with no process) pass pointers that are not in the user area. */
++void KeTrustKernelThreadPointers(bool trust);
++
+ int KePerformTransfer(void* trusted_buffer, struct transfer* untrusted_buffer, uint64_t len);
+ int KeRevertTransfer(struct transfer* untrusted, uint64_t len);
+ 
+diff --git a/kernel/include/userfile.h b/kernel/include/userfile.h
+new file mode 100644
+index 0000000..f640819
+--- /dev/null
++++ b/kernel/include/userfile.h
+@@ -0,0 +1,99 @@
++#pragma once
++
++#include <stddef.h>
++#include <stdint.h>
++#include <stdbool.h>
++#include <sys/types.h>
++#include <sys/stat.h>
++#include <dirent.h>
++#include <fcntl.h>
++
++/*
++ * Files and directories for usermode. The system call numbers are in syscall.h, and the implementations in
++ * syscall/userfile.c, on top of the kernel's own (vfs.h).
++ *
++ * An open file is an object like any other, so the handle that OpenFile() gives back is closed with Deref()
++ * (uobj.h) when you have finished with it (and a Ref() of it is another handle to the same open file, which shares
++ * its seek position, as a dup() would). GetObjectType() of it is OBJ_FILE, and is the same for a directory.
++ *
++ * Everything but OpenFile() returns 0 or an error number (which is also set as the last error, see GetLastError()).
++ * OpenFile() returns the handle, or NULL with the last error set. The errors that are common to them all:
++ *
++ *      EINVAL          not a handle to an open file (or one that has been closed), or a bad argument
++ *      EFAULT/EINVAL   a pointer that isn't to memory that the program can use
++ *      ENOMEM          out of memory
++ *      ENAMETOOLONG    a path of 2000 characters or more
++ *
++ * and the rest are what the filesystem says (ENOENT, ENOTDIR, EEXIST, ENOSPC, EIO, ...).
++ *
++ * PATHS are absolute, in the form `drv0:/dir/file.txt`: the name of the mounted filesystem, a colon, then the path
++ * within it. There are no relative paths yet, as there is no working directory.
++ *
++ * OFFSETS and sizes are 32 bit (the filesystems' are too). Nothing past 4GB - 1 can be read or written.
++ *
++ * There is no checking of who may open what. Any program can open anything that the kernel has mounted.
++ */
++
++struct file_handle;
++typedef struct file_handle* file_t;
++
++#ifndef SEEK_SET
++#define SEEK_SET    0
++#define SEEK_CUR    1
++#define SEEK_END    2
++#endif
++
++/*
++ * Opens (and with O_CREAT makes) the file or directory at `path`. `flags` are those of fcntl.h: one of O_RDONLY,
++ * O_WRONLY and O_RDWR, with any of O_CREAT, O_EXCL, O_TRUNC, O_APPEND and O_NONBLOCK. Anything else is EINVAL.
++ * `mode` is only looked at with O_CREAT (and the filesystems at the moment ignore it).
++ *
++ * A directory can only be opened to read (EISDIR if not). The seek position starts at 0.
++ *
++ * Returns NULL with the last error set on failure: ENOENT (no such file, or with a missing part of the path),
++ * EEXIST (O_CREAT with O_EXCL), EISDIR, ENODEV (no filesystem called that).
++ */
++file_t OpenFile(const char* path, int flags, mode_t mode);
++
++/*
++ * Reads up to `size` bytes from the seek position, which moves on by what was read, and puts how many that was
++ * in `*done` (which can be NULL if it isn't wanted). Reading from the end of the file (or past it) is not an error:
++ * it reads 0 bytes, and a read that starts before it but goes past gives what there is. Anything short of `size` means that.
++ *
++ * If something goes wrong part of the way through, then what had been read up to there is returned as a success, and
++ * the error is returned by the read that follows. EBADF if the file wasn't opened to read.
++ *
++ * Reading a DIRECTORY gives one struct dirent (dirent.h) for each 256 bytes of `size`, though at most one comes
++ * back for each call at the moment, and 0 bytes when there are no more. So read with a size of sizeof(struct dirent).
++ */
++int ReadFile(file_t file, void* buffer, size_t size, size_t* done);
++
++/*
++ * Writes `size` bytes at the seek position (or at the end of the file, with O_APPEND), which moves on by what was written,
++ * and puts how many that was in `*done`. Writing past the end makes the file longer (with zeros between, if there was a gap).
++ * A write that doesn't all go (the disk is full) writes what it can, and the error is returned by the one after.
++ * EBADF if the file wasn't opened to write, EFBIG if it would go over the largest size there is.
++ */
++int WriteFile(file_t file, const void* buffer, size_t size, size_t* done);
++
++/*
++ * Moves the seek position to `offset` bytes from the start (SEEK_SET), from where it is now (SEEK_CUR), or from the end
++ * of the file (SEEK_END), and puts where it ended up in `*new_position` (which can be NULL). `offset` is signed, so
++ * it is limited to 2GB either way. EINVAL if that would be before the start (or `whence` is wrong), EOVERFLOW if it would
++ * be past 4GB - 1. Going past the end is allowed: a write there makes the file longer.
++ * (For a directory, the position is in bytes, and has to be a multiple of sizeof(struct dirent).)
++ */
++int SeekFile(file_t file, int whence, int offset, uint32_t* new_position);
++
++/* Gets the details of what is open (its size, type, ...) into `*info`. */
++int StatFile(file_t file, struct stat* info);
++
++/*
++ * Makes the file `size` bytes long, cutting off the end or adding zeros. The seek position isn't moved. EBADF if the file
++ * wasn't opened to write, EISDIR for a directory, and what the filesystem says if it can't (EINVAL for one that can't).
++ */
++int SetFileSize(file_t file, size_t size);
++
++/* Deletes a file (EISDIR for a directory) or an empty directory (ENOTDIR for a file, and the filesystem's error if the directory is not empty). */
++int RemoveFile(const char* path);
++int RemoveDirectory(const char* path);
+diff --git a/kernel/syscall/userfile.c b/kernel/syscall/userfile.c
+new file mode 100644
+index 0000000..0cb2560
+--- /dev/null
++++ b/kernel/syscall/userfile.c
+@@ -0,0 +1,350 @@
++#include <common.h>
++#include <obj.h>
++#include <string.h>
++#include <heap.h>
++#include <phys.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <aio.h>
++#include <file.h>
++#include <vfs.h>
++#include <vnode.h>
++#include <transfer.h>
++#include <syscall.h>
++#include <userfile.h>
++
++/*
++ * The longest path that will be looked at (what KeOpenFile() allows; a path that is this long or longer is ENAMETOOLONG).
++ * The buffer has room for a terminator and one more, so that one that is too long can be told from one that just fits.
++ */
++#define USER_PATH_MAX       2000
++
++/*
++ * Reads and writes are done through a buffer in the kernel, a piece at a time: what answers a request is a filesystem's
++ * own thread, which has the kernel's address space, not the program's, so it couldn't be given the program's buffer to
++ * copy to or from. The pieces are this big (or less, for a smaller read or write).
++ */
++#define USER_FILE_CHUNK     16384
++
++#define USER_OPEN_FLAGS     (O_ACCMODE | O_CREAT | O_EXCL | O_TRUNC | O_APPEND | O_NONBLOCK)
++
++static size_t KeFileFail(int err) {
++    KeSetLastUserError(err);
++    return (size_t) err;
++}
++
++/* Gets what the user wrote for a path in a new kernel buffer (free with FreeHeap), or the error. */
++static int KeReadUserPath(size_t user_ptr, char** out) {
++    size_t size = USER_PATH_MAX + 2;
++    char* path = KeAllocHeap(size);
++    if (path == NULL) {
++        return ENOMEM;
++    }
++    int res = KeReadStringFromUsermode(path, (const char*) user_ptr, size);
++    if (res == 0 && strlen(path) >= USER_PATH_MAX) {
++        res = ENAMETOOLONG;
++    }
++    if (res != 0) {
++        FreeHeap(path);
++        return res;
++    }
++    *out = path;
++    return 0;
++}
++
++static struct file* KeUserFileFromHandle(size_t handle) {
++    return KeValidateUserObjectAndAtomicallyRef((void*) handle, OBJ_FILE);
++}
++
++/* Does one transfer of the kernel's (to or from the file, at `offset`), and waits for it. Gives how much of it was done. */
++static int KeUserFileChunk(struct file* file, void* kernel_buffer, size_t length, size_t offset, bool write, size_t* done) {
++    struct aio aio;
++    struct transfer tr = KeCreateKernelTransfer(kernel_buffer, length, offset, write ? TRANSFER_WRITE : TRANSFER_READ);
++    KeCreateIO(&aio, file, tr, NULL, NULL);
++    int res = (write ? KeWriteFile : KeReadFile)(&aio);
++    if (res == 0) {
++        res = KeWaitIO(&aio, TIMEOUT_INFINITE);
++    }
++    /* (Everything below the transfer is copied back into the one in the aio once it is done.) */
++    *done = res == 0 ? length - (size_t) aio.transfer.length_remaining : 0;
++    return res;
++}
++
++/* Says how much was done to the user, if they asked. */
++static int KeUserFileReportDone(size_t done_ptr, size_t done) {
++    if (done_ptr == 0) {
++        return 0;
++    }
++    return KeWriteWordToUsermode((size_t*) done_ptr, done);
++}
++
++/*
++ * The one that does both ReadFile and WriteFile. The position is held (with the lock) from the first piece to the last, so
++ * that two threads using one handle each get a stretch of their own.
++ */
++static size_t KeUserFileTransfer(size_t handle, size_t buffer, size_t size, size_t done_ptr, bool write) {
++    if (size != 0 && buffer == 0) {
++        return KeFileFail(EINVAL);
++    }
++    if (KeIsOutOfMemory()) {
++        return KeFileFail(ENOMEM);
++    }
++    struct file* file = KeUserFileFromHandle(handle);
++    if (file == NULL) {
++        return KeFileFail(EINVAL);
++    }
++    if (write ? !file->can_write : !file->can_read) {
++        KeDerefObject(file);
++        return KeFileFail(EBADF);
++    }
++
++    size_t chunk = size < USER_FILE_CHUNK ? size : USER_FILE_CHUNK;
++    uint8_t* bounce = chunk == 0 ? NULL : KeAllocHeap(chunk);
++    if (chunk != 0 && bounce == NULL) {
++        KeDerefObject(file);
++        return KeFileFail(ENOMEM);
++    }
++
++    int res = KeAcquireMutex(&file->pos_lock, TIMEOUT_INFINITE);
++    if (res != 0) {
++        FreeHeap(bounce);
++        KeDerefObject(file);
++        return KeFileFail(res);
++    }
++    size_t total = 0;
++    while (total < size) {
++        if (write && (file->flags & O_APPEND)) {
++            file->seek_position = (size_t) file->node->stat.st_size;
++        }
++
++        size_t position = file->seek_position;
++        size_t want = size - total < chunk ? size - total : chunk;
++        if (position > UINT32_MAX - want) {
++            /* Not past what an offset can be (it would wrap round to the start). */
++            want = UINT32_MAX - position;
++            if (want == 0) {
++                res = EFBIG;
++                break;
++            }
++        }
++
++        size_t moved = 0;
++        if (write) {
++            struct transfer from_user = KeCreateTransferReadingFromUser((const void*) (buffer + total), want, 0);
++            res = KePerformTransfer(bounce, &from_user, want);
++            if (res == 0) {
++                res = KeUserFileChunk(file, bounce, want, position, true, &moved);
++            }
++        } else {
++            res = KeUserFileChunk(file, bounce, want, position, false, &moved);
++            if (res == 0 && moved != 0) {
++                struct transfer to_user = KeCreateTransferWritingToUser((void*) (buffer + total), moved, 0);
++                res = KePerformTransfer(bounce, &to_user, moved);
++                if (res != 0) {
++                    moved = 0;      /* never got to them, so the position doesn't move over it */
++                }
++            }
++        }
++
++        file->seek_position = position + moved;
++        total += moved;
++        if (res != 0 || moved < want) {
++            /* An error, or the end of the file (or the end of the disk): that is as much as there is. */
++            break;
++        }
++    }
++    KeReleaseMutex(&file->pos_lock);
++    if (bounce != NULL) {
++        FreeHeap(bounce);
++    }
++    KeDerefObject(file);
++
++    /* What was done before a failure is a success, and the failure is for the next call to find. */
++    if (total != 0) {
++        res = 0;
++    }
++    int report = KeUserFileReportDone(done_ptr, total);
++    if (res == 0) {
++        res = report;
++    }
++    return res == 0 ? 0 : KeFileFail(res);
++}
++
++indirect pageable size_t SysOpenFile(size_t path_ptr, size_t flags, size_t mode, size_t) {
++    if ((flags & ~(size_t) USER_OPEN_FLAGS) != 0 || (flags & O_ACCMODE) == O_ACCMODE) {
++        KeFileFail(EINVAL);
++        return 0;
++    }
++    if (KeIsOutOfMemory()) {
++        KeFileFail(ENOMEM);
++        return 0;
++    }
++    char* path;
++    int res = KeReadUserPath(path_ptr, &path);
++    if (res != 0) {
++        KeFileFail(res);
++        return 0;
++    }
++
++    struct file* file = NULL;
++    res = KeOpenFile(path, (int) flags, (mode_t) (mode & (S_IRWXU | S_IRWXG | S_IRWXO)), &file);
++    FreeHeap(path);
++    if (res != 0) {
++        KeFileFail(res);
++        return 0;
++    }
++
++    /* The handle takes our reference to the file (and gives it up itself if it can't be made). */
++    size_t handle = (size_t) KeCreateUserRef(file);
++    if (handle == 0) {
++        KeSetLastUserError(ENOMEM);
++    }
++    return handle;
++}
++
++indirect pageable size_t SysReadFile(size_t handle, size_t buffer, size_t size, size_t done_ptr) {
++    return KeUserFileTransfer(handle, buffer, size, done_ptr, false);
++}
++
++indirect pageable size_t SysWriteFile(size_t handle, size_t buffer, size_t size, size_t done_ptr) {
++    return KeUserFileTransfer(handle, buffer, size, done_ptr, true);
++}
++
++indirect pageable size_t SysSeekFile(size_t handle, size_t whence, size_t offset, size_t position_ptr) {
++    if (whence != SEEK_SET && whence != SEEK_CUR && whence != SEEK_END) {
++        return KeFileFail(EINVAL);
++    }
++    struct file* file = KeUserFileFromHandle(handle);
++    if (file == NULL) {
++        return KeFileFail(EINVAL);
++    }
++
++    /* The offset is a signed 32 bit number, whatever the size of a word is. */
++    int64_t delta = (int32_t) (uint32_t) offset;
++    int res = KeAcquireMutex(&file->pos_lock, TIMEOUT_INFINITE);
++    if (res != 0) {
++        KeDerefObject(file);
++        return KeFileFail(res);
++    }
++    int64_t base = whence == SEEK_SET ? 0 : (whence == SEEK_CUR ? (int64_t) file->seek_position : (int64_t) file->node->stat.st_size);
++    int64_t target = base + delta;
++    if (target < 0) {
++        res = EINVAL;
++    } else if (target > (int64_t) UINT32_MAX) {
++        res = EOVERFLOW;
++    } else {
++        file->seek_position = (size_t) target;
++    }
++    KeReleaseMutex(&file->pos_lock);
++    KeDerefObject(file);
++
++    if (res == 0 && position_ptr != 0) {
++        res = KeWriteWordToUsermode((size_t*) position_ptr, (size_t) target);
++    }
++    return res == 0 ? 0 : KeFileFail(res);
++}
++
++indirect pageable size_t SysStatFile(size_t handle, size_t stat_ptr, size_t, size_t) {
++    struct file* file = KeUserFileFromHandle(handle);
++    if (file == NULL) {
++        return KeFileFail(EINVAL);
++    }
++    struct stat info = file->node->stat;
++    KeDerefObject(file);
++
++    struct transfer to_user = KeCreateTransferWritingToUser((void*) stat_ptr, sizeof(struct stat), 0);
++    int res = KePerformTransfer(&info, &to_user, sizeof(struct stat));
++    return res == 0 ? 0 : KeFileFail(res);
++}
++
++indirect pageable size_t SysSetFileSize(size_t handle, size_t size, size_t, size_t) {
++    if (KeIsOutOfMemory()) {
++        return KeFileFail(ENOMEM);
++    }
++    struct file* file = KeUserFileFromHandle(handle);
++    if (file == NULL) {
++        return KeFileFail(EINVAL);
++    }
++    if (!file->can_write) {
++        KeDerefObject(file);
++        return KeFileFail(EBADF);
++    }
++    if (IFTODT(file->node->stat.st_mode) != DT_REG) {
++        KeDerefObject(file);
++        return KeFileFail(IFTODT(file->node->stat.st_mode) == DT_DIR ? EISDIR : EINVAL);
++    }
++
++    /* Done between reads and writes, not part of one. */
++    int res = KeAcquireMutex(&file->pos_lock, TIMEOUT_INFINITE);
++    if (res == 0) {
++        struct aio aio;
++        res = KeCreateTruncateIO(&aio, file->node, (off_t) size, NULL, NULL);
++        if (res == 0) {
++            res = VnodeTruncate(&aio);
++            if (res != 0) {
++                /* Never queued, so nothing will signal it: finish it here to give back what it holds (as KeOpenFile does). */
++                KeSignalDoneIO(&aio, res);
++                KeWaitIO(&aio, TIMEOUT_INFINITE);
++            } else {
++                res = KeWaitIO(&aio, TIMEOUT_INFINITE);
++            }
++        }
++        KeReleaseMutex(&file->pos_lock);
++    }
++    KeDerefObject(file);
++    return res == 0 ? 0 : KeFileFail(res);
++}
++
++static size_t KeUserRemove(size_t path_ptr, bool directory) {
++    if (KeIsOutOfMemory()) {
++        return KeFileFail(ENOMEM);
++    }
++    char* path;
++    int res = KeReadUserPath(path_ptr, &path);
++    if (res != 0) {
++        return KeFileFail(res);
++    }
++    res = KeRemoveFileOrDirectory(path, directory);
++    FreeHeap(path);
++    return res == 0 ? 0 : KeFileFail(res);
++}
++
++indirect pageable size_t SysRemoveFile(size_t path_ptr, size_t, size_t, size_t) {
++    return KeUserRemove(path_ptr, false);
++}
++
++indirect pageable size_t SysRemoveDirectory(size_t path_ptr, size_t, size_t, size_t) {
++    return KeUserRemove(path_ptr, true);
++}
++
++export pageableuserexec file_t OpenFile(const char* path, int flags, mode_t mode) {
++    return (file_t) SystemCall4(SYS_OpenFile, (size_t) path, (size_t) flags, (size_t) mode);
++}
++
++export pageableuserexec int ReadFile(file_t file, void* buffer, size_t size, size_t* done) {
++    return (int) SystemCall(SYS_ReadFile, (size_t) file, (size_t) buffer, size, (size_t) done);
++}
++
++export pageableuserexec int WriteFile(file_t file, const void* buffer, size_t size, size_t* done) {
++    return (int) SystemCall(SYS_WriteFile, (size_t) file, (size_t) buffer, size, (size_t) done);
++}
++
++export pageableuserexec int SeekFile(file_t file, int whence, int offset, uint32_t* new_position) {
++    return (int) SystemCall(SYS_SeekFile, (size_t) file, (size_t) whence, (size_t) offset, (size_t) new_position);
++}
++
++export pageableuserexec int StatFile(file_t file, struct stat* info) {
++    return (int) SystemCall3(SYS_StatFile, (size_t) file, (size_t) info);
++}
++
++export pageableuserexec int SetFileSize(file_t file, size_t size) {
++    return (int) SystemCall3(SYS_SetFileSize, (size_t) file, size);
++}
++
++export pageableuserexec int RemoveFile(const char* path) {
++    return (int) SystemCall2(SYS_RemoveFile, (size_t) path);
++}
++
++export pageableuserexec int RemoveDirectory(const char* path) {
++    return (int) SystemCall2(SYS_RemoveDirectory, (size_t) path);
++}
+diff --git a/kernel/test/_test.c b/kernel/test/_test.c
+index 46b8b0f..4af1fca 100644
+--- a/kernel/test/_test.c
++++ b/kernel/test/_test.c
+@@ -11,6 +11,7 @@ extern void RunUserSyncTests(void);
+ extern void RunUserCopyTests(void);
+ extern void RunProcessHandleTests(void);
+ extern void RunSysinfoTests(void);
++extern void RunUserFileTests(void);
+ extern void RunFpuTests(void);
+ extern void RunPhysTests(void);
+ extern void RunHeapTests(void);
+@@ -55,6 +56,7 @@ export void RunTestSuite(void) {
+     RunUserCopyTests();
+     RunProcessHandleTests();
+     RunSysinfoTests();
++    RunUserFileTests();
+ 
+     /* FAT tests */
+     RunSfnTests();
+diff --git a/kernel/test/corekrnl/test_user_file.c b/kernel/test/corekrnl/test_user_file.c
+new file mode 100644
+index 0000000..08ab6eb
+--- /dev/null
++++ b/kernel/test/corekrnl/test_user_file.c
+@@ -0,0 +1,564 @@
++/*
++ * Tests for the file system calls (syscall/userfile.c). They call the handlers directly, as the dispatcher would, from
++ * a kernel thread (which can pass its own pointers while KeTrustKernelThreadPointers() is on).
++ *
++ * The files are in a small filesystem that is all in memory, which is made and mounted here as "memtest:", so
++ * that this needs no disk (and no filesystem driver). It does what a real one would: the requests are given to the
++ * VFS's operations, and it answers with the number of bytes that were done by using up the transfer, as FAT does.
++ */
++
++#include <_test.h>
++#include <common.h>
++#include <heap.h>
++#include <obj.h>
++#include <aio.h>
++#include <vfs.h>
++#include <vnode.h>
++#include <syscall.h>
++#include <userfile.h>
++#include <usersync.h>
++#include <uobj.h>
++#include <thread.h>
++#include <errno.h>
++#include <dirent.h>
++#include <string.h>
++
++#define MAX_CHILDREN    8
++
++struct memnode {
++    uint8_t* bytes;
++    size_t size;
++    int count;
++    char names[MAX_CHILDREN][32];
++    struct vnode* children[MAX_CHILDREN];
++};
++
++static struct vnode* MakeNode(bool directory);
++
++static bool IsDir(struct vnode* node) {
++    return IFTODT(node->stat.st_mode) == DT_DIR;
++}
++
++indirect static int MemFollow(struct vnode* dir, struct vnode** out, const char* name) {
++    struct memnode* d = dir->data;
++    if (!IsDir(dir)) {
++        return ENOTDIR;
++    }
++    for (int i = 0; i < d->count; ++i) {
++        if (!strcmp(d->names[i], name)) {
++            KeRefObject(d->children[i]);
++            *out = d->children[i];
++            return 0;
++        }
++    }
++    return ENOENT;
++}
++
++indirect static int MemCreate(struct vnode* dir, struct vnode** out, const char* name, int, mode_t) {
++    struct memnode* d = dir->data;
++    if (d->count == MAX_CHILDREN) {
++        return ENOSPC;
++    }
++    struct vnode* child = MakeNode(false);
++    if (child == NULL) {
++        return ENOMEM;
++    }
++    strcpy(d->names[d->count], name);
++    d->children[d->count++] = child;        /* the directory keeps the reference that was made with it */
++    KeRefObject(child);
++    *out = child;
++    return 0;
++}
++
++indirect static int MemRead(struct aio* io) {
++    struct vnode* node = io->node;
++    struct memnode* n = node->data;
++    struct transfer* tr = &io->transfer;
++    int res = 0;
++
++    if (IsDir(node)) {
++        uint64_t index = tr->offset / sizeof(struct dirent);
++        if (tr->offset % sizeof(struct dirent) != 0) {
++            res = EINVAL;
++        } else if (index < (uint64_t) n->count) {
++            struct dirent de;
++            memset(&de, 0, sizeof(de));
++            strcpy(de.d_name, n->names[index]);
++            de.d_namlen = (uint8_t) strlen(de.d_name);
++            de.d_type = (uint8_t) IFTODT(n->children[index]->stat.st_mode);
++            res = KePerformTransfer(&de, tr, sizeof(de));
++        }
++    } else if (tr->offset < n->size) {
++        size_t left = n->size - (size_t) tr->offset;
++        res = KePerformTransfer(n->bytes + tr->offset, tr, left);
++    }
++    KeSignalDoneIO(io, res);
++    return 0;
++}
++
++static int MemResize(struct vnode* node, size_t size) {
++    struct memnode* n = node->data;
++    uint8_t* bigger = size == 0 ? NULL : KeAllocHeap(size);
++    if (size != 0 && bigger == NULL) {
++        return ENOMEM;
++    }
++    if (bigger != NULL) {
++        memset(bigger, 0, size);
++        memcpy(bigger, n->bytes, n->size < size ? n->size : size);
++    }
++    if (n->bytes != NULL) {
++        FreeHeap(n->bytes);
++    }
++    n->bytes = bigger;
++    n->size = size;
++    node->stat.st_size = size;
++    return 0;
++}
++
++indirect static int MemWrite(struct aio* io) {
++    struct vnode* node = io->node;
++    struct memnode* n = node->data;
++    struct transfer* tr = &io->transfer;
++    size_t end = (size_t) tr->offset + (size_t) tr->length_remaining;
++    int res = 0;
++    if (end > n->size) {
++        res = MemResize(node, end);
++    }
++    if (res == 0) {
++        res = KePerformTransfer(n->bytes + tr->offset, tr, tr->length_remaining);
++    }
++    KeSignalDoneIO(io, res);
++    return 0;
++}
++
++indirect static int MemTruncate(struct aio* io) {
++    int res = MemResize(io->node, (size_t) io->args.truncate.size);
++    KeSignalDoneIO(io, res);
++    return 0;
++}
++
++/* Takes it out of the directory that it is in (there is only the root), and is what stops it from being found again. */
++static struct vnode* memroot;
++
++indirect static int MemUnlink(struct vnode* node) {
++    struct memnode* d = memroot->data;
++    if (IsDir(node) && ((struct memnode*) node->data)->count != 0) {
++        return EBUSY;       /* (there is no ENOTEMPTY yet) */
++    }
++    for (int i = 0; i < d->count; ++i) {
++        if (d->children[i] == node) {
++            d->children[i] = d->children[d->count - 1];
++            strcpy(d->names[i], d->names[d->count - 1]);
++            --d->count;
++            node->stat.st_nlink = 0;
++            KeDerefObject(node);        /* the directory's reference */
++            return 0;
++        }
++    }
++    return ENOENT;
++}
++
++indirect static int MemCleanup(struct vnode* node) {
++    struct memnode* n = node->data;
++    if (n->bytes != NULL) {
++        FreeHeap(n->bytes);
++    }
++    FreeHeap(n);
++    return 0;
++}
++
++static struct vnode* MakeNode(bool directory) {
++    struct memnode* n = KeAllocHeap(sizeof(struct memnode));
++    if (n == NULL) {
++        return NULL;
++    }
++    memset(n, 0, sizeof(*n));
++    struct vnode_operations ops = {
++        .read = MemRead,
++        .write = directory ? NULL : MemWrite,
++        .truncate = directory ? NULL : MemTruncate,
++        .create = directory ? MemCreate : NULL,
++        .follow = directory ? MemFollow : NULL,
++        .unlink = MemUnlink,
++        .cleanup = MemCleanup,
++    };
++    struct stat st;
++    memset(&st, 0, sizeof(st));
++    st.st_mode = (directory ? S_IFDIR : S_IFREG) | S_IRWXU;
++    st.st_nlink = 1;
++    struct vnode* node = KeCreateVnode(ops, st);
++    if (node == NULL) {
++        FreeHeap(n);
++        return NULL;
++    }
++    node->data = n;
++    return node;
++}
++
++static int LastErr(void) {
++    return KeGetCurrentThread()->last_error;
++}
++
++#define FAILS_WITH(err, expr)                                       \
++    do {                                                            \
++        KeSetLastUserError(0);                                      \
++        size_t _r = (expr);                                         \
++        CHECK(_r == (size_t) (err));                                \
++        CHECK(LastErr() == (err));                                  \
++    } while (0)
++
++#define SUCCEEDS(expr)                                              \
++    do {                                                            \
++        KeSetLastUserError(0);                                      \
++        CHECK((expr) == 0);                                         \
++        CHECK(LastErr() == 0);                                      \
++    } while (0)
++
++static void Close(size_t handle) {
++    SysRef(handle, 1, 0, 0);
++}
++
++static size_t Open(const char* path, int flags) {
++    return SysOpenFile((size_t) path, (size_t) flags, 0, 0);
++}
++
++static size_t Read(size_t f, void* buf, size_t size, size_t* done) {
++    return SysReadFile(f, (size_t) buf, size, (size_t) done);
++}
++
++static size_t Write(size_t f, const void* buf, size_t size, size_t* done) {
++    return SysWriteFile(f, (size_t) buf, size, (size_t) done);
++}
++
++static uint32_t Seek(size_t f, int whence, int offset, size_t* result) {
++    uint32_t position = 0xDEADBEEF;
++    *result = SysSeekFile(f, (size_t) whence, (size_t) offset, (size_t) &position);
++    return position;
++}
++
++#define ROOT "memtest:/"
++
++static void TestOpenAndCreate(void) {
++    KeSetLastUserError(0);
++    CHECK(Open(ROOT "a.txt", O_RDONLY) == 0);
++    CHECK(LastErr() == ENOENT);
++
++    size_t f = Open(ROOT "a.txt", O_RDWR | O_CREAT);
++    CHECK(f != 0);
++    CHECK(GetObjectType((any_t) f) == OBJ_FILE);
++    Close(f);
++
++    /* It's there now, and can be opened by itself, but not made again if that was asked not to be. */
++    f = Open(ROOT "a.txt", O_RDONLY);
++    CHECK(f != 0);
++    Close(f);
++    KeSetLastUserError(0);
++    CHECK(Open(ROOT "a.txt", O_RDWR | O_CREAT | O_EXCL) == 0);
++    CHECK(LastErr() == EEXIST);
++
++    /* Arguments that are wrong. */
++    KeSetLastUserError(0);
++    CHECK(Open(ROOT "a.txt", 3) == 0);                  /* not a way to open */
++    CHECK(LastErr() == EINVAL);
++    CHECK(Open(ROOT "a.txt", O_RDONLY | O_DIRECT) == 0);
++    CHECK(LastErr() == EINVAL);
++    KeSetLastUserError(0);
++    CHECK(SysOpenFile(0, O_RDONLY, 0, 0) == 0);
++    CHECK(LastErr() != 0);
++    KeSetLastUserError(0);
++    CHECK(Open("nowhere:/x", O_RDONLY) == 0);
++    CHECK(LastErr() == ENODEV);
++
++    /* A path that is too long, and the longest that isn't. */
++    static char longpath[2100];
++    memset(longpath, 'a', sizeof(longpath));
++    longpath[2000] = 0;
++    KeSetLastUserError(0);
++    CHECK(Open(longpath, O_RDONLY) == 0);
++    CHECK(LastErr() == ENAMETOOLONG);
++}
++
++static void TestReadWriteSeek(void) {
++    size_t f = Open(ROOT "rw.txt", O_RDWR | O_CREAT);
++    CHECK(f != 0);
++    size_t done = 99, res;
++
++    SUCCEEDS(Write(f, "hello world", 11, &done));
++    CHECK(done == 11);
++
++    /* The position is where the write ended. */
++    uint32_t pos = Seek(f, SEEK_CUR, 0, &res);
++    CHECK(res == 0 && pos == 11);
++
++    char buf[64];
++    memset(buf, 'x', sizeof(buf));
++    SUCCEEDS(Read(f, buf, 10, &done));                  /* at the end */
++    CHECK(done == 0);
++    CHECK(buf[0] == 'x');
++
++    pos = Seek(f, SEEK_SET, 0, &res);
++    CHECK(res == 0 && pos == 0);
++    SUCCEEDS(Read(f, buf, 5, &done));
++    CHECK(done == 5 && memcmp(buf, "hello", 5) == 0);
++    CHECK(buf[5] == 'x');
++    SUCCEEDS(Read(f, buf, 50, &done));                  /* more than there is: what there is */
++    CHECK(done == 6 && memcmp(buf, " world", 6) == 0);
++    SUCCEEDS(Read(f, buf, 50, &done));
++    CHECK(done == 0);
++
++    /* The ways of seeking. */
++    pos = Seek(f, SEEK_END, -5, &res);
++    CHECK(res == 0 && pos == 6);
++    SUCCEEDS(Read(f, buf, 5, &done));
++    CHECK(done == 5 && memcmp(buf, "world", 5) == 0);
++    pos = Seek(f, SEEK_CUR, -11, &res);
++    CHECK(res == 0 && pos == 0);
++    SUCCEEDS(SysSeekFile(f, SEEK_SET, 3, 0));           /* the position needn't be asked for */
++    SUCCEEDS(Read(f, buf, 2, &done));
++    CHECK(done == 2 && memcmp(buf, "lo", 2) == 0);
++
++    /* Before the start, and what isn't a way to seek: nothing changes. */
++    pos = Seek(f, SEEK_SET, 0, &res);
++    CHECK(res == 0);
++    FAILS_WITH(EINVAL, SysSeekFile(f, SEEK_SET, (size_t) -1, 0));
++    FAILS_WITH(EINVAL, SysSeekFile(f, SEEK_CUR, (size_t) -1, 0));
++    FAILS_WITH(EINVAL, SysSeekFile(f, SEEK_END, (size_t) -12, 0));
++    FAILS_WITH(EINVAL, SysSeekFile(f, 7, 0, 0));
++    SUCCEEDS(Read(f, buf, 1, &done));
++    CHECK(done == 1 && buf[0] == 'h');
++
++    /* Past the end is fine, and writing there leaves a gap of zeros. */
++    pos = Seek(f, SEEK_END, 4, &res);
++    CHECK(res == 0 && pos == 15);
++    SUCCEEDS(Write(f, "!", 1, &done));
++    CHECK(done == 1);
++    struct stat st;
++    SUCCEEDS(SysStatFile(f, (size_t) &st, 0, 0));
++    CHECK(st.st_size == 16);
++    Seek(f, SEEK_SET, 11, &res);
++    memset(buf, 'x', sizeof(buf));
++    SUCCEEDS(Read(f, buf, 5, &done));
++    CHECK(done == 5 && memcmp(buf, "\0\0\0\0!", 5) == 0);
++
++    /* Up to the largest position there is (4GB - 1), and not past it, where nothing changes. */
++    pos = Seek(f, SEEK_SET, 0x7FFFFFFF, &res);
++    CHECK(res == 0 && pos == 0x7FFFFFFF);
++    pos = Seek(f, SEEK_CUR, 0x7FFFFFFF, &res);
++    CHECK(res == 0 && pos == 0xFFFFFFFE);
++    FAILS_WITH(EOVERFLOW, SysSeekFile(f, SEEK_CUR, 0x7FFFFFFF, 0));
++    pos = Seek(f, SEEK_CUR, 0, &res);
++    CHECK(res == 0 && pos == 0xFFFFFFFE);
++
++    /* Nothing to do is nothing done. */
++    done = 99;
++    SUCCEEDS(Read(f, buf, 0, &done));
++    CHECK(done == 0);
++    SUCCEEDS(Write(f, 0, 0, &done));
++    CHECK(done == 0);
++    FAILS_WITH(EINVAL, Write(f, 0, 5, &done));
++    Close(f);
++}
++
++static void TestLargeTransfer(void) {
++    /* More than one piece (16K), and not a multiple of one. */
++    const size_t size = 40000;
++    uint8_t* data = KeAllocHeap(size * 2 + 500);
++    CHECK(data != NULL);
++    if (data == NULL) {
++        return;
++    }
++    for (size_t i = 0; i < size; ++i) {
++        data[i] = (uint8_t) (i * 7 + (i >> 8));
++    }
++
++    size_t f = Open(ROOT "big.bin", O_RDWR | O_CREAT);
++    size_t done = 0, res;
++    SUCCEEDS(Write(f, data, size, &done));
++    CHECK(done == size);
++    Seek(f, SEEK_SET, 0, &res);
++    memset(data + size, 0, size);
++    SUCCEEDS(Read(f, data + size, size + 500, &done));
++    CHECK(done == size);
++    CHECK(memcmp(data, data + size, size) == 0);
++
++    /* In smaller reads, which carry on from where the last stopped. */
++    Seek(f, SEEK_SET, 0, &res);
++    memset(data + size, 0, size);
++    size_t got = 0;
++    while (got < size) {
++        SUCCEEDS(Read(f, data + size + got, 3001, &done));
++        if (done == 0) {
++            break;
++        }
++        got += done;
++    }
++    CHECK(got == size);
++    CHECK(memcmp(data, data + size, size) == 0);
++    FreeHeap(data);
++    Close(f);
++}
++
++static void TestAccessModes(void) {
++    size_t w = Open(ROOT "modes.txt", O_WRONLY | O_CREAT);
++    size_t r = Open(ROOT "modes.txt", O_RDONLY);
++    CHECK(w != 0 && r != 0);
++    size_t done;
++    char buf[8];
++
++    FAILS_WITH(EBADF, Read(w, buf, 4, &done));
++    FAILS_WITH(EBADF, Write(r, "abcd", 4, &done));
++    FAILS_WITH(EBADF, SysSetFileSize(r, 0, 0, 0));
++    SUCCEEDS(Write(w, "abcd", 4, &done));
++    SUCCEEDS(Read(r, buf, 4, &done));
++    CHECK(done == 4 && memcmp(buf, "abcd", 4) == 0);
++
++    /* Not a handle to a file (a semaphore), and no handle at all. */
++    size_t sem = SysCreateSemaphore(1, 1, 0, 0);
++    CHECK(sem != 0);
++    FAILS_WITH(EINVAL, Read(sem, buf, 4, &done));
++    FAILS_WITH(EINVAL, Write(sem, "abcd", 4, &done));
++    FAILS_WITH(EINVAL, SysSeekFile(sem, SEEK_SET, 0, 0));
++    FAILS_WITH(EINVAL, SysStatFile(sem, (size_t) buf, 0, 0));
++    FAILS_WITH(EINVAL, SysSetFileSize(sem, 0, 0, 0));
++    FAILS_WITH(EINVAL, Read(0, buf, 4, &done));
++    Close(sem);
++
++    /* A handle that has been closed. */
++    SysRef(w, 0, 0, 0);
++    Close(w);
++    SUCCEEDS(Write(w, "ef", 2, &done));                 /* one reference left */
++    Close(w);
++    FAILS_WITH(EINVAL, Write(w, "gh", 2, &done));
++    Close(r);
++}
++
++static void TestAppend(void) {
++    size_t f = Open(ROOT "append.txt", O_RDWR | O_CREAT);
++    size_t done, res;
++    SUCCEEDS(Write(f, "12345", 5, &done));
++    Close(f);
++
++    f = Open(ROOT "append.txt", O_RDWR | O_APPEND);
++    CHECK(f != 0);
++    Seek(f, SEEK_SET, 1, &res);                         /* where a write would go if it wasn't for O_APPEND */
++    SUCCEEDS(Write(f, "ab", 2, &done));
++    SUCCEEDS(Write(f, "cd", 2, &done));
++    uint32_t pos = Seek(f, SEEK_CUR, 0, &res);
++    CHECK(res == 0 && pos == 9);
++    Seek(f, SEEK_SET, 0, &res);
++    char buf[16] = { 0 };
++    SUCCEEDS(Read(f, buf, 15, &done));
++    CHECK(done == 9 && strcmp(buf, "12345abcd") == 0);
++    Close(f);
++}
++
++static void TestResize(void) {
++    size_t f = Open(ROOT "resize.txt", O_RDWR | O_CREAT);
++    size_t done, res;
++    SUCCEEDS(Write(f, "0123456789", 10, &done));
++
++    SUCCEEDS(SysSetFileSize(f, 4, 0, 0));
++    struct stat st;
++    SUCCEEDS(SysStatFile(f, (size_t) &st, 0, 0));
++    CHECK(st.st_size == 4);
++    CHECK(S_ISREG(st.st_mode));
++
++    /* The position stays where it was (past the end now), and reading there is the end. */
++    uint32_t pos = Seek(f, SEEK_CUR, 0, &res);
++    CHECK(res == 0 && pos == 10);
++    char buf[16];
++    SUCCEEDS(Read(f, buf, 4, &done));
++    CHECK(done == 0);
++
++    SUCCEEDS(SysSetFileSize(f, 8, 0, 0));
++    Seek(f, SEEK_SET, 0, &res);
++    memset(buf, 'x', sizeof(buf));
++    SUCCEEDS(Read(f, buf, 16, &done));
++    CHECK(done == 8 && memcmp(buf, "0123\0\0\0\0", 8) == 0);
++    Close(f);
++
++    /* O_TRUNC does the same, to nothing. */
++    f = Open(ROOT "resize.txt", O_RDWR | O_TRUNC);
++    CHECK(f != 0);
++    SUCCEEDS(SysStatFile(f, (size_t) &st, 0, 0));
++    CHECK(st.st_size == 0);
++    Close(f);
++}
++
++static void TestRemove(void) {
++    size_t f = Open(ROOT "gone.txt", O_RDWR | O_CREAT);
++    CHECK(f != 0);
++    size_t done;
++    SUCCEEDS(Write(f, "x", 1, &done));
++
++    FAILS_WITH(ENOTDIR, SysRemoveDirectory((size_t) ROOT "gone.txt", 0, 0, 0));
++    SUCCEEDS(SysRemoveFile((size_t) ROOT "gone.txt", 0, 0, 0));
++    FAILS_WITH(ENOENT, SysRemoveFile((size_t) ROOT "gone.txt", 0, 0, 0));
++    KeSetLastUserError(0);
++    CHECK(Open(ROOT "gone.txt", O_RDONLY) == 0);
++    CHECK(LastErr() == ENOENT);
++
++    /* Open when it was removed: still good to use, until closed. */
++    SUCCEEDS(Write(f, "y", 1, &done));
++    Close(f);
++
++    FAILS_WITH(EISDIR, SysRemoveFile((size_t) ROOT ".", 0, 0, 0));
++    FAILS_WITH(EINVAL, SysRemoveFile(0, 0, 0, 0));
++}
++
++static void TestDirectory(void) {
++    size_t d = Open(ROOT, O_RDONLY);
++    CHECK(d != 0);
++    KeSetLastUserError(0);
++    CHECK(Open(ROOT, O_RDWR) == 0);                     /* a directory can only be read */
++    CHECK(LastErr() == EISDIR);
++
++    struct stat st;
++    SUCCEEDS(SysStatFile(d, (size_t) &st, 0, 0));
++    CHECK(S_ISDIR(st.st_mode));
++
++    /* The files made above that are left, in the order that they were made. */
++    static const char* const expected[] = { "a.txt", "rw.txt", "big.bin", "modes.txt", "append.txt", "resize.txt" };
++    for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); ++i) {
++        struct dirent de;
++        size_t done = 0;
++        SUCCEEDS(Read(d, &de, sizeof(de), &done));
++        CHECK(done == sizeof(de));
++        CHECK(strcmp(de.d_name, expected[i]) == 0);
++        CHECK(de.d_type == DT_REG);
++    }
++    struct dirent de;
++    size_t done = 99;
++    SUCCEEDS(Read(d, &de, sizeof(de), &done));
++    CHECK(done == 0);
++
++    size_t res;
++    Seek(d, SEEK_SET, 0, &res);
++    SUCCEEDS(Read(d, &de, sizeof(de), &done));
++    CHECK(done == sizeof(de) && strcmp(de.d_name, "a.txt") == 0);
++    Close(d);
++}
++
++void RunUserFileTests(void) {
++    memroot = MakeNode(true);
++    CHECK(memroot != NULL);
++    if (memroot == NULL) {
++        return;
++    }
++    CHECK(KeMount(memroot, "memtest") == 0);
++    KeTrustKernelThreadPointers(true);
++
++    RUN_TEST(TestOpenAndCreate);
++    RUN_TEST(TestReadWriteSeek);
++    RUN_TEST(TestLargeTransfer);
++    RUN_TEST(TestAccessModes);
++    RUN_TEST(TestAppend);
++    RUN_TEST(TestResize);
++    RUN_TEST(TestRemove);
++    RUN_TEST(TestDirectory);
++
++    KeTrustKernelThreadPointers(false);
++    CHECK(KeUnmount("memtest") == 0);
++    KeDerefObject(memroot);
++    TRACE("user file tests: ALL PASSED\n");
++}
+diff --git a/kernel/test/fat/test_user_file_fat.c b/kernel/test/fat/test_user_file_fat.c
+new file mode 100644
+index 0000000..696f082
+--- /dev/null
++++ b/kernel/test/fat/test_user_file_fat.c
+@@ -0,0 +1,249 @@
++/*
++ * Tests for the file system calls (syscall/userfile.c) on a real FAT volume: the one that the system was loaded from, as
++ * "drv0:". This needs the disk, the FAT driver's thread and a volume that can be written to (it leaves an empty file behind if the filesystem can't delete), so it is not part of RunTestSuite(): call RunUserFileFatTests() from a thread when the system has
++ * started (anything that can block, so not from an interrupt, will do). It leaves the pointer checks off for the
++ * time that it runs (KeTrustKernelThreadPointers()), so that the handlers can be given pointers of its own.
++ *
++ * Failures are logged and counted (rather than asserted) so that this also reports on a release build.
++ */
++
++#include <common.h>
++#include <heap.h>
++#include <obj.h>
++#include <log.h>
++#include <string.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <dirent.h>
++#include <transfer.h>
++#include <thread.h>
++#include <syscall.h>
++#include <userfile.h>
++
++static int failures;
++
++#define CHECK(cond)                                                             \
++    do {                                                                        \
++        if (!(cond)) {                                                          \
++            ++failures;                                                         \
++            KeLogPrintf("FAT FILE TEST FAILED: %s (line %d)\n", #cond, __LINE__); \
++        }                                                                       \
++    } while (0)
++
++#define TEST_FILE   "drv0:/TESTFILE.TXT"
++
++static int LastErr(void) {
++    return KeGetCurrentThread()->last_error;
++}
++
++static void Close(size_t handle) {
++    struct user_obj_ref* ref = KeValidateUserRefAndAtomicallyRef((void*) handle);
++    if (ref != NULL) {
++        KeUserDeref(ref);
++        KeDerefObject(ref);
++    }
++}
++
++static size_t Open(const char* path, int flags) {
++    return SysOpenFile((size_t) path, (size_t) flags, 0, 0);
++}
++
++static size_t FileSize(size_t f) {
++    struct stat st;
++    memset(&st, 0, sizeof(st));
++    CHECK(SysStatFile(f, (size_t) &st, 0, 0) == 0);
++    return (size_t) st.st_size;
++}
++
++/* All of a file, read in pieces of `piece` bytes into `out` (which has to be big enough), and how long it was. */
++static size_t ReadAll(size_t f, uint8_t* out, size_t capacity, size_t piece) {
++    size_t total = 0;
++    CHECK(SysSeekFile(f, SEEK_SET, 0, 0) == 0);
++    while (total < capacity) {
++        size_t done = 0;
++        size_t want = capacity - total < piece ? capacity - total : piece;
++        if (SysReadFile(f, (size_t) (out + total), want, (size_t) &done) != 0 || done == 0) {
++            break;
++        }
++        total += done;
++    }
++    return total;
++}
++
++static void TestReadExisting(void) {
++    size_t f = Open("drv0:/SYSTEM/KERNEL.EXE", O_RDONLY);
++    CHECK(f != 0);
++    if (f == 0) {
++        return;
++    }
++    size_t size = FileSize(f);
++    KeLogPrintf("KERNEL.EXE is %d bytes\n", (int) size);
++    CHECK(size > 1000);
++
++    uint8_t* a = KeAllocHeap(size);
++    uint8_t* b = KeAllocHeap(size);
++    CHECK(a != NULL && b != NULL);
++    if (a != NULL && b != NULL) {
++        /* The same file whatever size the pieces are (and so, wherever the boundaries of the 16K ones fall). */
++        CHECK(ReadAll(f, a, size, 16384) == size);
++        CHECK(ReadAll(f, b, size, 1000) == size);
++        CHECK(memcmp(a, b, size) == 0);
++        CHECK(ReadAll(f, b, size, 513) == size);
++        CHECK(memcmp(a, b, size) == 0);
++        CHECK(ReadAll(f, b, size, 100000) == size);
++        CHECK(memcmp(a, b, size) == 0);
++
++        /* An ELF file, and the end of it is where the seek says. */
++        CHECK(a[0] == 0x7F && a[1] == 'E' && a[2] == 'L' && a[3] == 'F');
++        uint8_t tail[8];
++        uint32_t pos = 0;
++        size_t done = 0;
++        CHECK(SysSeekFile(f, SEEK_END, -8, (size_t) &pos) == 0);
++        CHECK(pos == size - 8);
++        CHECK(SysReadFile(f, (size_t) tail, 8, (size_t) &done) == 0);
++        CHECK(done == 8 && memcmp(tail, a + size - 8, 8) == 0);
++        CHECK(SysReadFile(f, (size_t) tail, 8, (size_t) &done) == 0);
++        CHECK(done == 0);
++    }
++    if (a != NULL) FreeHeap(a);
++    if (b != NULL) FreeHeap(b);
++
++    /* It was opened to read. */
++    size_t done;
++    CHECK(SysWriteFile(f, (size_t) "x", 1, (size_t) &done) == EBADF);
++    Close(f);
++}
++
++static void TestDirectory(void) {
++    size_t d = Open("drv0:/SYSTEM", O_RDONLY);
++    CHECK(d != 0);
++    if (d == 0) {
++        return;
++    }
++    bool found_kernel = false;
++    int entries = 0;
++    for (; entries < 200; ++entries) {
++        struct dirent de;
++        size_t done = 0;
++        CHECK(SysReadFile(d, (size_t) &de, sizeof(de), (size_t) &done) == 0);
++        if (done != sizeof(de)) {
++            break;
++        }
++        KeLogPrintf("  drv0:/SYSTEM/%s (%s)\n", de.d_name, de.d_type == DT_DIR ? "dir" : "file");
++        if (!strcmp(de.d_name, "KERNEL.EXE")) {
++            found_kernel = true;
++            CHECK(de.d_type == DT_REG);
++        }
++    }
++    CHECK(found_kernel);
++    CHECK(entries > 3);
++    Close(d);
++}
++
++static void TestWriteAndRemove(void) {
++    /* The FAT driver can't delete yet (it has no unlink), so a file left by a run before this one may be there: it is emptied below. */
++    const size_t size = 40000;
++    uint8_t* data = KeAllocHeap(size * 2);
++    CHECK(data != NULL);
++    if (data == NULL) {
++        return;
++    }
++    for (size_t i = 0; i < size; ++i) {
++        data[i] = (uint8_t) (i * 13 + (i >> 8));
++    }
++
++    size_t f = Open(TEST_FILE, O_RDWR | O_CREAT | O_TRUNC);
++    CHECK(f != 0);
++    if (f == 0) {
++        FreeHeap(data);
++        return;
++    }
++    CHECK(Open(TEST_FILE, O_RDWR | O_CREAT | O_EXCL) == 0 && LastErr() == EEXIST);
++
++    size_t done = 0;
++    CHECK(SysWriteFile(f, (size_t) data, size, (size_t) &done) == 0);
++    CHECK(done == size);
++    CHECK(FileSize(f) == size);
++    Close(f);
++
++    /* Closed and opened again, it's all there. */
++    f = Open(TEST_FILE, O_RDONLY);
++    CHECK(f != 0);
++    if (f != 0) {
++        CHECK(FileSize(f) == size);
++        memset(data + size, 0, size);
++        CHECK(ReadAll(f, data + size, size, 4096) == size);
++        CHECK(memcmp(data, data + size, size) == 0);
++        Close(f);
++    }
++
++    /* Appending, and a gap. */
++    f = Open(TEST_FILE, O_WRONLY | O_APPEND);
++    CHECK(f != 0);
++    if (f != 0) {
++        CHECK(SysSeekFile(f, SEEK_SET, 5, 0) == 0);
++        CHECK(SysWriteFile(f, (size_t) "tail", 4, (size_t) &done) == 0 && done == 4);
++        CHECK(FileSize(f) == size + 4);
++        CHECK(SysSeekFile(f, SEEK_SET, (size_t) (size + 100), 0) == 0);
++        CHECK(SysWriteFile(f, (size_t) "!", 1, (size_t) &done) == 0 && done == 1);   /* O_APPEND: goes to the end instead */
++        CHECK(FileSize(f) == size + 5);
++        Close(f);
++    }
++
++    /* Making it shorter and longer. */
++    f = Open(TEST_FILE, O_RDWR);
++    CHECK(f != 0);
++    if (f != 0) {
++        CHECK(SysSetFileSize(f, 100, 0, 0) == 0);
++        CHECK(FileSize(f) == 100);
++        uint8_t back[100];
++        CHECK(ReadAll(f, back, sizeof(back), 64) == 100);
++        CHECK(memcmp(back, data, 100) == 0);
++        CHECK(SysSetFileSize(f, 300, 0, 0) == 0);
++        CHECK(FileSize(f) == 300);
++        uint8_t more[300];
++        CHECK(ReadAll(f, more, sizeof(more), 300) == 300);
++        CHECK(memcmp(more, data, 100) == 0);
++        bool zeros = true;
++        for (int i = 100; i < 300; ++i) {
++            zeros = zeros && more[i] == 0;
++        }
++        CHECK(zeros);
++        Close(f);
++    }
++
++    f = Open(TEST_FILE, O_RDWR | O_TRUNC);
++    CHECK(f != 0);
++    if (f != 0) {
++        CHECK(FileSize(f) == 0);
++        Close(f);
++    }
++
++    /* Taking it away is for the filesystem to do. FAT can't yet, and says so (the file is left, empty). */
++    CHECK(SysRemoveDirectory((size_t) TEST_FILE, 0, 0, 0) == ENOTDIR);
++    size_t removed = SysRemoveFile((size_t) TEST_FILE, 0, 0, 0);
++    if (removed == 0) {
++        KeSetLastUserError(0);
++        CHECK(Open(TEST_FILE, O_RDONLY) == 0);
++        CHECK(LastErr() == ENOENT);
++        CHECK(SysRemoveFile((size_t) TEST_FILE, 0, 0, 0) == ENOENT);
++    } else {
++        KeLogPrintf("RemoveFile on FAT: error %d (not supported by the driver)\n", (int) removed);
++        CHECK(removed == ENOTSUP);
++    }
++    FreeHeap(data);
++}
++
++export void RunUserFileFatTests(void) {
++    failures = 0;
++    KeTrustKernelThreadPointers(true);
++    TestReadExisting();
++    TestDirectory();
++    TestWriteAndRemove();
++    KeTrustKernelThreadPointers(false);
++    if (failures == 0) {
++        KeLogPrintf("user file FAT tests: ALL PASSED\n");
++    } else {
++        KeLogPrintf("user file FAT tests: %d FAILED\n", failures);
++    }
++}
+diff --git a/kernel/vfs/file.c b/kernel/vfs/file.c
+index cb02c86..9e07cc5 100644
+--- a/kernel/vfs/file.c
++++ b/kernel/vfs/file.c
+@@ -28,6 +28,7 @@ export struct file* KeCreateFile(
+ 	file->initial_mode = mode;
+ 	file->flags = flags;
+ 	file->seek_position = 0;
++	KeInitStaticMutex(&file->pos_lock);
+ 
+     KeRefObject(node);
+ 
+@@ -43,6 +44,7 @@ indirect static void KeCleanupFile(void* _file) {
+     }
+ 
+     KeDerefObject(file->node);
++    KeDestroyStaticMutex(&file->pos_lock);
+     FreeHeap(file);
+ }
+ 
+diff --git a/kernel/vfs/transfer.c b/kernel/vfs/transfer.c
+index 83e3672..4724bb0 100644
+--- a/kernel/vfs/transfer.c
++++ b/kernel/vfs/transfer.c
+@@ -5,6 +5,7 @@
+ #include <arch.h>
+ #include <log.h>
+ #include <vmm.h>
++#include <thread.h>
+ 
+ /*
+  * Checks that [user_addr, user_addr + size) is something a user is allowed to touch: inside the user area, not wrapping,
+@@ -15,10 +16,26 @@
+  * What this can't do is stop the mapping going away between here and the copy (another thread unmapping it), so the
+  * copy has to be able to survive a fault; that needs a fixup table for the copy routine, and is still to do.
+  */
++static volatile bool trust_kernel_thread_pointers;
++
++/*
++ * For tests, which call the system call handlers directly from a kernel thread, with pointers of their own (which are not
++ * in the user area, so they would be refused). While this is on, a thread that has no process doesn't have its pointers
++ * checked. User code has a process, so it never gets this, and nothing but a test turns it on. Turn it off when done.
++ */
++export void KeTrustKernelThreadPointers(bool trust) {
++    trust_kernel_thread_pointers = trust;
++}
++
+ static int KeValidateCopy(const void* user_addr, size_t size, bool write) {
+     size_t initial_address = (size_t) user_addr;
+     size_t final_address = initial_address + size;      /* exclusive */
+ 
++    /* Only ever on while a test has it on: see KeTrustKernelThreadPointers(). */
++    if (trust_kernel_thread_pointers && KeGetCurrentThread()->process == NULL) {
++        return 0;
++    }
++
+     if (size == 0) {
+         return 0;
+     }
+diff --git a/kernel/vfs/vfs.c b/kernel/vfs/vfs.c
+index 803e556..448a917 100644
+--- a/kernel/vfs/vfs.c
++++ b/kernel/vfs/vfs.c
+@@ -318,6 +318,14 @@ static int KeGetVnodeFromPath(const char* path, struct vnode** out, bool want_pa
+ 			return status;
+ 		}
+ 
++		if (want_parent && path_ptr >= (int) strlen(path)) {
++			/*
++			* That was the last component, and it is the parent that is wanted, so it isn't looked for. (It may well not
++			* be there, which is when the parent is needed: to make it.)
++			*/
++			break;
++		}
++
+ 		if (!strcmp(component, ".")) {
+ 			/*
+ 			* This doesn't change where we point to.
+@@ -347,19 +355,8 @@ static int KeGetVnodeFromPath(const char* path, struct vnode** out, bool want_pa
+ 		current_vnode = next_vnode;
+ 	}
+ 
+-	if (want_parent) {
+-		struct vnode* parent;
+-		int status = VnodeFollow(current_vnode, &parent, "..");
+-		KeDerefObject(current_vnode);
+-		if (status != 0) {
+-			return status;
+-		}
+-		*out = parent;
+-
+-	} else {
+-		*out = current_vnode;
+-	}
+-
++	/* With want_parent, current_vnode is already the directory that the last component is in. */
++	*out = current_vnode;
+ 	return 0;
+ }
+ 

@@ -6,6 +6,8 @@
 #include <transfer.h>
 #include <syscall.h>
 #include <usersys.h>
+#include <scheduler.h>
+#include <timer.h>
 
 /* Every type's answer is built here and then copied out, so the user's buffer is
  * only touched by the one transfer. */
@@ -13,6 +15,7 @@ union sysinfo_data {
     uint32_t u32;
     uint64_t u64;
     struct memory_info memory;
+    struct cpu_times cpu_times;
 };
 
 indirect static pageable void KeSysinfoCpuCount(union sysinfo_data* data) {
@@ -39,6 +42,14 @@ indirect static pageable void KeSysinfoMemory(union sysinfo_data* data) {
     data->memory.installed = KeGetInstalledMemory();
 }
 
+indirect static pageable void KeSysinfoCpuTimes(union sysinfo_data* data) {
+    /* The idle and system times are read first, so that anything charged to them is also in `time_since_boot`. */
+    data->cpu_times.idle = KeGetTimeSpentInIdle();
+    data->cpu_times.system = KeGetTimeSpentInSystem();
+    data->cpu_times.num_cpus = (uint64_t) KeGetNumActiveCpus();
+    data->cpu_times.time_since_boot = KeGetTimeSinceBoot();
+}
+
 /*
  * One row per type. To add a type, put it here and in usersys.h (and in the
  * union above if it needs a new kind of result), and nothing else changes.
@@ -60,17 +71,26 @@ static const struct sysinfo_type sysinfo_types[] = {
     [SYSINFO_PERFORMANCE_COUNTER]   = { sizeof(uint64_t),           false, KeSysinfoPerformanceCounter },
     [SYSINFO_PERFORMANCE_FREQUENCY] = { sizeof(uint64_t),           false, KeSysinfoPerformanceFrequency },
     [SYSINFO_MEMORY]                = { sizeof(struct memory_info), true,  KeSysinfoMemory },
+    [SYSINFO_CPU_TIMES]             = { sizeof(struct cpu_times),   true,  KeSysinfoCpuTimes },
 };
 
 #define NUM_SYSINFO_TYPES   (sizeof(sysinfo_types) / sizeof(sysinfo_types[0]))
 
 static_assert(sizeof(union sysinfo_data) >= sizeof(struct memory_info), "union too small");
+static_assert(sizeof(union sysinfo_data) >= sizeof(struct cpu_times), "union too small");
 
 /*
  * EINVAL for a type that doesn't exist, ENOBUFS for a buffer that is too small.
  * (The size is checked before anything is written, so a failure writes nothing.)
  */
-indirect pageable size_t SysQuerySystemInformation(size_t type, size_t out_ptr, size_t out_size, size_t) {
+static_assert(sizeof(union sysinfo_data) <= KE_SYSINFO_BUFFER_SIZE, "KE_SYSINFO_BUFFER_SIZE is too small");
+
+/*
+ * The kernel's side of it: the same checks (and errors) as the system call, but the answer is made in `data` (which has
+ * to be KE_SYSINFO_BUFFER_SIZE bytes) and its length put in `size_out`. The system call copies that to the user.
+ */
+export pageable int KeGetSystemInformation(size_t type, void* buffer, size_t out_size, size_t* size_out) {
+    union sysinfo_data* data = buffer;
     if (type == 0 || type >= NUM_SYSINFO_TYPES || sysinfo_types[type].fill == NULL) {
         return EINVAL;
     }
@@ -83,12 +103,22 @@ indirect pageable size_t SysQuerySystemInformation(size_t type, size_t out_ptr, 
         return ENOBUFS;
     }
 
-    union sysinfo_data data;
-    memset(&data, 0, sizeof(data));
-    info->fill(&data);
+    memset(data, 0, sizeof(*data));
+    info->fill(data);
+    *size_out = info->size;
+    return 0;
+}
+
+indirect pageable size_t SysQuerySystemInformation(size_t type, size_t out_ptr, size_t out_size, size_t) {
+    uint8_t data[KE_SYSINFO_BUFFER_SIZE];
+    size_t size;
+    int res = KeGetSystemInformation(type, data, out_size, &size);
+    if (res != 0) {
+        return res;
+    }
 
     struct transfer tr = KeCreateTransferWritingToUser((void*) out_ptr, out_size, 0);
-    return KePerformTransfer(&data, &tr, info->size);   /* copies no more than fits */
+    return KePerformTransfer(&data, &tr, size);   /* copies no more than fits */
 }
 
 export pageableuserexec bool QuerySystemInformation(int type, void* buffer, size_t size) {

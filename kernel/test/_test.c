@@ -10,6 +10,8 @@ extern void RunSemTimeoutTests(void);
 extern void RunUserSyncTests(void);
 extern void RunUserCopyTests(void);
 extern void RunProcessHandleTests(void);
+extern void RunSysinfoTests(void);
+extern void RunUserFileTests(void);
 extern void RunFpuTests(void);
 extern void RunPhysTests(void);
 extern void RunHeapTests(void);
@@ -53,6 +55,8 @@ export void RunTestSuite(void) {
     RunUserSyncTests();
     RunUserCopyTests();
     RunProcessHandleTests();
+    RunSysinfoTests();
+    RunUserFileTests();
 
     /* FAT tests */
     RunSfnTests();

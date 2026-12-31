@@ -42,7 +42,9 @@
     X(CreateSemaphore) X(AcquireSemaphore) X(ReleaseSemaphore) \
     X(CreateMutex) X(AcquireMutex) X(ReleaseMutex) \
     X(CreateRwLock) X(AcquireRwLock) X(ReleaseRwLock) \
-    X(UserAppPtr)
+    X(UserAppPtr) \
+    X(OpenFile) X(ReadFile) X(WriteFile) X(SeekFile) \
+    X(StatFile) X(SetFileSize) X(RemoveFile) X(RemoveDirectory)
 
 #define CD_SYSCALLS(X) \
     X(EmptyOrEveryRegion) X(GetRegionCombination) X(CreateRectRegion) X(CreateEllipseRegion) \
@@ -53,14 +55,16 @@
     X(CreateCustomPen) X(CopyPen) X(GetStockPen) X(PenColour) \
     X(PenPattern) X(PenThickness) X(PenOrigin) X(SetGraphicsObject) \
     X(GetGraphicsObject) X(PaintRect) X(PaintRoundedRect) X(PaintEllipse) \
-    X(PaintPolygon) X(PaintRegion) X(InvertRect) X(InvertRegion)
+    X(PaintPolygon) X(PaintRegion) X(InvertRect) X(InvertRegion) \
+    X(DcMapping) X(DcClipRegion)
 
 #define WM_SYSCALLS(X) \
     X(CreateWindow) X(GetDesktopWindow) X(GetForegroundWindow) X(RaiseWindowToTop) \
     X(SetWindowRect) X(GetWindowRect) X(GetWindowClientRect) X(GetWindowGlobalRect) \
     X(AdjustWindowRect) X(AdjustWindowRectForClass) X(GetRelatedWindow) X(IsWindowAncestor) \
     X(GetToplevelWindowAtPoint) X(GetDeepestWindowAtPoint) X(GetMousePosition) X(InvalidateWindow) \
-    X(InvalidateWindowRect) X(OpenWindowClass) X(GetWindowClass) X(GetWindowClassName)
+    X(InvalidateWindowRect) X(OpenWindowClass) X(GetWindowClass) X(GetWindowClassName) \
+    X(SetWindowText) X(GetWindowText) X(GetWindowTextLength) X(SetForegroundWindow)
 
 #define SYSCALL_ENUMERATOR(name)    SYS_##name,
 #define SYSCALL_PROTOTYPE(name)     size_t Sys##name(size_t, size_t, size_t, size_t);
@@ -117,3 +121,13 @@ size_t KePerformSystemCall(size_t user_esp, size_t call, size_t a, size_t b, siz
  * Handlers use it to say why they failed, when the return value has no room.
  */
 void KeSetLastUserError(int err);
+
+/* How much room KeGetSystemInformation() needs for the answer, whatever the type. */
+#define KE_SYSINFO_BUFFER_SIZE  64
+
+/*
+ * QuerySystemInformation() for kernel code: fills `buffer` (KE_SYSINFO_BUFFER_SIZE bytes) with the answer for `type`
+ * (SYSINFO_*, from <usersys.h>) and gives the number of bytes of it that mean something in `size_out`. `out_size` is how
+ * big a buffer the user would have had, as it decides whether the call succeeds. Returns 0, EINVAL or ENOBUFS.
+ */
+int KeGetSystemInformation(size_t type, void* buffer, size_t out_size, size_t* size_out);

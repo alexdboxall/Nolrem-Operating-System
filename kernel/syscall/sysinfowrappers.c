@@ -44,3 +44,7 @@ export pageableuserexec uint64_t GetPerformanceFrequency(void) {
 export pageableuserexec bool GetMemoryInfo(struct memory_info* info) {
     return QuerySystemInformation(SYSINFO_MEMORY, info, sizeof(struct memory_info));
 }
+
+export pageableuserexec bool GetCpuTimes(struct cpu_times* times) {
+    return QuerySystemInformation(SYSINFO_CPU_TIMES, times, sizeof(struct cpu_times));
+}

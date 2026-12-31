@@ -318,6 +318,14 @@ static int KeGetVnodeFromPath(const char* path, struct vnode** out, bool want_pa
 			return status;
 		}
 
+		if (want_parent && path_ptr >= (int) strlen(path)) {
+			/*
+			* That was the last component, and it is the parent that is wanted, so it isn't looked for. (It may well not
+			* be there, which is when the parent is needed: to make it.)
+			*/
+			break;
+		}
+
 		if (!strcmp(component, ".")) {
 			/*
 			* This doesn't change where we point to.
@@ -347,19 +355,8 @@ static int KeGetVnodeFromPath(const char* path, struct vnode** out, bool want_pa
 		current_vnode = next_vnode;
 	}
 
-	if (want_parent) {
-		struct vnode* parent;
-		int status = VnodeFollow(current_vnode, &parent, "..");
-		KeDerefObject(current_vnode);
-		if (status != 0) {
-			return status;
-		}
-		*out = parent;
-
-	} else {
-		*out = current_vnode;
-	}
-
+	/* With want_parent, current_vnode is already the directory that the last component is in. */
+	*out = current_vnode;
 	return 0;
 }
 

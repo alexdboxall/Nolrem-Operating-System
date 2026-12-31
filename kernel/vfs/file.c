@@ -28,6 +28,7 @@ export struct file* KeCreateFile(
 	file->initial_mode = mode;
 	file->flags = flags;
 	file->seek_position = 0;
+	KeInitStaticMutex(&file->pos_lock);
 
     KeRefObject(node);
 
@@ -43,6 +44,7 @@ indirect static void KeCleanupFile(void* _file) {
     }
 
     KeDerefObject(file->node);
+    KeDestroyStaticMutex(&file->pos_lock);
     FreeHeap(file);
 }
 

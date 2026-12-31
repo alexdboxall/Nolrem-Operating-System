@@ -46,6 +46,7 @@ export indirect void InitUserEnvironment(void) {
     if (upb.app == NULL) {
         UserInitFailed(ENOMEM);
     }
+    /* TODO: need a syscall for this -> WmCreateApp is ring0 code, not ring3*/
     upb.app->krnl_app_ptr = WmCreateApp();
     if (upb.app->krnl_app_ptr == NULL) {
         UserInitFailed(ENOMEM);

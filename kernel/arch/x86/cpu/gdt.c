@@ -25,7 +25,8 @@ struct gdt_ptr
 } __attribute__((packed));
 
 
-static pageable struct gdt_entry x86CreateGdtEntry(size_t base, size_t limit, uint8_t access, uint8_t gran)
+/* Not pageable, as x86EarlyCpuInit() uses it before anything can be paged. */
+static struct gdt_entry x86CreateGdtEntry(size_t base, size_t limit, uint8_t access, uint8_t gran)
 {
 	return (struct gdt_entry) {
 		.base_low 			  = base & 0xFFFF, 
@@ -37,6 +38,17 @@ static pageable struct gdt_entry x86CreateGdtEntry(size_t base, size_t limit, ui
 	};
 }
 
+/* The GDT selectors. 0x08, 0x10 and 0x30 are also used by name in the assembly. */
+#define GDT_NULL        0
+#define GDT_KCODE       1
+#define GDT_KDATA       2
+#define GDT_UCODE       3
+#define GDT_UDATA       4
+#define GDT_TSS         5
+#define GDT_PERCPU      6
+
+_Static_assert(GDT_PERCPU * 8 == X86_SEL_PERCPU, "per-CPU selector");
+
 /*
  * One of these is allocated for each CPU, and hangs off of the CPU's
  * platform_cpu_data_t. Only this file knows the layout (the pointer in
@@ -44,7 +56,7 @@ static pageable struct gdt_entry x86CreateGdtEntry(size_t base, size_t limit, ui
  */
 struct gdt
 {
-	struct gdt_entry entries[6];
+	struct gdt_entry entries[7];
 	struct gdt_ptr ptr;
 };
 
@@ -61,36 +73,61 @@ void x86LoadGdt(size_t gdtPtr) {
         "mov %%ax, %%ds\n\t"
         "mov %%ax, %%es\n\t"
         "mov %%ax, %%ss\n\t"
+        "mov %1, %%ax\n\t"
+        "mov %%ax, %%fs\n\t"
         :
-        : "r" (gdtPtr)
+        : "r" (gdtPtr), "i" (X86_SEL_PERCPU)
         : "eax", "memory"
     );
 }
 
-pageable void x86InitGdt(void) {
-	platform_cpu_data_t* cpu_data = KeGetCpu()->platform_specific;
+/* Fills in a GDT (everything but the TSS, which comes later). `cpu` is whose per-CPU segment it is. */
+static void x86FillGdt(struct gdt* gdt, struct cpu_data* cpu) {
+	gdt->entries[GDT_NULL]   = x86CreateGdtEntry(0, 0, 0, 0);
+	gdt->entries[GDT_KCODE]  = x86CreateGdtEntry(0, 0xFFFFFFFF, 0x9A, 0xC);
+	gdt->entries[GDT_KDATA]  = x86CreateGdtEntry(0, 0xFFFFFFFF, 0x92, 0xC);
+	gdt->entries[GDT_UCODE]  = x86CreateGdtEntry(0, 0xFFFFFFFF, 0xFA, 0xC);
+	gdt->entries[GDT_UDATA]  = x86CreateGdtEntry(0, 0xFFFFFFFF, 0xF2, 0xC);
+	gdt->entries[GDT_TSS]    = x86CreateGdtEntry(0, 0, 0, 0);			// filled in by x86AddTssToGdt
+
+	/* The CPU's own struct cpu_data (see percpu.h), as a ring 0 data segment of exactly its size: byte granular,
+	 * 32-bit. */
+	gdt->entries[GDT_PERCPU] = x86CreateGdtEntry((size_t) cpu, sizeof(struct cpu_data) - 1, 0x92, 0x4);
+
+	gdt->ptr.size = sizeof(gdt->entries) - 1;
+	gdt->ptr.location = (size_t) &gdt->entries;
+}
+
+/*
+ * The first CPU runs the start of the kernel (which spinlocks, and so KeGetCpu(), are used by) before the heap exists,
+ * so before x86InitGdt() could have made it a GDT. This gives it one that is in static memory, with the per-CPU
+ * segment, and is called as the first thing that the kernel proper does. It uses nothing but its own variables.
+ *
+ * x86InitGdt() replaces it with the normal one. (The TSS entry is empty here, as nothing loads a TSS until then.)
+ */
+static struct gdt x86EarlyGdt;
+
+no_ssp void x86EarlyCpuInit(void) {
+	x86FillGdt(&x86EarlyGdt, &ke_cpu_table[0]);
+	x86LoadGdt((size_t) &x86EarlyGdt.ptr);
+}
+
+pageable void x86InitGdt(struct cpu_data* cpu) {
+	platform_cpu_data_t* cpu_data = cpu->platform_specific;
 
 	cpu_data->gdt = KeAllocPermanentHeap(sizeof(struct gdt));
 	if (cpu_data->gdt == NULL) {
 		KePanic(PANIC_OUT_OF_MEMORY);
 	}
-	struct gdt* gdt = cpu_data->gdt;
+	x86FillGdt(cpu_data->gdt, cpu);
 
-	gdt->entries[0] = x86CreateGdtEntry(0, 0, 0, 0);			   // null segment
-	gdt->entries[1] = x86CreateGdtEntry(0, 0xFFFFFFFF, 0x9A, 0xC); // kernel code
-	gdt->entries[2] = x86CreateGdtEntry(0, 0xFFFFFFFF, 0x92, 0xC); // kernel data
-	gdt->entries[3] = x86CreateGdtEntry(0, 0xFFFFFFFF, 0xFA, 0xC); // user code
-	gdt->entries[4] = x86CreateGdtEntry(0, 0xFFFFFFFF, 0xF2, 0xC); // user data
-	gdt->entries[5] = x86CreateGdtEntry(0, 0, 0, 0);			   // TSS (filled in by x86AddTssToGdt)
-
-	gdt->ptr.size = sizeof(gdt->entries) - 1;
-	gdt->ptr.location = (size_t) &gdt->entries;
-
-	x86LoadGdt((size_t) &gdt->ptr);
+	/* On the first CPU, this is what replaces the early GDT. On another, it is the first one, and so it must be
+	 * called on that CPU. */
+	x86LoadGdt((size_t) &cpu_data->gdt->ptr);
 }
 
 pageable uint16_t x86AddTssToGdt(struct tss* tss) {
 	struct gdt* gdt = x86GetGdt();
-	gdt->entries[5] = x86CreateGdtEntry((size_t) tss, sizeof(struct tss) - 1, 0x89, 0x0);
-	return 5 * 0x8;
+	gdt->entries[GDT_TSS] = x86CreateGdtEntry((size_t) tss, sizeof(struct tss) - 1, 0x89, 0x0);
+	return GDT_TSS * 0x8;
 }

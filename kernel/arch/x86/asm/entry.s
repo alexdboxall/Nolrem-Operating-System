@@ -42,6 +42,7 @@ stack_top:
 ; section. Information from the bootloader is in EBX, so we must preserve it!
 section .lowram.text
 extern KeInitKernel
+extern x86EarlyCpuInit
 extern _kernel_end
 global _start
 _start:
@@ -205,17 +206,15 @@ KernelEntryPoint:
 	mov ecx, cr3
 	mov cr3, ecx
 	
-	; On x86, we'll store the current CPU number in the DR3 register (so user 
-	; code cannot modify it). Set it correctly now.
-	xor eax, eax
-	mov dr7, eax
-	mov dr3, eax
-
 	; Set the stack to the one we defined
 	mov esp, stack_top
 
 	call IsIntel386
 	jc Fail386
+
+	; The first CPU needs its per-CPU segment (FS), as the spinlocks and so on use it from the start. EBX has
+	; the info from the bootloader, and is preserved by the C calling convention.
+	call x86EarlyCpuInit
 
 	; Call the kernel main function, passing it in the table given to us by the
 	; bootloader.

@@ -3,9 +3,10 @@
 #include <timeconv.h>
 #include <arch.h>
 #include <phys.h>
+#include <cpu.h>
 
 pageable void ArchInit(void) {
-    x86InitGdt();
+    x86InitGdt(KeGetCpu());
     x86InitIdt();
     x86InitIndirectBranchTracking();       /* the IDT's entries are among what it patches, and it needs the IDT to take a fault */
     x86InitTss();

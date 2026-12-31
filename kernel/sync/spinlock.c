@@ -27,18 +27,21 @@ export bool KeTryAcquireSpinlock(struct spinlock* lock) {
  */
 
 export void KeInitReadWriteSpinlock(struct rw_spinlock* lock) {
-    atomic_flag_clear(&lock->lock); 
+    atomic_store(&lock->lock, 0); 
 }
 
 export void KeReleaseReadSpinlock(struct rw_spinlock* lock) {
     atomic_fetch_sub_explicit(&lock->lock, 1, memory_order_release);
+    KeReleaseIrqPrevent();
 }
 
 export void KeReleaseWriteSpinlock(struct rw_spinlock* lock) {
     atomic_fetch_and_explicit(&lock->lock, 0x7FFFFFFF, memory_order_release);
+    KeReleaseIrqPrevent();
 }
 
 export void KeAcquireReadSpinlock(struct rw_spinlock* lock) {
+    KeAcquireIrqPrevent();
     while (true) {
         uint32_t val = atomic_load(&lock->lock);
         if (val & 0xFFFF0000U) {
@@ -61,13 +64,15 @@ export void KeAcquireReadSpinlock(struct rw_spinlock* lock) {
 }
 
 export void KeAcquireWriteSpinlock(struct rw_spinlock* lock) {
+    KeAcquireIrqPrevent();
+
     /* Register as pending writer. */
     atomic_fetch_add_explicit(&lock->lock, 0x10000, memory_order_acquire);
 
     while (true) {
         uint32_t val = atomic_load(&lock->lock);
         if (val & 0x8000FFFFU) {
-            /* Active writer or pending readers? */
+            /* Active writer or active readers? */
             ArchIndicateSpinLoop();
             continue;
         }

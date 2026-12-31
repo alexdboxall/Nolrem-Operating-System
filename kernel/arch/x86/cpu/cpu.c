@@ -15,9 +15,7 @@ void ArchUnlockFromCpu(size_t rv) {
 }
 
 int ArchGetCpuNum(void) {
-    size_t val;
-    __asm__ __volatile__("mov %%dr3, %0" : "=r" (val) :: );
-    return (int) val;
+    return (int) ARCH_PERCPU_READ32(cpu_num);
 }
 
 pageable void ArchInitPlatformSpecificData(struct cpu_data* cpu) {

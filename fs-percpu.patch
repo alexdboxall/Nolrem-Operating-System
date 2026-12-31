@@ -1,0 +1,411 @@
+diff --git a/kernel/arch/x86/asm/entry.s b/kernel/arch/x86/asm/entry.s
+index 95975bb..2e92ab1 100644
+--- a/kernel/arch/x86/asm/entry.s
++++ b/kernel/arch/x86/asm/entry.s
+@@ -42,6 +42,7 @@ stack_top:
+ ; section. Information from the bootloader is in EBX, so we must preserve it!
+ section .lowram.text
+ extern KeInitKernel
++extern x86EarlyCpuInit
+ extern _kernel_end
+ global _start
+ _start:
+@@ -205,18 +206,16 @@ KernelEntryPoint:
+ 	mov ecx, cr3
+ 	mov cr3, ecx
+ 	
+-	; On x86, we'll store the current CPU number in the DR3 register (so user 
+-	; code cannot modify it). Set it correctly now.
+-	xor eax, eax
+-	mov dr7, eax
+-	mov dr3, eax
+-
+ 	; Set the stack to the one we defined
+ 	mov esp, stack_top
+ 
+ 	call IsIntel386
+ 	jc Fail386
+ 
++	; The first CPU needs its per-CPU segment (FS), as the spinlocks and so on use it from the start. EBX has
++	; the info from the bootloader, and is preserved by the C calling convention.
++	call x86EarlyCpuInit
++
+ 	; Call the kernel main function, passing it in the table given to us by the
+ 	; bootloader.
+ 	push ebx
+diff --git a/kernel/arch/x86/asm/interrupt.s b/kernel/arch/x86/asm/interrupt.s
+index f4cecf5..c6f53d2 100755
+--- a/kernel/arch/x86/asm/interrupt.s
++++ b/kernel/arch/x86/asm/interrupt.s
+@@ -21,6 +21,12 @@ InterruptCommonHandler:
+ 	mov ds, ax
+     mov es, ax
+ 
++	; FS is the per-CPU segment (see percpu.h). Always reload it, not just when coming from user mode: the
++	; interrupted code could be in the kernel and have a user's FS (a fault while returning to user mode, an NMI).
++	; The pop below puts back whatever it was.
++	mov ax, 0x30
++	mov fs, ax
++
+ 	; Clear alignment check and single step flags.
+ 	pushf
+ 	and dword [esp], ~0x00040100    ; Clear bit 8 (TF) and bit 18 (AC)
+diff --git a/kernel/arch/x86/asm/lowside.s b/kernel/arch/x86/asm/lowside.s
+index 838cd59..fccc175 100644
+--- a/kernel/arch/x86/asm/lowside.s
++++ b/kernel/arch/x86/asm/lowside.s
+@@ -107,10 +107,12 @@ ArchResumeHighSide:
+ 	add esp, 4
+ 
+ 	; We left the interrupt handler without popping its frame, so the segment
+-	; registers are as the user function had them. Put the kernel ones back (DS
+-	; and ES were already reloaded by InterruptCommonHandler).
+-	mov ax, 0x10
++	; registers are as the user function had them. Put the kernel ones back (DS,
++	; ES and FS were already reloaded by InterruptCommonHandler, but this is the
++	; frame of the user function's own interrupt, so it must be FS as well).
++	mov ax, 0x30			; the per-CPU segment
+ 	mov fs, ax
++	mov ax, 0x10
+ 	mov gs, ax
+ 
+ 	xor eax, eax			; success
+diff --git a/kernel/arch/x86/asm/switch.s b/kernel/arch/x86/asm/switch.s
+index 40a98ba..87f1976 100755
+--- a/kernel/arch/x86/asm/switch.s
++++ b/kernel/arch/x86/asm/switch.s
+@@ -6,7 +6,6 @@
+ ; CPU will receive. The specific handlers are generated in x86/cpu/vectors.py.
+ ;
+ section .text
+-extern KeGetCpu
+ global ArchSwitchThread
+ ArchSwitchThread:
+     ; The old and new threads are passed in on the stack as arguments, in that order.
+@@ -35,14 +34,13 @@ ArchSwitchThread:
+     ; ESI is callee-saved, so no need to do anything here. We only need ESI and ESP
+     ; at this point, so it's all good.
+ 
+-    call KeGetCpu                         ; eax = KeGetCpu()
+-	
+ 	; Get the top of the kernel stack, which needs to go in the TSS for
+ 	; user to kernel switches.
+     mov ebx, [esi + 8]                  ; ebx = new_thread->kernel_stack_top
+-	
+-	; The third entry in current_cpu is a pointer to CPU specific data.
+-    mov ecx, [eax + 8]                  ; ecx = KeGetCpu()->platform_specific
++
++	; The third entry in the current CPU's struct cpu_data is a pointer to CPU specific data. FS is
++	; the per-CPU segment, so this is KeGetCpu()->platform_specific without the call (see percpu.h).
++    mov ecx, [fs:8]                     ; ecx = KeGetCpu()->platform_specific
+ 
+ 	; The first entry in the CPU specific data is the TSS pointer
+     mov edx, [ecx + 0]                  ; edx = KeGetCpu()->platform_specific->tss
+diff --git a/kernel/arch/x86/cpu/cpu.c b/kernel/arch/x86/cpu/cpu.c
+index af018ac..c020aa9 100644
+--- a/kernel/arch/x86/cpu/cpu.c
++++ b/kernel/arch/x86/cpu/cpu.c
+@@ -15,9 +15,7 @@ void ArchUnlockFromCpu(size_t rv) {
+ }
+ 
+ int ArchGetCpuNum(void) {
+-    size_t val;
+-    __asm__ __volatile__("mov %%dr3, %0" : "=r" (val) :: );
+-    return (int) val;
++    return (int) ARCH_PERCPU_READ32(cpu_num);
+ }
+ 
+ pageable void ArchInitPlatformSpecificData(struct cpu_data* cpu) {
+diff --git a/kernel/arch/x86/cpu/gdt.c b/kernel/arch/x86/cpu/gdt.c
+index 03a00f8..a37ca1b 100755
+--- a/kernel/arch/x86/cpu/gdt.c
++++ b/kernel/arch/x86/cpu/gdt.c
+@@ -25,7 +25,8 @@ struct gdt_ptr
+ } __attribute__((packed));
+ 
+ 
+-static pageable struct gdt_entry x86CreateGdtEntry(size_t base, size_t limit, uint8_t access, uint8_t gran)
++/* Not pageable, as x86EarlyCpuInit() uses it before anything can be paged. */
++static struct gdt_entry x86CreateGdtEntry(size_t base, size_t limit, uint8_t access, uint8_t gran)
+ {
+ 	return (struct gdt_entry) {
+ 		.base_low 			  = base & 0xFFFF, 
+@@ -37,6 +38,17 @@ static pageable struct gdt_entry x86CreateGdtEntry(size_t base, size_t limit, ui
+ 	};
+ }
+ 
++/* The GDT selectors. 0x08, 0x10 and 0x30 are also used by name in the assembly. */
++#define GDT_NULL        0
++#define GDT_KCODE       1
++#define GDT_KDATA       2
++#define GDT_UCODE       3
++#define GDT_UDATA       4
++#define GDT_TSS         5
++#define GDT_PERCPU      6
++
++_Static_assert(GDT_PERCPU * 8 == X86_SEL_PERCPU, "per-CPU selector");
++
+ /*
+  * One of these is allocated for each CPU, and hangs off of the CPU's
+  * platform_cpu_data_t. Only this file knows the layout (the pointer in
+@@ -44,7 +56,7 @@ static pageable struct gdt_entry x86CreateGdtEntry(size_t base, size_t limit, ui
+  */
+ struct gdt
+ {
+-	struct gdt_entry entries[6];
++	struct gdt_entry entries[7];
+ 	struct gdt_ptr ptr;
+ };
+ 
+@@ -61,36 +73,61 @@ void x86LoadGdt(size_t gdtPtr) {
+         "mov %%ax, %%ds\n\t"
+         "mov %%ax, %%es\n\t"
+         "mov %%ax, %%ss\n\t"
++        "mov %1, %%ax\n\t"
++        "mov %%ax, %%fs\n\t"
+         :
+-        : "r" (gdtPtr)
++        : "r" (gdtPtr), "i" (X86_SEL_PERCPU)
+         : "eax", "memory"
+     );
+ }
+ 
+-pageable void x86InitGdt(void) {
+-	platform_cpu_data_t* cpu_data = KeGetCpu()->platform_specific;
++/* Fills in a GDT (everything but the TSS, which comes later). `cpu` is whose per-CPU segment it is. */
++static void x86FillGdt(struct gdt* gdt, struct cpu_data* cpu) {
++	gdt->entries[GDT_NULL]   = x86CreateGdtEntry(0, 0, 0, 0);
++	gdt->entries[GDT_KCODE]  = x86CreateGdtEntry(0, 0xFFFFFFFF, 0x9A, 0xC);
++	gdt->entries[GDT_KDATA]  = x86CreateGdtEntry(0, 0xFFFFFFFF, 0x92, 0xC);
++	gdt->entries[GDT_UCODE]  = x86CreateGdtEntry(0, 0xFFFFFFFF, 0xFA, 0xC);
++	gdt->entries[GDT_UDATA]  = x86CreateGdtEntry(0, 0xFFFFFFFF, 0xF2, 0xC);
++	gdt->entries[GDT_TSS]    = x86CreateGdtEntry(0, 0, 0, 0);			// filled in by x86AddTssToGdt
++
++	/* The CPU's own struct cpu_data (see percpu.h), as a ring 0 data segment of exactly its size: byte granular,
++	 * 32-bit. */
++	gdt->entries[GDT_PERCPU] = x86CreateGdtEntry((size_t) cpu, sizeof(struct cpu_data) - 1, 0x92, 0x4);
++
++	gdt->ptr.size = sizeof(gdt->entries) - 1;
++	gdt->ptr.location = (size_t) &gdt->entries;
++}
++
++/*
++ * The first CPU runs the start of the kernel (which spinlocks, and so KeGetCpu(), are used by) before the heap exists,
++ * so before x86InitGdt() could have made it a GDT. This gives it one that is in static memory, with the per-CPU
++ * segment, and is called as the first thing that the kernel proper does. It uses nothing but its own variables.
++ *
++ * x86InitGdt() replaces it with the normal one. (The TSS entry is empty here, as nothing loads a TSS until then.)
++ */
++static struct gdt x86EarlyGdt;
++
++no_ssp void x86EarlyCpuInit(void) {
++	x86FillGdt(&x86EarlyGdt, &ke_cpu_table[0]);
++	x86LoadGdt((size_t) &x86EarlyGdt.ptr);
++}
++
++pageable void x86InitGdt(struct cpu_data* cpu) {
++	platform_cpu_data_t* cpu_data = cpu->platform_specific;
+ 
+ 	cpu_data->gdt = KeAllocPermanentHeap(sizeof(struct gdt));
+ 	if (cpu_data->gdt == NULL) {
+ 		KePanic(PANIC_OUT_OF_MEMORY);
+ 	}
+-	struct gdt* gdt = cpu_data->gdt;
+-
+-	gdt->entries[0] = x86CreateGdtEntry(0, 0, 0, 0);			   // null segment
+-	gdt->entries[1] = x86CreateGdtEntry(0, 0xFFFFFFFF, 0x9A, 0xC); // kernel code
+-	gdt->entries[2] = x86CreateGdtEntry(0, 0xFFFFFFFF, 0x92, 0xC); // kernel data
+-	gdt->entries[3] = x86CreateGdtEntry(0, 0xFFFFFFFF, 0xFA, 0xC); // user code
+-	gdt->entries[4] = x86CreateGdtEntry(0, 0xFFFFFFFF, 0xF2, 0xC); // user data
+-	gdt->entries[5] = x86CreateGdtEntry(0, 0, 0, 0);			   // TSS (filled in by x86AddTssToGdt)
+-
+-	gdt->ptr.size = sizeof(gdt->entries) - 1;
+-	gdt->ptr.location = (size_t) &gdt->entries;
++	x86FillGdt(cpu_data->gdt, cpu);
+ 
+-	x86LoadGdt((size_t) &gdt->ptr);
++	/* On the first CPU, this is what replaces the early GDT. On another, it is the first one, and so it must be
++	 * called on that CPU. */
++	x86LoadGdt((size_t) &cpu_data->gdt->ptr);
+ }
+ 
+ pageable uint16_t x86AddTssToGdt(struct tss* tss) {
+ 	struct gdt* gdt = x86GetGdt();
+-	gdt->entries[5] = x86CreateGdtEntry((size_t) tss, sizeof(struct tss) - 1, 0x89, 0x0);
+-	return 5 * 0x8;
++	gdt->entries[GDT_TSS] = x86CreateGdtEntry((size_t) tss, sizeof(struct tss) - 1, 0x89, 0x0);
++	return GDT_TSS * 0x8;
+ }
+diff --git a/kernel/arch/x86/include/percpu.h b/kernel/arch/x86/include/percpu.h
+new file mode 100644
+index 0000000..bfdcd89
+--- /dev/null
++++ b/kernel/arch/x86/include/percpu.h
+@@ -0,0 +1,53 @@
++#pragma once
++
++#include <stddef.h>
++#include <stdint.h>
++
++/*
++ * Per-CPU data, through FS.
++ *
++ * Every CPU has its own GDT, and in it is a data segment (X86_SEL_PERCPU) whose base is that CPU's `struct cpu_data` (see
++ * x86InitGdt()). While the kernel is running FS holds that selector, so `fs:[offset]` is a field of the struct of
++ * whichever CPU is executing the instruction. That is one instruction, which cannot be split up by being moved to another
++ * CPU part of the way through. It is how the CPU is found, with no function call, no table, and no read of a slow
++ * register.
++ *
++ * FS has to be loaded on every entry to the kernel from anywhere that has been using FS for something else:
++ *      - interrupt.s does it on every interrupt, exception and system call (user mode can have put anything in FS),
++ *      - ArchResumeHighSide() does it after the user function that ArchCallOnLowSide() called has finished,
++ *      - x86LoadGdt() does it, as it is what loads the segments, and
++ *      - x86EarlyCpuInit() does it for the first CPU, before there is any C code that looks for the CPU.
++ * and the selector is the same on every CPU (it is the CPU's own GDT that makes it a different base). Usermode cannot load
++ * it (it is a ring 0 segment), so it cannot find out what is at the base, or use it.
++ *
++ * `struct cpu_data` must be defined before any of these are used. (They are macros.)
++ */
++#define X86_SEL_PERCPU  0x30
++
++/* Reads or writes a field of the struct of the current CPU. Volatile, so a field is read each time it is asked for, and
++ * a read is not moved across something that changes which CPU the code is running on (a context switch). */
++#define ARCH_PERCPU_READ32(field) __extension__ ({                                                                \
++    uint32_t percpu_value_;                                                                         \
++    __asm__ __volatile__("movl %%fs:%c1, %0" : "=r"(percpu_value_)                                  \
++        : "i"(offsetof(struct cpu_data, field)));                                                   \
++    percpu_value_;                                                                                  \
++})
++
++#define ARCH_PERCPU_WRITE32(field, value) do {                                                      \
++    __asm__ __volatile__("movl %1, %%fs:%c0" : : "i"(offsetof(struct cpu_data, field)), "ir"((uint32_t) (value)));  \
++} while (0)
++
++#define ARCH_PERCPU_READ8(field) __extension__ ({                                                                 \
++    uint8_t percpu_value_;                                                                          \
++    __asm__ __volatile__("movb %%fs:%c1, %0" : "=q"(percpu_value_)                                  \
++        : "i"(offsetof(struct cpu_data, field)));                                                   \
++    percpu_value_;                                                                                  \
++})
++
++#define ARCH_PERCPU_WRITE8(field, value) do {                                                       \
++    __asm__ __volatile__("movb %1, %%fs:%c0" : : "i"(offsetof(struct cpu_data, field)), "iq"((uint8_t) (value)));   \
++} while (0)
++
++/* The struct of the CPU that is running this. (`self` points to the struct it is in: that is what lets the base of a
++ * segment be found from inside it.) */
++#define ARCH_PERCPU_SELF() ((struct cpu_data*) ARCH_PERCPU_READ32(self))
+diff --git a/kernel/arch/x86/include/x86.h b/kernel/arch/x86/include/x86.h
+index 8276064..23569f9 100644
+--- a/kernel/arch/x86/include/x86.h
++++ b/kernel/arch/x86/include/x86.h
+@@ -19,7 +19,13 @@ struct tss;
+ 
+ void x86EnableFeatures(platform_cpu_data_t* pd);
+ 
+-void x86InitGdt(void);
++struct cpu_data;
++
++/* Run first, before KeInitKernel(): gives the first CPU a GDT with the per-CPU segment in it (percpu.h), and loads FS. */
++void x86EarlyCpuInit(void);
++
++/* Makes and loads the GDT for `cpu`, which must be the CPU that this is running on. */
++void x86InitGdt(struct cpu_data* cpu);
+ void x86InitIdt(void);
+ void x86InitPic(void);
+ void x86InitPit(int hertz);
+diff --git a/kernel/arch/x86/src/init.c b/kernel/arch/x86/src/init.c
+index 96ff77f..9c048ff 100644
+--- a/kernel/arch/x86/src/init.c
++++ b/kernel/arch/x86/src/init.c
+@@ -3,9 +3,10 @@
+ #include <timeconv.h>
+ #include <arch.h>
+ #include <phys.h>
++#include <cpu.h>
+ 
+ pageable void ArchInit(void) {
+-    x86InitGdt();
++    x86InitGdt(KeGetCpu());
+     x86InitIdt();
+     x86InitIndirectBranchTracking();       /* the IDT's entries are among what it patches, and it needs the IDT to take a fault */
+     x86InitTss();
+diff --git a/kernel/core/cpu.c b/kernel/core/cpu.c
+index 2b56fda..3e415a1 100644
+--- a/kernel/core/cpu.c
++++ b/kernel/core/cpu.c
+@@ -8,24 +8,31 @@
+ struct vas;
+ struct thread;
+ 
+-static struct cpu_data cpus[ARCH_MAX_CPUS];
++/*
++ * The first CPU's `self` is set here and not by KeInitCpuTable(), as KeGetCpu() is used (by every spinlock) from the
++ * very start of the kernel, and its struct, and the means of finding it (x86EarlyCpuInit()), are all that it needs.
++ */
++struct cpu_data ke_cpu_table[ARCH_MAX_CPUS] = {
++    [0] = { .self = &ke_cpu_table[0] },
++};
+ _Atomic int num_cpus_attempt_started = 1;
+ _Atomic int num_cpus_reported_started = 1;
+ 
+ export struct cpu_data* KeGetCpu(void) {
+-    return &cpus[ArchGetCpuNum()];
++    return ARCH_PERCPU_SELF();
+ }
+ 
+ pageable void KeInitCpuTable(void) {
+     for (int i = 0; i < ARCH_MAX_CPUS; ++i) {
+-        cpus[i].cpu_num = i;
++        ke_cpu_table[i].cpu_num = i;
++        ke_cpu_table[i].self = &ke_cpu_table[i];
+     }
+-    ArchInitPlatformSpecificData(&cpus[0]); 
++    ArchInitPlatformSpecificData(&ke_cpu_table[0]);
+ }
+ 
+ export pageable int KeRegisterNewCpu() {
+     int idx = num_cpus_reported_started++;
+-    ArchInitPlatformSpecificData(&cpus[idx]);
++    ArchInitPlatformSpecificData(&ke_cpu_table[idx]);
+     return idx;
+ }
+ 
+diff --git a/kernel/include/cpu.h b/kernel/include/cpu.h
+index c77d337..b91b706 100644
+--- a/kernel/include/cpu.h
++++ b/kernel/include/cpu.h
+@@ -2,8 +2,14 @@
+ 
+ #include <arch.h>
+ 
+-/* Force a power of 2 alignment so looking up CPU in CPU array doesn't need
+- * multiply (as this lookup done on every spinlock acquire/release) */
++/*
++ * One of these for each CPU. Where there is one running the code is found through the architecture's own per-CPU
++ * mechanism (<machine/percpu.h>: on x86 it is the FS register), which can get to any field of the struct of the
++ * current CPU in one instruction. The existing fields stay where they are, as assembly (ArchSwitchThread) uses their
++ * offsets.
++ *
++ * The alignment keeps one CPU's data out of the cache lines of another's.
++ */
+ struct cpu_data {
+     struct vas* current_vas;
+     struct thread* current_thread;
+@@ -11,8 +17,16 @@ struct cpu_data {
+     int cpu_num;
+     uint32_t irq_disable_counter;
+     bool saved_interrupt_enabled;
++
++    /* A pointer to this struct. Set when the table is made (and statically for the first CPU, as it is used before
++     * there is any code to make it). It is what KeGetCpu() reads. */
++    struct cpu_data* self;
+ }  __attribute__((aligned(64)));
+ 
++extern struct cpu_data ke_cpu_table[ARCH_MAX_CPUS];
++
++#include <machine/percpu.h>
++
+ void KeInitCpuTable(void);
+ int KeRegisterNewCpu(void);
+ int KeGetNumActiveCpus(void);

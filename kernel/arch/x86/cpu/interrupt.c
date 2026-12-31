@@ -21,7 +21,7 @@
 #define ISR_INVALID_OP          6
 #define ISR_DIV_ERR             0
 
-bool ArchAreInterruptsEnabled(void) {
+__attribute__((always_inline)) inline bool ArchAreInterruptsEnabled(void) {
     unsigned long flags;
     asm volatile ( "pushf\n\t"
                    "pop %0"
@@ -29,11 +29,11 @@ bool ArchAreInterruptsEnabled(void) {
     return flags & (1 << 9);
 }
 
-void ArchEnableInterrupts(void) {
+__attribute__((always_inline)) inline void ArchEnableInterrupts(void) {
     asm volatile ("sti");
 }
 
-void ArchDisableInterrupts(void) {
+__attribute__((always_inline)) inline void ArchDisableInterrupts(void) {
     asm volatile ("cli");
 }
 

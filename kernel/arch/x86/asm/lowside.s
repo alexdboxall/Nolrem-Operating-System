@@ -107,10 +107,12 @@ ArchResumeHighSide:
 	add esp, 4
 
 	; We left the interrupt handler without popping its frame, so the segment
-	; registers are as the user function had them. Put the kernel ones back (DS
-	; and ES were already reloaded by InterruptCommonHandler).
-	mov ax, 0x10
+	; registers are as the user function had them. Put the kernel ones back (DS,
+	; ES and FS were already reloaded by InterruptCommonHandler, but this is the
+	; frame of the user function's own interrupt, so it must be FS as well).
+	mov ax, 0x30			; the per-CPU segment
 	mov fs, ax
+	mov ax, 0x10
 	mov gs, ax
 
 	xor eax, eax			; success

@@ -19,7 +19,13 @@ struct tss;
 
 void x86EnableFeatures(platform_cpu_data_t* pd);
 
-void x86InitGdt(void);
+struct cpu_data;
+
+/* Run first, before KeInitKernel(): gives the first CPU a GDT with the per-CPU segment in it (percpu.h), and loads FS. */
+void x86EarlyCpuInit(void);
+
+/* Makes and loads the GDT for `cpu`, which must be the CPU that this is running on. */
+void x86InitGdt(struct cpu_data* cpu);
 void x86InitIdt(void);
 void x86InitPic(void);
 void x86InitPit(int hertz);

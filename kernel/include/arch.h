@@ -26,6 +26,9 @@ size_t SystemCall1(size_t arg1);
 size_t SystemCall2(size_t arg1, size_t arg2);
 size_t SystemCall3(size_t arg1, size_t arg2, size_t arg3);
 size_t SystemCall4(size_t arg1, size_t arg2, size_t arg3, size_t arg4);
+
+int ArchRunWithIrqsOff(size_t(*func)(void));
+int ArchRunWithIrqsOffWithContext(size_t(*func)(void*), void*);
 #endif
 #include <machine/config.h>
 
@@ -314,3 +317,5 @@ bool ArchIsPhysicalPageReservedInBootStage1(size_t addr);
 
 /* The same as above, but lets you enumerate them. Returns 0 past the bounds.*/
 size_t ArchEnumerateBootStage1ReservedPhys(int index);
+
+

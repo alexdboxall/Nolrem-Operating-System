@@ -20,6 +20,8 @@ InterruptCommonHandler:
     mov ax, 0x10
 	mov ds, ax
     mov es, ax
+	mov ax, 0x30        ; reload per-CPU segment - user might have changed it
+	mov fs, ax
 
 	; Clear alignment check and single step flags.
 	pushf

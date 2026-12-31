@@ -173,3 +173,39 @@ static inline size_t SystemCall4(size_t arg1, size_t arg2, size_t arg3, size_t a
 
     return result;
 }
+
+__attribute__((always_inline)) static inline size_t ArchRunWithIrqsOff(size_t (*func)(void)) {
+    size_t ret;
+
+    /* Yikes. */
+    __asm__ volatile (
+        "pushfl\n\t"
+        "cli\n\t"
+        "call *%1\n\t"
+        "popfl"
+        : "=a" (ret)
+        : "r" (func)
+        : "ecx", "edx", "cc", "memory"
+    );
+
+    return ret;
+}
+
+__attribute__((always_inline)) static inline size_t ArchRunWithIrqsOffWithContext(size_t (*func)(void*), void* ctxt) {
+    size_t ret;
+
+    /* Yikes. */
+    __asm__ volatile (
+        "pushfl\n\t"
+        "cli\n\t"
+        "push %2\n\t"
+        "call *%1\n\t"
+        "add $4, %%esp\n\t"
+        "popfl"
+        : "=a" (ret)
+        : "r" (func), "r" (ctxt)
+        : "ecx", "edx", "cc", "memory"
+    );
+
+    return ret;
+}

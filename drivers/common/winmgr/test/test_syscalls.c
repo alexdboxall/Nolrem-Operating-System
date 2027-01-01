@@ -1,6 +1,6 @@
 /*
  * Tests for the window manager's text and foreground system calls (syscall/windowtext.c). They call the handlers
- * directly from a kernel thread, as the dispatcher would, so they turn on KeTrustKernelThreadPointers() while they run, to be able to pass pointers
+ * directly from a kernel thread, as the dispatcher would, so they turn on KeDebugTrustKernelThreadPointers() while they run, to be able to pass pointers
  * of their own. Call RunWmTextSyscallTests() once the window manager
  * is running (it needs the desktop); it is not part of the driver (the Makefile leaves out test/).
  *
@@ -15,6 +15,7 @@
 #include <syscall.h>
 #include <transfer.h>
 #include <thread.h>
+#include <process.h>
 #include <_WINMGR/api.h>
 #include <_WINMGR/winmgr_internal.h>
 #include <_WINMGR/syscall/wmsyscall_internal.h>
@@ -44,7 +45,7 @@ static int LastErr(void) {
 
 /*
  * A new window of the calling process's application, on the desktop, and a handle to it. (WmSysGetApp() is asked, as it
- * is what the system calls ask: while WmGetAppObjForProcess() is a stand-in each file has a copy of it.)
+ * is what the system calls ask.)
  */
 static size_t MakeOwnWindow(void) {
     struct window* win = WmCreateWindow(WmSysGetApp(), WmGetDesktop(), NULL,
@@ -161,13 +162,114 @@ static void TestForeground(void) {
     Close(w);
 }
 
+/* From now on, this thread is a thread of `process` (NULL for a kernel thread again). */
+static void Enter(struct process* process) {
+    KeGetCurrentThread()->process = process;
+}
+
+/* What is left of a process that a test made, once nothing is running in it. */
+static void EndProcess(struct process* process) {
+    Enter(NULL);
+    KeCloseProcessHandles(process);
+    KeDerefObject(process);
+}
+
+/* The system calls need a process with an application, as a real thread has, so the tests are run in one. */
+static void TestCreateApp(void) {
+    /* A kernel thread has no process, so no application, and can't be given one. */
+    CHECK(WmGetAppObjForProcess() == NULL);
+    KeSetLastUserError(0);
+    CHECK(SysCreateApp(0, 0, 0, 0) == 0 && LastErr() == EACCES);
+    CHECK(WmSysGetApp() == NULL && LastErr() == EACCES);
+
+    struct process* p = KeCreateProcess();
+    CHECK(p != NULL);
+    if (p == NULL) {
+        return;
+    }
+    Enter(p);
+
+    /* It hasn't got one until it makes it. */
+    CHECK(WmGetAppObjForProcess() == NULL);
+    KeSetLastUserError(0);
+    CHECK(WmSysGetApp() == NULL && LastErr() == EACCES);
+
+    size_t a = SysCreateApp(0, 0, 0, 0);
+    CHECK(a != 0);
+    if (a == 0) {
+        EndProcess(p);
+        return;
+    }
+
+    /* The handle is for an application, and not for anything else, and it is the one that the process has now. */
+    struct app* app = KeValidateUserObjectAndAtomicallyRef((void*) a, OBJ_APP);
+    CHECK(app != NULL);
+    CHECK(app == WmGetAppObjForProcess());
+    CHECK(app == WmSysGetApp());
+    CHECK(KeValidateUserObjectAndAtomicallyRef((void*) a, OBJ_WINDOW) == NULL);
+    if (app == NULL) {
+        EndProcess(p);
+        return;
+    }
+    /* Ours (just now), the handle's, and the process's. */
+    CHECK(KeGetRefCount(app) == 3);
+    KeDerefObject(app);
+
+    /* One is all that it gets, and nothing about the first is changed by asking for another. */
+    KeSetLastUserError(0);
+    CHECK(SysCreateApp(0, 0, 0, 0) == 0 && LastErr() == EALREADY);
+    CHECK(WmGetAppObjForProcess() == app);
+    CHECK(KeGetRefCount(app) == 2);
+
+    /* Another process has its own. */
+    struct process* q = KeCreateProcess();
+    CHECK(q != NULL);
+    if (q != NULL) {
+        Enter(q);
+        size_t b = SysCreateApp(0, 0, 0, 0);
+        CHECK(b != 0 && b != a);
+        CHECK(WmGetAppObjForProcess() != NULL && WmGetAppObjForProcess() != app);
+        /* and can't use the first one's handle */
+        CHECK(KeValidateUserObjectAndAtomicallyRef((void*) a, OBJ_APP) == NULL);
+        EndProcess(q);
+        Enter(p);
+    }
+
+    /*
+     * Nothing is left behind: with our own reference to keep it in sight, closing the handle takes one away, and
+     * the process being freed takes the other (which is when it can go, as a process's application is its for good).
+     */
+    KeRefObject(app);
+    CHECK(KeGetRefCount(app) == 3);
+    Close(a);
+    CHECK(KeGetRefCount(app) == 2);
+    CHECK(WmGetAppObjForProcess() == app);      /* closing the handle doesn't take it from the process */
+    EndProcess(p);
+    CHECK(KeGetRefCount(app) == 1);
+    KeDerefObject(app);
+}
+
 void RunWmTextSyscallTests(void) {
     failures = 0;
-    KeTrustKernelThreadPointers(true);
-    TestText();
-    TestNotOwned();
-    TestForeground();
-    KeTrustKernelThreadPointers(false);
+    KeDebugTrustKernelThreadPointers(true);
+    TestCreateApp();
+
+    /* The rest are run in a process that has its application, as the system calls need. */
+    struct process* p = KeCreateProcess();
+    CHECK(p != NULL);
+    if (p != NULL) {
+        Enter(p);
+        size_t app = SysCreateApp(0, 0, 0, 0);
+        CHECK(app != 0);
+        if (app != 0) {
+            TestText();
+            TestNotOwned();
+            TestForeground();
+            Close(app);
+        }
+        EndProcess(p);      /* the windows that the tests made keep the application, as they can't be destroyed yet */
+    }
+    KeDebugTrustKernelThreadPointers(false);
     if (failures == 0) {
         KeLogPrintf("wm text syscall tests: ALL PASSED\n");
     } else {

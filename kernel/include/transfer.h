@@ -29,8 +29,12 @@ struct transfer {
 };
 
 
-/* For tests only: lets kernel threads (those with no process) pass pointers that are not in the user area. */
-void KeTrustKernelThreadPointers(bool trust);
+/*
+ * For tests only: lets kernel threads (those with no process) pass pointers that are not in the user area.
+ * Debug builds only: in a release build (NDEBUG) this isn't defined, so anything that calls it doesn't link (the
+ * tests are never kept there), and the checks can't be turned off.
+ */
+void KeDebugTrustKernelThreadPointers(bool trust);
 
 int KePerformTransfer(void* trusted_buffer, struct transfer* untrusted_buffer, uint64_t len);
 int KeRevertTransfer(struct transfer* untrusted, uint64_t len);

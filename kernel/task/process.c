@@ -26,6 +26,7 @@ export struct process* KeCreateProcess() {
     prcs->handle_count = 0;
     prcs->handles_closed = false;
     prcs->user_ptr = NULL;
+    prcs->wm_app = NULL;
     return prcs;
 }
 
@@ -35,6 +36,62 @@ export struct process* KeGetCurrentProcessAndRef(void) {
     KeRefObject(prcs);
     KeReleaseScheduler();
     return prcs;
+}
+
+export int KeSetCurrentProcessApp(void* app) {
+    struct process* prcs = KeGetCurrentThread()->process;      /* the thread's own, which it can't lose while it runs */
+    if (prcs == NULL) {
+        return EACCES;
+    }
+
+    /* Taken now, and given back if this doesn't go ahead, so that nothing is freed with the lock held. */
+    KeRefObject(app);
+
+    int err = 0;
+    KeAcquireSpinlock(&prcs->handle_lock);
+    if (prcs->handles_closed) {
+        err = EGONE;
+    } else if (prcs->wm_app != NULL) {
+        err = EALREADY;
+    } else {
+        prcs->wm_app = app;
+    }
+    KeReleaseSpinlock(&prcs->handle_lock);
+
+    if (err != 0) {
+        KeDerefObject(app);
+    }
+    return err;
+}
+
+export void KeClearCurrentProcessApp(void* app) {
+    struct process* prcs = KeGetCurrentThread()->process;
+    if (prcs == NULL) {
+        return;
+    }
+
+    bool ours = false;
+    KeAcquireSpinlock(&prcs->handle_lock);
+    if (app != NULL && prcs->wm_app == app) {
+        prcs->wm_app = NULL;
+        ours = true;
+    }
+    KeReleaseSpinlock(&prcs->handle_lock);
+
+    if (ours) {
+        KeDerefObject(app);
+    }
+}
+
+export void* KeGetCurrentProcessApp(void) {
+    struct process* prcs = KeGetCurrentThread()->process;
+    if (prcs == NULL) {
+        return NULL;
+    }
+    KeAcquireSpinlock(&prcs->handle_lock);
+    void* app = prcs->wm_app;
+    KeReleaseSpinlock(&prcs->handle_lock);
+    return app;
 }
 
 export int KeStartProcess(struct process* process) {
@@ -185,6 +242,12 @@ indirect static void KeCleanupProcess(void* _p) {
 
     /* The last reference to it is gone, and every handle in it holds one, so there are none left in it. */
     assert(prcs->handle_count == 0 && prcs->handles == NULL);
+
+    /* Nothing can be using the application now (no thread of the process is left to ask for it), and this is the
+       reference that KeSetCurrentProcessApp() took. The application's handle, if it is still open, held another. */
+    if (prcs->wm_app != NULL) {
+        KeDerefObject(prcs->wm_app);
+    }
     KeFreeHeap(prcs);
 }
 

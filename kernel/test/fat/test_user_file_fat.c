@@ -3,7 +3,7 @@
  * "drv0:". This needs the disk, the FAT driver's thread and a volume that can be written to (it leaves an empty file behind if the filesystem can't delete), so it is not part of RunTestSuite(): call RunUserFileFatTests() from a thread when the system has
  * started (anything that can block, so not from an interrupt, will do). It is only in a debug build, or a release build
  * made with KE_KEEP_TESTS (see test_export in common.h). It leaves the pointer checks off for the
- * time that it runs (KeTrustKernelThreadPointers()), so that the handlers can be given pointers of its own.
+ * time that it runs (KeDebugTrustKernelThreadPointers()), so that the handlers can be given pointers of its own.
  *
  * Failures are logged and counted (rather than asserted) so that this also reports on a release build.
  */
@@ -237,11 +237,11 @@ static void TestWriteAndRemove(void) {
 
 test_export void RunUserFileFatTests(void) {
     failures = 0;
-    KeTrustKernelThreadPointers(true);
+    KeDebugTrustKernelThreadPointers(true);
     TestReadExisting();
     TestDirectory();
     TestWriteAndRemove();
-    KeTrustKernelThreadPointers(false);
+    KeDebugTrustKernelThreadPointers(false);
     if (failures == 0) {
         KeLogPrintf("user file FAT tests: ALL PASSED\n");
     } else {

@@ -64,7 +64,8 @@
     X(AdjustWindowRect) X(AdjustWindowRectForClass) X(GetRelatedWindow) X(IsWindowAncestor) \
     X(GetToplevelWindowAtPoint) X(GetDeepestWindowAtPoint) X(GetMousePosition) X(InvalidateWindow) \
     X(InvalidateWindowRect) X(OpenWindowClass) X(GetWindowClass) X(GetWindowClassName) \
-    X(SetWindowText) X(GetWindowText) X(GetWindowTextLength) X(SetForegroundWindow)
+    X(SetWindowText) X(GetWindowText) X(GetWindowTextLength) X(SetForegroundWindow) \
+    X(CreateApp)
 
 #define SYSCALL_ENUMERATOR(name)    SYS_##name,
 #define SYSCALL_PROTOTYPE(name)     size_t Sys##name(size_t, size_t, size_t, size_t);

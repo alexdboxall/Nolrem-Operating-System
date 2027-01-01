@@ -40,7 +40,7 @@ struct app {
 /* Lives in usermode memory, so it is not an object (the kernel can't count references to something that the
    process can scribble on) and has no header. */
 struct uapp {
-    struct app* krnl_app_ptr;
+    app_t krnl_app_ptr;                     /* a handle (from CreateApp()), not a pointer that can be used */
     uint8_t keystate[256 / 8];
     uint16_t modifier_state;
 };
@@ -170,21 +170,18 @@ bool WmIsAppHung(struct app* app, bool lock);
 void WmNotifyDirty(struct window* win);
 
 /*
- * The window manager's application for the process that is running (the one whose system call this is). It is the
- * application that windows made for the process belong to, and is the one that the process's messages go to.
+ * The window manager's application for the process that is running (the one whose system call this is): the
+ * application that windows made for the process belong to, and that the process's messages go to. It is made, and
+ * given to the process, by the CreateApp() system call (InitUserEnvironment() does it at the start).
  *
- * NOT IN YET. The syscalls in syscall/ are written to use it as it is described here, and the kernel won't link
- * until it exists: they take the pointer as borrowed (no reference is added, since the process keeps its
- * application for as long as it runs), and NULL as 'this process has no application, and can't be given one'.
- * If it is to give a counted reference instead, that is WmSysGetApp() in syscall/helpers.c, and nowhere else.
+ * NULL if there isn't one: the process hasn't made its application yet, or it is a kernel thread, which has no
+ * process. The syscalls in syscall/ treat that as 'this process has no application, and can't use windows'.
+ *
+ * The pointer is borrowed (no reference is added, since the process keeps its application for as long as it
+ * runs), as KeGetCurrentProcessApp() describes. If it is to give a counted reference instead, that is
+ * WmSysGetApp() in syscall/helpers.c, and nowhere else.
  */
-//struct app* WmGetAppObjForProcess(void);
-
-static inline struct app* WmGetAppObjForProcess(void) {
-    static struct app test;
-    return &test;
-}
-
+struct app* WmGetAppObjForProcess(void);
 
 /* Supply EITHER `win` or the pair `wc` and `style`. If win != NULL, wc and style ignored. */
 int WmAdjustWindowRect(struct rect* rect, struct window* win, struct window_class* wc, int style, int mode);

@@ -65,6 +65,9 @@ static bool x86ScanRangeForRsdp(uintptr_t start, uintptr_t end) {
 bool x86CheckAcpiExists(void) {
     uint16_t ebda_seg = *(const uint16_t *) (ARCH_KRNL_MAPPING_BASE + 0x040E);
     size_t ebda_addr = ((size_t) ebda_seg) << 4;
+
+    /* If parts of low memory doesn't exist (i.e. <640KiB RAM), 
+     * then heaven help us. */
     if (ebda_addr >= 0x80000 && ebda_addr < 0xA0000) {
         bool rsdp = x86ScanRangeForRsdp(ARCH_KRNL_MAPPING_BASE + ebda_addr, ARCH_KRNL_MAPPING_BASE + ebda_addr + 0x400);
         if (rsdp) {

@@ -1,6 +1,6 @@
 /*
  * Tests for the file system calls (syscall/userfile.c). They call the handlers directly, as the dispatcher would, from
- * a kernel thread (which can pass its own pointers while KeTrustKernelThreadPointers() is on).
+ * a kernel thread (which can pass its own pointers while KeDebugTrustKernelThreadPointers() is on).
  *
  * The files are in a small filesystem that is all in memory, which is made and mounted here as "memtest:", so
  * that this needs no disk (and no filesystem driver). It does what a real one would: the requests are given to the
@@ -546,7 +546,7 @@ void RunUserFileTests(void) {
         return;
     }
     CHECK(KeMount(memroot, "memtest") == 0);
-    KeTrustKernelThreadPointers(true);
+    KeDebugTrustKernelThreadPointers(true);
 
     RUN_TEST(TestOpenAndCreate);
     RUN_TEST(TestReadWriteSeek);
@@ -557,7 +557,7 @@ void RunUserFileTests(void) {
     RUN_TEST(TestRemove);
     RUN_TEST(TestDirectory);
 
-    KeTrustKernelThreadPointers(false);
+    KeDebugTrustKernelThreadPointers(false);
     CHECK(KeUnmount("memtest") == 0);
     KeDerefObject(memroot);
     TRACE("user file tests: ALL PASSED\n");

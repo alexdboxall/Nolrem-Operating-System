@@ -19,7 +19,7 @@
 #include <timer.h>
 
 static void TestFrameTable(void) {
-    CHECK(KeVerifyPhysTable());
+    CHECK(KeDebugVerifyPhysTable());
 }
 
 static void TestTotals(void) {
@@ -328,7 +328,7 @@ static void TestAllocThreads(void) {
         CHECK(workers[i].failed == 0);
     }
     CHECK(KeGetFreeMemory() + 64 * PAGE_SIZE >= free_before);       /* nothing lost, though others come and go */
-    CHECK(KeVerifyPhysTable());
+    CHECK(KeDebugVerifyPhysTable());
 }
 
 void RunPhysTests(void) {

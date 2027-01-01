@@ -49,7 +49,9 @@ export _Noreturn void KePanic(int panic_reason) {
     KePanicEx(panic_reason, msg, NULL);
 }
 
-export _Noreturn void KeAssertionFail(const char* file, const char* line, const char* condition, const char* msg) {
+#ifndef NDEBUG
+export _Noreturn void KeDebugAssertionFail(const char* file, const char* line, const char* condition, const char* msg) {
     KeLogPrintf("Assertion Failure:\n    %s\n    %s\n    %s\n    Line %s\n", msg, condition, file, line);
     KePanicEx(PANIC_ASSERTION_FAILURE, msg, condition);
 }
+#endif

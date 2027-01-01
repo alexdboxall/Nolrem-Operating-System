@@ -19,7 +19,6 @@ export struct window* WmGetDesktop(void) {
 }
 
 struct compat_bitmap* desktop_bitmap = NULL;
-//static int oom = 0;
 indirect int WmDesktopWinProc(struct window* win, struct msg msg) {
     if (win != desktop_window) { 
         return -1;
@@ -38,28 +37,18 @@ indirect int WmDesktopWinProc(struct window* win, struct msg msg) {
         if (dc == NULL) {
             return 0;       /* out of memory; still dirty, so it is painted when there is some */
         }
-        if (desktop_bitmap == NULL) {//} && KeGetFreeMemory() > 1024 * 1024 * 4) {
+        if (desktop_bitmap == NULL) {
             struct open_mapped_file omf;
             if (KeOpenAndMapFile("drv0:/SYSTEM/WATTLE.BMP", OMF_TRANSPARENT_DECOMPRESS, &omf) == 0) {
                 desktop_bitmap = CdCreateCompatibleBitmapStretched(dc, omf.f, win->local_win_bound.w, win->local_win_bound.h);
                 KeOmfClose(&omf);
             }
         }
-        /*if (KeIsMemoryLow() || oom > 0 || desktop_bitmap == NULL) {
-            if (KeIsMemoryLow() && oom == 0) {
-                WmInvalidateWindow(desktop_window, true);
-            }
-            oom = 256;
+        if (desktop_bitmap == NULL || KeIsOutOfMemory()) {
             CdPaintRectWithBrush(dc, 0, 0, win->local_win_bound.w, win->local_win_bound.h, desktop_brush);
         } else {
-            if (oom > 0 && !KeIsMemoryRunningLow()) {
-                --oom;
-                if (oom == 0) {
-                    WmInvalidateWindow(desktop_window, true);
-                }
-            }*/
             CdPaintBitmap(dc, desktop_bitmap, (struct point) {.x = 0, .y = 0});
-        //}
+        }
         WmEndPaint(win, dc);
         return 0;
     }

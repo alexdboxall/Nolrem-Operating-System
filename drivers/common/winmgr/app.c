@@ -5,6 +5,7 @@
 #include <string.h>
 #include <log.h>
 #include <scheduler.h>
+#include <process.h>
 #include <mutex.h>
 #include <errno.h>
 #include <arch.h>
@@ -12,6 +13,10 @@
 #include <CLIPDRAW/api.h>
 
 #define APP_QUEUE_SIZE  12
+
+export struct app* WmGetAppObjForProcess(void) {
+    return KeGetCurrentProcessApp();
+}
 
 export bool WmIsWindowRemote(struct window* win) {
     return WmGetAppObjForProcess() != win->app;

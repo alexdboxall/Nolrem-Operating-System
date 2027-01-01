@@ -1,6 +1,6 @@
 /*
  * Tests for the DC system calls (syscall/dcmapping.c and dcclipregion.c). They call the handlers directly from a kernel
- * thread, as the dispatcher would, so they turn on KeTrustKernelThreadPointers() while they run, to be able to pass pointers
+ * thread, as the dispatcher would, so they turn on KeDebugTrustKernelThreadPointers() while they run, to be able to pass pointers
  * of their own. Call RunClipdrawDcSyscallTests() once CLIPDRAW is loaded; it is not
  * part of the driver (the Makefile leaves out test/).
  *
@@ -182,10 +182,10 @@ static void TestClipRegion(void) {
 
 void RunClipdrawDcSyscallTests(void) {
     failures = 0;
-    KeTrustKernelThreadPointers(true);
+    KeDebugTrustKernelThreadPointers(true);
     TestMapping();
     TestClipRegion();
-    KeTrustKernelThreadPointers(false);
+    KeDebugTrustKernelThreadPointers(false);
     if (failures == 0) {
         KeLogPrintf("clipdraw dc syscall tests: ALL PASSED\n");
     } else {

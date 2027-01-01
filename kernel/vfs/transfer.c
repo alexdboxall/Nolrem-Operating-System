@@ -16,25 +16,36 @@
  * What this can't do is stop the mapping going away between here and the copy (another thread unmapping it), so the
  * copy has to be able to survive a fault; that needs a fixup table for the copy routine, and is still to do.
  */
+#ifndef NDEBUG
 static volatile bool trust_kernel_thread_pointers;
+static struct thread* volatile trusted_test_thread;
 
 /*
- * For tests, which call the system call handlers directly from a kernel thread, with pointers of their own (which are not
- * in the user area, so they would be refused). While this is on, a thread that has no process doesn't have its pointers
- * checked. User code has a process, so it never gets this, and nothing but a test turns it on. Turn it off when done.
+ * Debug builds only, so that a release build has no way of turning the checks off.
+ *
+ * For tests, which call the system call handlers directly from a kernel thread, with pointers of their own (which are
+ * not in the user area, so they would be refused). While this is on, a thread that has no process doesn't have its pointers
+ * checked, and nor does the thread that turned it on, even if a test has put it in a process (to give it the
+ * application or handles that the handlers ask for). Other threads of a process never get this, and nothing but a
+ * test turns it on. Turn it off when done.
  */
-export void KeTrustKernelThreadPointers(bool trust) {
+export void KeDebugTrustKernelThreadPointers(bool trust) {
+    trusted_test_thread = trust ? KeGetCurrentThread() : NULL;
     trust_kernel_thread_pointers = trust;
 }
+#endif
 
 static int KeValidateCopy(const void* user_addr, size_t size, bool write) {
     size_t initial_address = (size_t) user_addr;
     size_t final_address = initial_address + size;      /* exclusive */
 
-    /* Only ever on while a test has it on: see KeTrustKernelThreadPointers(). */
-    if (trust_kernel_thread_pointers && KeGetCurrentThread()->process == NULL) {
+#ifndef NDEBUG
+    /* Only ever on while a test has it on: see KeDebugTrustKernelThreadPointers(). */
+    if (trust_kernel_thread_pointers &&
+        (KeGetCurrentThread()->process == NULL || KeGetCurrentThread() == trusted_test_thread)) {
         return 0;
     }
+#endif
 
     if (size == 0) {
         return 0;

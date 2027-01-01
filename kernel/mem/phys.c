@@ -824,7 +824,7 @@ pageable void KeReinitPhys(void) {
  * it was made.
  */
 #ifndef NDEBUG
-bool KeVerifyPhysTable(void) {
+bool KeDebugVerifyPhysTable(void) {
     bool ok = true;
     size_t count = atomic_load(&sys_pp_count);
     uint64_t limit = KeGetNumAddressablePages();

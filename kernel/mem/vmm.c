@@ -1154,7 +1154,7 @@ static void KePinFrameForThread(struct thread* thr, struct phys_page* pp) {
 _Static_assert(NUM_PF_PROGRESS_HASHES >= PF_LIVELOCK_CYCLES * PF_LIVELOCK_MAX_PERIOD, "the fault history is too short for the longest cycle");
 
 #ifndef NDEBUG
-static bool KeIsFaultLivelocked(struct thread* thr, uint64_t progress_hash) {
+static bool KeDebugIsFaultLivelocked(struct thread* thr, uint64_t progress_hash) {
     uint32_t hash = (uint32_t) (progress_hash ^ (progress_hash >> 32));
     if (hash == 0) {
         hash = 1;                           /* 0 is an empty slot */
@@ -1271,7 +1271,7 @@ retry:
 
         (void) progress_hash;                       /* unused parameter on release*/
 #ifndef NDEBUG
-        if (KeIsFaultLivelocked(thr, progress_hash)) {
+        if (KeDebugIsFaultLivelocked(thr, progress_hash)) {
             KeLogPrintf("Livelock: thread keeps faulting at EIP 0x%X on 0x%X\n", (unsigned) instr, (unsigned) virt);
             KeDerefObject(origin);
             int res = KeHardError(ENOMEM);
@@ -1440,7 +1440,7 @@ retry:
 /*
  * `instr` is where the instruction that faulted is (its EIP), as what says whether it is another try at the same one,
  * and `progress_hash` is that and everything else that has to be the same for it to be the same fault again: see
- * KeIsFaultLivelocked(). Both are per the architecture. instr == 0 is for a fault that no instruction is waiting for.
+ * KeDebugIsFaultLivelocked(). Both are per the architecture. instr == 0 is for a fault that no instruction is waiting for.
  */
 void KeHandlePageFault(size_t virt, int fault_flags, uint64_t progress_hash, size_t instr) {
     struct thread* thr = KeGetCurrentThread();

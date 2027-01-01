@@ -501,7 +501,8 @@ indirect static pageable int RamMonitorWindowProc(struct window* win, struct msg
 }
 
 /* Let some additional setup work happen concurrently with message pumping. */
-pageable indirect void WmBackgroundBootThread(void*) {
+/* Any function calling `KeBeginNewThread` must be resident. */
+indirect void WmBackgroundBootThread(void*) {
     KeBeginNewThread();
     ArchInit3();
     KeTerminateThread(KeGetCurrentThread());

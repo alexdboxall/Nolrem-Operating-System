@@ -130,7 +130,7 @@ void KeUpdateDiscardableCount(struct phys_page* pp);
  * are RAM are there, that all the RAM that a size_t can address is in the frame table, and that the totals add up.
  * Logs what it finds, and returns false if anything is wrong.
  */
-bool KeVerifyPhysTable(void);
+bool KeDebugVerifyPhysTable(void);       /* (debug builds only) */
 
 bool KeIsMemoryRunningLow(void);      /* start thinking about tossing caches */
 bool KeIsMemoryLow(void);             /* at the floor: discarding now, toss everything possible */

@@ -31,7 +31,7 @@
  * The panic, and the log that comes before it, take locks, which would fail the same checks (and so go round forever) if
  * the count were still wrong. So it is made to agree with the flag (off) first: it is the panic that matters.
  */
-static __attribute__((noreturn)) void KeIrqCountPanic(const char* what, bool irqs_were_on, uint32_t count) {
+static __attribute__((noreturn)) void KeDebugIrqCountPanic(const char* what, bool irqs_were_on, uint32_t count) {
     ArchDisableInterrupts();
     KeGetCpu()->irq_disable_counter = 1;
     KeLogPrintf("%s: interrupts were %s with irq_disable_counter at %d\n", what, irqs_were_on ? "on" : "off", (int) count);
@@ -50,13 +50,13 @@ export __attribute__((always_inline)) inline void KeAcquireIrqPrevent(void) {
     struct cpu_data* cpu = KeGetCpu();
 #ifndef NDEBUG
     if (were_irqs_on != (cpu->irq_disable_counter == 0)) {
-        KeIrqCountPanic("KeAcquireIrqPrevent", were_irqs_on, cpu->irq_disable_counter);
+        KeDebugIrqCountPanic("KeAcquireIrqPrevent", were_irqs_on, cpu->irq_disable_counter);
     }
 #endif
     cpu->irq_disable_counter++;
 #ifndef NDEBUG
     if (cpu->irq_disable_counter == 0) {
-        KeIrqCountPanic("KeAcquireIrqPrevent (overflow)", false, 0);
+        KeDebugIrqCountPanic("KeAcquireIrqPrevent (overflow)", false, 0);
     }
 #endif
 }
@@ -65,10 +65,10 @@ export __attribute__((always_inline)) inline void KeReleaseIrqPrevent(void) {
     struct cpu_data* cpu = KeGetCpu();
 #ifndef NDEBUG
     if (cpu->irq_disable_counter == 0) {
-        KeIrqCountPanic("KeReleaseIrqPrevent (underflow)", ArchAreInterruptsEnabled(), 0);
+        KeDebugIrqCountPanic("KeReleaseIrqPrevent (underflow)", ArchAreInterruptsEnabled(), 0);
     }
     if (ArchAreInterruptsEnabled()) {
-        KeIrqCountPanic("KeReleaseIrqPrevent", true, cpu->irq_disable_counter);
+        KeDebugIrqCountPanic("KeReleaseIrqPrevent", true, cpu->irq_disable_counter);
     }
 #endif
     if (--cpu->irq_disable_counter == 0) {

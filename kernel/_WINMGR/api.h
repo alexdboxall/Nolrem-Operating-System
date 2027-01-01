@@ -32,6 +32,7 @@ struct window_class_handle;
 
 typedef struct window_handle* window_t;
 typedef struct window_class_handle* window_class_t;
+typedef struct app_handle* app_t;
 
 /* The objects themselves, for the kernel's side of this. */
 struct window;
@@ -76,6 +77,15 @@ struct window_class;
  */
 #define WINDOW_MAX_COORD                4000
 
+
+/* Applications */
+
+/*
+ * Makes the kernel's side of an application (its message box, caret and window list) and gives a handle to it, which
+ * is the only reference to it. Returns NULL, with ENOMEM, if there isn't the memory. InitUserEnvironment() is the one
+ * that calls this, to make the process's own.
+ */
+app_t CreateApp(void);
 
 /* Creating windows */
 

@@ -19,6 +19,13 @@ struct process {
     bool handles_closed;        /* set once, by KeCloseProcessHandles() */
 
     int process_id;
+
+    /*
+     * The window manager's application for this process (a `struct app`, which the kernel doesn't look into), or NULL
+     * if it hasn't got one. It is set once, by KeSetCurrentProcessApp(), which takes a reference for it, and that
+     * reference is given back when the process is freed. Protected by `handle_lock`.
+     */
+    void* wm_app;
     
     /* 
      * A system call is used to set, and retrieve this pointer from usermode.
@@ -90,6 +97,26 @@ void KeRemoveHandleFromProcess(struct user_obj_ref* ref);
  * give back what they are holding.
  */
 void KeCloseProcessHandles(struct process* process);
+
+/*
+ * The window manager's application of the process that the calling thread is in (see `wm_app` above).
+ *
+ * KeSetCurrentProcessApp() makes `app` the application, taking a reference of its own to it (so the caller keeps theirs).
+ * A process has one, for good: it can't be replaced.
+ *      EACCES      the thread has no process (it is a kernel thread)
+ *      EALREADY    the process has an application already
+ *      EGONE       the process has closed its handles (it is exiting)
+ *
+ * KeClearCurrentProcessApp() is for a caller that set it and then couldn't finish what it was doing: if `app` is the
+ * application, it is taken away again and its reference given back. Anything else does nothing.
+ *
+ * KeGetCurrentProcessApp() gives the application, or NULL if there isn't one. The pointer is borrowed, with no reference
+ * added: it lasts as long as the process does, which is as long as the calling thread is in it, so it can be used until
+ * the call returns but should not be kept after that without a reference of its own.
+ */
+int KeSetCurrentProcessApp(void* app);
+void KeClearCurrentProcessApp(void* app);
+void* KeGetCurrentProcessApp(void);
 
 /* How many handles it has at the moment. */
 size_t KeGetProcessHandleCount(struct process* process);

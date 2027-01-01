@@ -425,7 +425,7 @@ struct point GetPenOrigin(pen_t pen);
 #define WM_SETWINTEXT           15
 #define WM_GETWINTEXT           16
 #define WM_GETWINTEXTLEN        17
-#define WM_ERASEBKGND           21
+#define WM_ERASEBKGND           21  /* retv 0 if it drew/erased, 1 if left it as it was */
 
 #define WM_CLEARCLIPBOARD       18  /* Sent to previous clipboard owner when cleared */
 #define WM_EVALUATECLIPBOARD    19  /* Evaluate a lazy-load clipboard format (i.e. it's requested )*/

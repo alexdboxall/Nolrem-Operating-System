@@ -29,6 +29,10 @@ indirect int WmDesktopWinProc(struct window* win, struct msg msg) {
         CdSetStandardCursor(CURSOR_NORMAL);
         return 0;
 
+    case WM_ERASEBKGND:
+        /* Don't handle this - fall through to paint. */
+        return 1;
+
     case WM_PAINT: {
         struct dc* dc = WmBeginPaint(win);
         if (dc == NULL) {

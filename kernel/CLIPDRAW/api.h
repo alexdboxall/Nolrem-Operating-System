@@ -429,9 +429,6 @@ struct point GetPenOrigin(pen_t pen);
 
 #define WM_CLEARCLIPBOARD       18  /* Sent to previous clipboard owner when cleared */
 #define WM_EVALUATECLIPBOARD    19  /* Evaluate a lazy-load clipboard format (i.e. it's requested )*/
-#define WM_EVALUATECLIPBOARDALL 20  /* Evaluate all lazy-load clipboard formats (i.e. app terminating
-                                       so we can't do lazy anymore, must all be put on real clipboard
-                                     )*/
 
 #define HIT_TOP_BORDER      (1 << 0)
 #define HIT_LEFT_BORDER     (1 << 1)

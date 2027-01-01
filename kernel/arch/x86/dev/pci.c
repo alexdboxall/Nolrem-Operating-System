@@ -1,5 +1,93 @@
 #include <common.h>
 #include <machine/x86.h>
+#include <machine/pci.h>
+#include <assert.h>
+#include <errno.h>
+
+static inline uint32_t ArchPciReadConfigGetPrecomputedBase(uint8_t bus, uint8_t slot, uint8_t func) {
+    uint32_t lbus  = (uint32_t)bus;
+    uint32_t lslot = (uint32_t)slot;
+    uint32_t lfunc = (uint32_t)func;
+    uint32_t address = (uint32_t)((lbus << 16) | (lslot << 11) |
+              (lfunc << 8) | ((uint32_t)0x80000000));
+    return address;
+}
+
+static inline uint32_t ArchPciReadConfigU32PrecomputedBase(uint32_t base, uint8_t offset) {
+    assert((offset & 3) == 0);
+    outl(0xCF8, base | offset);
+    return inl(0xCFC);
+}
+
+export uint32_t ArchPciReadConfigU32(uint8_t bus, uint8_t slot, uint8_t func, uint8_t offset) {
+    offset &= 0xFC;
+    return ArchPciReadConfigU32PrecomputedBase(
+        ArchPciReadConfigGetPrecomputedBase(bus, slot, func), offset
+    );
+}
+
+export int ArchPciReadCommonHeader(struct pci_common_header_fields* out, uint8_t bus, uint8_t slot, uint8_t func) {
+    uint32_t base = ArchPciReadConfigGetPrecomputedBase(bus, slot, func);
+
+    uint32_t off0 = ArchPciReadConfigU32PrecomputedBase(base, 0x00);
+    if (off0 == 0xFFFFFFFFU) {
+        /* "No device" */
+        return ENODEV;
+    }
+
+    out->vendor_id = off0 & 0xFFFF;
+    out->device_id = off0 >> 16;
+
+    uint32_t off4 = ArchPciReadConfigU32PrecomputedBase(base, 0x04);
+    out->command = off4 & 0xFFFF;
+    out->status = off4 >> 16;
+
+    uint32_t off8 = ArchPciReadConfigU32PrecomputedBase(base, 0x08);
+    out->revision_id = off8 & 0xFF;
+    out->prog_if = (off8 >> 8) & 0xFF;
+    out->sub_class = (off8 >> 16) & 0xFF;
+    out->class_code = (off8 >> 24) & 0xFF;
+
+    uint32_t offC = ArchPciReadConfigU32PrecomputedBase(base, 0x0C);
+    out->cache_line_size = offC & 0xFF;
+    out->latency_timer = (offC >> 8) & 0xFF;
+    out->header_type = (offC >> 16) & 0xFF;
+    out->bist = (offC >> 24) & 0xFF;
+
+    out->multi_function = !!(out->header_type & 0x80);
+    out->header_type &= 0x7F;
+
+    return 0;
+}
+
+export int ArchPciReadHeader0(struct pci_header_0_fields* out, uint8_t bus, uint8_t slot, uint8_t func) {
+    uint32_t base = ArchPciReadConfigGetPrecomputedBase(bus, slot, func);
+
+    out->bar[0] = ArchPciReadConfigU32PrecomputedBase(base, 0x10);
+    out->bar[1] = ArchPciReadConfigU32PrecomputedBase(base, 0x14);
+    out->bar[2] = ArchPciReadConfigU32PrecomputedBase(base, 0x18);
+    out->bar[3] = ArchPciReadConfigU32PrecomputedBase(base, 0x1C);
+    out->bar[4] = ArchPciReadConfigU32PrecomputedBase(base, 0x20);
+    out->bar[5] = ArchPciReadConfigU32PrecomputedBase(base, 0x24);
+    out->carbus_cis_ptr = ArchPciReadConfigU32PrecomputedBase(base, 0x28);
+    
+    uint32_t off28 = ArchPciReadConfigU32PrecomputedBase(base, 0x2C);
+    out->subsystem_vendor_id = off28 & 0xFFFF;
+    out->subsystem_id = off28 >> 16;
+
+    out->expansion_rom_base_addr = ArchPciReadConfigU32PrecomputedBase(base, 0x30);
+    out->capabilities_ptr = ArchPciReadConfigU32PrecomputedBase(base, 0x34) & 0xFF;
+
+    /* 0x38 is reserved */
+
+    uint32_t off3C = ArchPciReadConfigU32PrecomputedBase(base, 0x3C);
+    out->interrupt_line = off3C & 0xFF;
+    out->interrupt_pin = (off3C >> 8) & 0xFF;
+    out->min_grant = (off3C >> 16) & 0xFF;
+    out->max_latency = (off3C >> 24) & 0xFF;
+
+    return 0;
+}
 
 export uint8_t ArchPciReadBAR8(size_t bar) {
     if (bar & 1) {

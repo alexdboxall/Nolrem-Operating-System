@@ -127,6 +127,8 @@ export bool WmIsKernelAddress(size_t addr) {
 }
 
 export int WmDispatchMessage(struct msg msg) {
+    /* TODO: this need to marshal `evaluate_clipboard_context` on WM_CLEARCLIPBOARD */
+
     WmLock();
     struct window* win = msg.win;
     bool remote = WmIsWindowRemote(win);

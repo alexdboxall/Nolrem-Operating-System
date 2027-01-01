@@ -48,7 +48,7 @@ static int LastErr(void) {
  */
 static size_t MakeOwnWindow(void) {
     struct window* win = WmCreateWindow(WmSysGetApp(), WmGetDesktop(), NULL,
-        (struct rect) { .x = 300, .y = 300, .w = 100, .h = 60 }, true);
+        (struct rect) { .x = 300, .y = 300, .w = 100, .h = 60 }, WS_DEFAULT_CLIP, true);
     if (win == NULL) {
         return 0;
     }

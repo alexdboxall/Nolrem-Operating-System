@@ -225,6 +225,16 @@ static struct point WmAccumulateScreenOrigin(struct window* win, bool lock) {
     return (struct point) {.x = x, .y = y};
 }
 
+/* Whether what `win` draws is kept out of the areas of the siblings in front of it: always for toplevel windows. */
+static bool WmClipsSiblings(struct window* win) {
+    return win->parent != NULL && (win->parent == WmGetDesktop() || (win->style & WS_CLIPSIBLINGS));
+}
+
+/* Whether the children's areas are taken out of what `win` can draw. */
+static bool WmClipsChildren(struct window* win) {
+    return !!(win->style & WS_CLIPCHILDREN);
+}
+
 static bool WmInvalidateExposedRegionOnWindow(struct window* win, struct region* exposed_rgn, bool actually_cover) {
     struct region overlap = CdIntersectRegion(win->win_rgn, *exposed_rgn);
     if (!CdIsRegionEmpty(overlap)) {
@@ -263,14 +273,15 @@ static bool WmApplyExposureToSubtree(struct window* win, struct region* exposed_
         }
     }
 
-    /* Whatever the children didn't want belongs to us. */
-    if (!CdIsRegionEmpty(remaining)) {
+    /* Whatever the children didn't want belongs to us (all of it, if the children are not taken out of what we draw). */
+    struct region* ours = WmClipsChildren(win) ? &remaining : &claimed;
+    if (!CdIsRegionEmpty(*ours)) {
         if (actually_cover) {
-            CdSubtractRegionInPlace(&win->vis_rgn, remaining);
+            CdSubtractRegionInPlace(&win->vis_rgn, *ours);
         } else {
-            CdUnionRegionInPlace(&win->vis_rgn, remaining);
+            CdUnionRegionInPlace(&win->vis_rgn, *ours);
         }
-        CdUnionRegionInPlace(&win->dirty_rgn, remaining);
+        CdUnionRegionInPlace(&win->dirty_rgn, *ours);
         WmNotifyDirty(win);
     }
 
@@ -296,13 +307,30 @@ static void WmInvalidateExposedRegion(struct window* win, struct region* exposed
 
     struct window* bro = win->next_sibling;
     while (bro) {
-        bool now_empty = WmApplyExposureToSubtree(bro, exposed_rgn, actually_cover);
+        bool now_empty;
+        if (WmClipsSiblings(bro)) {
+            now_empty = WmApplyExposureToSubtree(bro, exposed_rgn, actually_cover);
+        } else {
+            /*
+             * `bro` is behind `win`, but it is not kept out of the areas of the windows in front of it, so what `win`
+             * does makes no difference to bro's visible region. What is exposed where bro is still isn't for the
+             * windows behind bro to have, though, as they are kept out of bro's area (when it is being covered, they
+             * lose it anyway).
+             */
+            if (!actually_cover) {
+                struct region overlap = CdIntersectRegion(bro->win_rgn, *exposed_rgn);
+                CdSubtractRegionInPlace(exposed_rgn, overlap);
+                CdFreeRegion(overlap);
+            }
+            now_empty = CdIsRegionEmpty(*exposed_rgn);
+        }
         if (now_empty) {
             return;
         }
         bro = bro->next_sibling;
     }
-    if (win->parent) {
+    /* A parent that is not kept out of its children's areas has them in its visible region already. */
+    if (win->parent && WmClipsChildren(win->parent)) {
         WmInvalidateExposedRegionOnWindow(win->parent, exposed_rgn, actually_cover);
     }
 }
@@ -416,7 +444,7 @@ static void WmClipOurVisibility(struct window* win) {
      * Clip against earlier siblings. 
      * Do this if `win` is a toplevel, or WS_CLIPSIBLINGS set.
      */
-    struct window* big_bro = win->parent == NULL ? NULL : win->parent->first_child;
+    struct window* big_bro = WmClipsSiblings(win) ? win->parent->first_child : NULL;
     while (big_bro != NULL && big_bro != win) {
         CdSubtractRegionInPlace(&win->vis_rgn, big_bro->win_rgn);
         if (CdIsRegionEmpty(win->vis_rgn)) {
@@ -429,7 +457,7 @@ static void WmClipOurVisibility(struct window* win) {
      * Clip against children.
      * Do this if WS_CLIPCHILDREN is set.
      */
-    struct window* kiddo = win->first_child;
+    struct window* kiddo = WmClipsChildren(win) ? win->first_child : NULL;
     while (kiddo != NULL) {
         CdSubtractRegionInPlace(&win->vis_rgn, kiddo->win_rgn);
         if (CdIsRegionEmpty(win->vis_rgn)) {
@@ -501,7 +529,11 @@ export int WmCallWinProc(struct window* win, struct msg msg) {
     return win->winclass->proc(win, msg);
 }
 
-export pageable struct window* WmCreateWindow(struct app* app, struct window* parent, const char* classname, struct rect local_r, bool lock) {
+export pageable struct window* WmCreateWindow(struct app* app, struct window* parent, const char* classname, struct rect local_r, int style, bool lock) {
+    if (style == WS_DEFAULT) {
+        style = WS_DEFAULT_CLIP;
+    }
+    
     struct window_class* wc = WmOpenWindowClass(classname);
     if (wc == NULL) {
         return NULL;
@@ -545,7 +577,7 @@ export pageable struct window* WmCreateWindow(struct app* app, struct window* pa
    
     win->app = app;
     win->restore_pos = local_r;
-    win->style = 0;
+    win->style = style;
     win->winclass = wc;
     win->first_child = NULL;
     win->parent = parent;
@@ -836,6 +868,44 @@ pageable int WmGetText(struct window* win, char* out_buffer, size_t max) {
  * window is still dirty and will be painted when there is memory again; callers must not paint or call
  * WmEndPaint.
  */
+export int WmPaintParentBackground(struct window* win, struct dc* dc) {
+    if (win == NULL || dc == NULL) {
+        return EINVAL;
+    }
+    struct dc* parent_dc = WmGetDC();
+    if (parent_dc == NULL) {
+        return ENOMEM;
+    }
+
+    WmLock();
+    struct window* parent = win->parent;
+    if (parent == NULL) {
+        WmUnlock();
+        WmReturnDC(parent_dc);
+        return ENOENT;
+    }
+    KeRefObject(parent);        /* the procedure runs without the lock */
+    int origin_x = parent->global_offset_cached.x + parent->local_client_bound.x - parent->local_win_bound.x;
+    int origin_y = parent->global_offset_cached.y + parent->local_client_bound.y - parent->local_win_bound.y;
+    WmUnlock();
+
+    /* A DC of its own, so that nothing the parent does to it (a translation, or a scale) is left behind on the caller's. The
+       clip is in screen coordinates, so it is the same whichever of them is drawing. */
+    struct region clip = CdGetCopyOfClipRegion(dc);
+    CdSetClipRegion(parent_dc, clip);
+    CdFreeRegion(clip);
+    CdSetTranslation(parent_dc, origin_x, origin_y);
+
+    int retv = WmDispatchMessage((struct msg) {
+        .type = WM_ERASEBKGND,
+        .win = parent,
+        .p_arg = parent_dc,
+    });
+    KeDerefObject(parent);
+    WmReturnDC(parent_dc);
+    return retv;
+}
+
 export struct dc* WmBeginPaint(struct window* win) {
     /* First, so that giving up leaves the dirty region alone. */
     struct dc* dc = WmGetDC();
@@ -898,6 +968,12 @@ export struct dc* WmBeginPaint(struct window* win) {
         WmUnlock();
         CdSetTranslation(dc, cx, cy);
     }
+
+    WmCallWinProc(win, (struct msg) {
+        .type = WM_ERASEBKGND,
+        .p_arg = dc,
+        .win = win
+    });
     
     return dc;
 }

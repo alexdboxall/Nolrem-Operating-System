@@ -14,19 +14,21 @@
 #define TITLEBAR_INACTIVE_COL_1     0xFF404040
 #define TITLEBAR_INACTIVE_COL_2     0xFF808080
 
-static pageable no_inline void WmHandleWmPaint(struct window* win) {
-    struct dc* dc = WmBeginPaint(win);
-    if (dc == NULL) {
-        return;     /* out of memory; the window stays dirty */
-    }
+static pageable no_inline void WmDefaultEraseBackground(struct dc* dc, struct window* win) {
     CdPaintRectWithBrush(
         dc, 
         0,
         0,
-        win->local_win_bound.w,
-        win->local_win_bound.h,
+        win->local_client_bound.w,
+        win->local_client_bound.h,
         CdGetStockBrush(STOCK_BRUSH_WHITE)
     );
+}
+
+static pageable no_inline void WmHandleWmPaint(struct window* win) {
+    struct dc* dc = WmBeginPaint(win);
+    /* Just calling these funcs marks the region as being validated,
+     * and also runs WM_ERASEBKGND. */
     WmEndPaint(win, dc);
 }
 
@@ -364,6 +366,13 @@ indirect export int WmDefaultWindowProcedure(struct window* win, struct msg msg)
 
     case WM_NCPAINT:
         WmDefaultNonClientPaint((struct dc*) msg.p_arg, win);
+        return 0;
+
+    case WM_ERASEBKGND:
+        if (msg.p_arg == NULL) {
+            return EINVAL;
+        }
+        WmDefaultEraseBackground((struct dc*) msg.p_arg, win);
         return 0;
 
     case WM_HITTEST:

@@ -2,11 +2,13 @@
 #include <usersys.h>
 #include <_WINMGR/syscall/wmsyscall_internal.h>
 
-indirect pageable size_t SysCreateWindow(size_t parent_handle, size_t class_handle, size_t rect_ptr, size_t) {
+indirect pageable size_t SysCreateWindow(size_t parent_handle, size_t class_handle, size_t rect_ptr, size_t style) {
     if (KeIsOutOfMemory()) {
         KeSetLastUserError(ENOMEM);
         return 0;
     }
+        /* TODO: validate style */
+
     struct app* app = WmSysGetApp();
     if (app == NULL) {
         return 0;
@@ -68,7 +70,7 @@ indirect pageable size_t SysCreateWindow(size_t parent_handle, size_t class_hand
      * The window manager makes windows from a class's name. Names are what it finds them by, and they never go
      * away, so this is the class that we have unless two have been given the same name (and then the newest wins).
      */
-    struct window* win = WmCreateWindow(app, parent, wc->name, rect, true);
+    struct window* win = WmCreateWindow(app, parent, wc->name, rect, style, true);
     KeDerefObject(wc);
     KeDerefObject(parent);
     if (win == NULL) {
@@ -85,5 +87,5 @@ indirect pageable size_t SysCreateWindow(size_t parent_handle, size_t class_hand
 }
 
 export pageableuserexec window_t CreateWindow(window_t parent, window_class_t cls, struct rect rect) {
-    return (window_t) SystemCall4(SYS_CreateWindow, (size_t) parent, (size_t) cls, (size_t) &rect);
+    return (window_t) SystemCall(SYS_CreateWindow, (size_t) parent, (size_t) cls, (size_t) &rect, 0);
 }

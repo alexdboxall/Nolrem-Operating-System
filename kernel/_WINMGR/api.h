@@ -39,10 +39,22 @@ struct window_class;
 
 /*
  * Window styles. These are for AdjustWindowRectForClass(); a window's style
- * can't be changed yet, and every window starts with none of them.
+ * can't be changed yet, and every window starts with WS_CLIPCHILDREN and WS_CLIPSIBLINGS.
+ *
+ * WS_CLIPCHILDREN: what the window draws is kept out of its children's areas (a child's area is not part of
+ *                  the window's visible region). Without it, the window's visible region includes the children's
+ *                  areas too, and it is up to the window not to paint over them (or to get them painted on top).
+ * WS_CLIPSIBLINGS: what the window draws is kept out of the areas of the siblings in front of it. Without it, the window
+ *                  can be drawn over them. (A toplevel window is always clipped against the others; it is the
+ *                  desktop's children that are the windows the user sees stacked.)
  */
 #define WS_MAXIMISED                    (1 << 0)
 #define WS_HIDDEN                       (1 << 1)
+#define WS_CLIPCHILDREN                 (1 << 2)
+#define WS_CLIPSIBLINGS                 (1 << 3)
+
+#define WS_DEFAULT                      (-1)
+#define WS_DEFAULT_CLIP                 (WS_CLIPCHILDREN | WS_CLIPSIBLINGS)
 
 /* The modes of AdjustWindowRect() and AdjustWindowRectForClass(). */
 #define ADJUST_CLIENT_TO_OUTER          (-1)    /* rect is a client area; makes the window that has it */

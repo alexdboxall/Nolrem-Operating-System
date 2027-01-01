@@ -73,5 +73,5 @@ pageable void WmInitDesktopWindowSubsystem() {
     struct graphics_capabilities caps = kg->get_capabilities(kg);
     int w = caps.screen_w_px;
     int h = caps.screen_h_px;
-    desktop_window = WmCreateWindow(desktop_app, NULL, ".DESKTOP", (struct rect) {.x = 0, .y = 0, .w = w, .h = h}, false);
+    desktop_window = WmCreateWindow(desktop_app, NULL, ".DESKTOP", (struct rect) {.x = 0, .y = 0, .w = w, .h = h}, WS_CLIPCHILDREN, false);
 }

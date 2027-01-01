@@ -523,13 +523,13 @@ static pageable no_inline void WmCreateTestWindows(void) {
 
     struct app* test_app = WmCreateApp();
     if (test_app != NULL) {
-        struct window* win2 = WmCreateWindow(test_app, WmGetDesktop(), NULL, w2pos, true);
+        struct window* win2 = WmCreateWindow(test_app, WmGetDesktop(), NULL, w2pos, WS_DEFAULT_CLIP, true);
         WmSetManagedWindowText(win2, "Window 2", true);
         if (win2 != NULL) {
-            WmCreateWindow(test_app, win2, NULL, w3pos, true);
+            WmCreateWindow(test_app, win2, NULL, w3pos, WS_DEFAULT_CLIP, true);
         }
 
-        struct window* win = WmCreateWindow(test_app, WmGetDesktop(), "ram", w1pos, true);
+        struct window* win = WmCreateWindow(test_app, WmGetDesktop(), "ram", w1pos, WS_DEFAULT_CLIP, true);
         WmSetManagedWindowText(win, "RAM Monitor", true);
 
         /* The app is never given up (this is the reference WmCreateApp returned), so the thread needs none of its own.

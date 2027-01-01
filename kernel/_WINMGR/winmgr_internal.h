@@ -110,8 +110,17 @@ int WmAppGetMessage(struct app* app, struct msg* msg_out, bool peek);
 struct dc* WmBeginPaint(struct window* win);
 int WmPostMessage(struct msg msg);
 void WmEndPaint(struct window* win, struct dc* dc);
+
+/*
+ * For a window that has no background of its own (a label, say, that is drawn over what is behind it): paints what its
+ * parent would have in the window's place. Call it with the DC from WmBeginPaint() before drawing; it sends the parent a
+ * WM_ERASEBKGND using a DC of its own, with this DC's clip, and so doesn't change anything about this one. (It works a
+ * level at a time, so if the parent has no background either it can ask its own.) Returns 0, or an error: ENOENT if
+ * there is no parent (the desktop), ENOMEM, or what the parent's procedure gave back if it didn't paint.
+ */
+int WmPaintParentBackground(struct window* win, struct dc* dc);
 void WmChangePosition(struct window* win, struct rect local_r, bool lock, bool clear_restore_pos);
-struct window* WmCreateWindow(struct app* app, struct window* parent, const char* classname, struct rect local_r, bool lock);
+struct window* WmCreateWindow(struct app* app, struct window* parent, const char* classname, struct rect local_r, int style, bool lock);
 struct window_class* WmOpenWindowClass(const char* name);
 struct window_class* WmCreateWindowClass(const char* name, winproc_t proc, int flags);
 int WmDefaultWindowProcedure(struct window* win, struct msg msg);

@@ -6,6 +6,7 @@
 #include <mutex.h>
 #include <errno.h>
 #include <_WINMGR/winmgr_internal.h>
+#include "controls/edit/edit_public.h"
 
 static struct spinlock winclass_lock;
 static struct window_class* classes;
@@ -96,4 +97,5 @@ pageable void WmInitWindowClassSubsystem() {
     KeInitSpinlock(&winclass_lock);
     classes = NULL;
     WmCreateWindowClass(".DEFAULT", WmDefaultWindowProcedure, 0);
+    WmInitEditControl();
 }

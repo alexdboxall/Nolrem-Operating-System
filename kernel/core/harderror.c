@@ -11,6 +11,7 @@ export pageable void KeSetHardErrorHandler(ke_hard_error_handler_t handler) {
 }
 
 export int KeHardError(int herrno) {
+    KeLogPrintf("Hard error %d\n", herrno);
     ke_hard_error_handler_t handler = atomic_load(&hard_error_handler);
     if (handler == NULL) {
         KeLogPrintf("Hard error %d, and nothing is able to report it.\n", herrno);

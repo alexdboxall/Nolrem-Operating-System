@@ -123,6 +123,10 @@ void WmChangePosition(struct window* win, struct rect local_r, bool lock, bool c
 struct window* WmCreateWindow(struct app* app, struct window* parent, const char* classname, struct rect local_r, int style, bool lock);
 struct window_class* WmOpenWindowClass(const char* name);
 struct window_class* WmCreateWindowClass(const char* name, winproc_t proc, int flags);
+/* With `extra_ptrs` pointers in each of its windows (window->extra_ptrs[]) for the class to use, counting after any that `parent` has
+   (`extra_off_out` is where the class's start, if it is not NULL). */
+struct window_class* WmCreateWindowClassEx(const char* name, struct window_class* parent, int extra_ptrs,
+    struct icon* icon, struct cursor* cursor, winproc_t proc, int flags, int* extra_off_out);
 int WmDefaultWindowProcedure(struct window* win, struct msg msg);
 struct window* WmGetDesktop(void);
 int WmCallWinProc(struct window* win, struct msg msg);

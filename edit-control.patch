@@ -1,0 +1,989 @@
+diff --git a/drivers/common/winmgr/controls/edit/edit.c b/drivers/common/winmgr/controls/edit/edit.c
+index 2cebca7..a738af1 100644
+--- a/drivers/common/winmgr/controls/edit/edit.c
++++ b/drivers/common/winmgr/controls/edit/edit.c
+@@ -2,6 +2,7 @@
+ #include <common.h>
+ #include <heap.h>
+ #include <errno.h>
++#include <limits.h>
+ #include <string.h>
+ #include <_WINMGR/winmgr_internal.h>
+ #include <CLIPDRAW/font/font_structures.h>
+@@ -11,7 +12,7 @@
+  * Gives the line `index` (from 0), or NULL if there is no such line. 
+  * It is only good until the paragraph is next changed. 
+  */
+-static pageable struct visline_info* EditGetVisline(struct paragraph* para, int index) {
++pageable struct visline_info* EditGetVisline(struct paragraph* para, int index) {
+     if (para == NULL || index < 0 || index >= para->vislines_used) {
+         return NULL;
+     }
+@@ -22,7 +23,7 @@ static pageable struct visline_info* EditGetVisline(struct paragraph* para, int
+ }
+ 
+ /* How many bytes of text the line has in it (0 if there is no such line). */
+-static pageable size_t EditGetVislineLength(struct paragraph* para, int index) {
++pageable size_t EditGetVislineLength(struct paragraph* para, int index) {
+     struct visline_info* line = EditGetVisline(para, index);
+     if (line == NULL) {
+         return 0;
+@@ -33,7 +34,7 @@ static pageable size_t EditGetVislineLength(struct paragraph* para, int index) {
+ }
+ 
+ /* Frees what the paragraph owns, and leaves it empty (it can be freed again, and is as if it had no text). */
+-static pageable void EditFreeParagraph(struct paragraph* para) {
++pageable void EditFreeParagraph(struct paragraph* para) {
+     if (para == NULL) {
+         return;
+     }
+@@ -105,8 +106,13 @@ static pageable int EditMeasureUpTo(struct font* font, char* str, size_t end, in
+     return 0;
+ }
+ 
+-export pageable int EditComputeParagraphFromText(char* text, struct font* font, struct paragraph* out, int page_width_px, int wrapmode) {
+-    if (text == NULL || font == NULL || out == NULL) {
++/*
++ * Works out the lines of a paragraph that already has its text, for a page `page_width_px` wide (which replaces any it had, but
++ * keeps the room it had for them). If this fails the lines are those that were done; every line has at least one character
++ * in it and they are in order, so the paragraph can still be used, it just has less than it should on its last line.
++ */
++pageable int EditLayoutParagraph(struct paragraph* para, struct font* font, int page_width_px, int wrapmode) {
++    if (para == NULL || font == NULL || para->text == NULL) {
+         return EINVAL;
+     }
+     int stop_mode;
+@@ -123,34 +129,12 @@ export pageable int EditComputeParagraphFromText(char* text, struct font* font,
+     }
+     int max_width = wrapmode == EDIT_WRAP_NONE ? -1 : page_width_px;    /* a negative width is no limit */
+     int flags = EDIT_LAYOUT_FLAGS | stop_mode;
++    size_t len = para->text_len;
+ 
+-    /* The paragraph is up to and including the first newline. */
+-    size_t len = 0;
+-    while (text[len] != 0 && text[len] != '\n') {
+-        ++len;
+-    }
+-    if (text[len] == '\n') {
+-        ++len;
+-    }
+-    if (len > UINT32_MAX - 1) {
+-        return EINVAL;
+-    }
+-
+-    memset(out, 0, sizeof(*out));
+-    out->num_vislines_allocated = EDIT_INLINE_VISLINES;
+-    out->text = AllocHeap(len + 1);
+-    if (out->text == NULL) {
+-        EditFreeParagraph(out);
+-        return ENOMEM;
+-    }
+-    memcpy(out->text, text, len);
+-    out->text[len] = 0;
+-    out->text_len = len;
+-    out->text_allocated = len + 1;
+-
++    para->vislines_used = 0;
+     size_t pos = 0;
+     while (true) {
+-        char* line = out->text + pos;
++        char* line = para->text + pos;
+         struct rect bounds;
+         int chars;
+         int err = CdGetTextLineBounds(font, line, (struct point) {0, 0}, max_width, &bounds, flags, &chars, 0);
+@@ -159,13 +143,12 @@ export pageable int EditComputeParagraphFromText(char* text, struct font* font,
+             err = EditBytesInChars(line, chars, &bytes);
+         }
+         if (err != 0) {
+-            EditFreeParagraph(out);
+             return err;
+         }
+         int width = bounds.w < 0 ? INT16_MAX : bounds.w;
+         size_t end = pos + (size_t) bytes;
+ 
+-        if (out->text[end] != 0 && out->text[end] != '\n') {
++        if (para->text[end] != 0 && para->text[end] != '\n') {
+             /* It stopped because the next character didn't fit, and the line is wrapped. */
+             if (bytes == 0) {
+                 /* Not even one character did. A line has to have one in it, or this would never get anywhere. */
+@@ -176,25 +159,23 @@ export pageable int EditComputeParagraphFromText(char* text, struct font* font,
+                     err = EditMeasureUpTo(font, line, (size_t) one, flags & ~3, &width);
+                 }
+                 if (err != 0) {
+-                    EditFreeParagraph(out);
+                     return err;
+                 }
+                 end = pos + (size_t) one;
+             }
+             if (wrapmode == EDIT_WRAP_WORD) {
+                 /* The spaces after the last word are left on this line, not put at the start of the next. */
+-                while (out->text[end] == ' ') {
++                while (para->text[end] == ' ') {
+                     ++end;
+                 }
+             }
+         }
+-        if (out->text[end] == '\n') {
++        if (para->text[end] == '\n') {
+             ++end;      /* (the newline that ends the paragraph is the end of its last line) */
+         }
+ 
+-        err = EditAddVisline(out, pos, width);
++        err = EditAddVisline(para, pos, width);
+         if (err != 0) {
+-            EditFreeParagraph(out);
+             return err;
+         }
+         if (end >= len) {
+@@ -205,30 +186,277 @@ export pageable int EditComputeParagraphFromText(char* text, struct font* font,
+     return 0;
+ }
+ 
++export pageable int EditComputeParagraphFromText(char* text, struct font* font, struct paragraph* out, int page_width_px, int wrapmode) {
++    if (text == NULL || font == NULL || out == NULL) {
++        return EINVAL;
++    }
++    if (wrapmode != EDIT_WRAP_NONE && wrapmode != EDIT_WRAP_WORD && wrapmode != EDIT_WRAP_CHAR) {
++        return EINVAL;
++    }
+ 
+-void EditGetVisibleParagraphs(struct edit_data* ed, int lineheight, int vis_y_start, int vis_y_end, int* start_para, int* end_para) {
+-    int sum = 0;
++    /* The paragraph is up to and including the first newline. */
++    size_t len = 0;
++    while (text[len] != 0 && text[len] != '\n') {
++        ++len;
++    }
++    if (text[len] == '\n') {
++        ++len;
++    }
++    if (len > UINT32_MAX - 1) {
++        return EINVAL;
++    }
++
++    memset(out, 0, sizeof(*out));
++    out->num_vislines_allocated = EDIT_INLINE_VISLINES;
++    out->text = AllocHeap(len + 1);
++    if (out->text == NULL) {
++        EditFreeParagraph(out);
++        return ENOMEM;
++    }
++    memcpy(out->text, text, len);
++    out->text[len] = 0;
++    out->text_len = len;
++    out->text_allocated = len + 1;
++
++    int err = EditLayoutParagraph(out, font, page_width_px, wrapmode);
++    if (err != 0) {
++        EditFreeParagraph(out);
++    }
++    return err;
++}
++
++/* The window's own data: set up by WM_CREATE, which puts it in the window's one extra pointer. */
++static struct edit_data* EditGetData(struct window* win) {
++    return win->extra_ptrs[0];
++}
++
++/* How wide the lines can be, given how wide the window is. */
++static int EditPageWidth(struct window* win) {
++    int w = win->local_client_bound.w - 2 * EDIT_MARGIN_PX;
++    return w < 0 ? 0 : w;
++}
++
++static pageable void EditFreeParagraphArray(struct paragraph* paras, int count) {
++    if (paras == NULL) {
++        return;
++    }
++    for (int i = 0; i < count; ++i) {
++        EditFreeParagraph(&paras[i]);
++    }
++    FreeHeap(paras);
++}
++
++/*
++ * Makes the paragraphs for some text. Each ends with a newline, except the last one, which is whatever is after the final
++ * newline (so text that ends with one has an empty paragraph at the end, and there is always at least one paragraph). Nothing is
++ * changed if this fails.
++ */
++static pageable int EditBuildParagraphs(const char* text, struct font* font, int page_width_px, int wrapmode,
++    struct paragraph** paras_out, int* count_out) {
++
++    int allocated = 8;
++    int count = 0;
++    struct paragraph* paras = AllocHeap((size_t) allocated * sizeof(struct paragraph));
++    if (paras == NULL) {
++        return ENOMEM;
++    }
++
++    const char* next = text;
++    while (true) {
++        if (count == allocated) {
++            if (allocated > INT_MAX / 2 / (int) sizeof(struct paragraph)) {
++                EditFreeParagraphArray(paras, count);
++                return ENOMEM;
++            }
++            struct paragraph* grown = ReallocHeap(paras, (size_t) allocated * 2 * sizeof(struct paragraph));
++            if (grown == NULL) {
++                EditFreeParagraphArray(paras, count);
++                return ENOMEM;
++            }
++            paras = grown;
++            allocated *= 2;
++        }
++        int err = EditComputeParagraphFromText((char*) next, font, &paras[count], page_width_px, wrapmode);
++        if (err != 0) {
++            EditFreeParagraphArray(paras, count);
++            return err;
++        }
++        struct paragraph* para = &paras[count++];
++        next += para->text_len;
++        if (para->text_len == 0 || para->text[para->text_len - 1] != '\n') {
++            break;      /* that was the end of the text */
++        }
++    }
++    *paras_out = paras;
++    *count_out = count;
++    return 0;
++}
++
++/* Lays all the paragraphs out again if the window has changed width since they were. */
++static pageable void EditEnsureLayout(struct window* win, struct edit_data* ed) {
++    int width = EditPageWidth(win);
++    if (width == ed->visible_width) {
++        return;
++    }
+     for (int i = 0; i < ed->num_paragraphs; ++i) {
+-        int lines = ed->paragraphs[i].vislines_used;
+-    
++        /* If it runs out of memory the paragraph is left with fewer lines, which is drawn as it is. */
++        EditLayoutParagraph(&ed->paragraphs[i], ed->font, width, ed->wrapmode);
++    }
++    ed->visible_width = width;
++}
++
++/*
++ * Finds which paragraphs have any of the rows of pixels from `vis_y_start` up to (not including) `vis_y_end` in them, when every
++ * line is `lineheight` tall and they start at the top. The paragraphs are start_para up to but not including end_para (which
++ * is the same if none are), and `start_para_y` is where the first one starts (which is never after vis_y_start).
++ */
++static pageable void EditGetVisibleParagraphs(struct edit_data* ed, int lineheight, int vis_y_start, int vis_y_end, 
++    int* start_para, int* end_para, int* start_para_y) {
++
++    int y = 0;
++    int first = ed->num_paragraphs;
++    int first_y = y;
++    int i = 0;
++    for (; i < ed->num_paragraphs; ++i) {
++        int bottom = y + ed->paragraphs[i].vislines_used * lineheight;
++        if (bottom > vis_y_start) {
++            first = i;
++            first_y = y;
++            break;
++        }
++        y = bottom;
++    }
++    int last = first;
++    for (i = first; i < ed->num_paragraphs && y < vis_y_end; ++i) {
++        y += ed->paragraphs[i].vislines_used * lineheight;
++        last = i + 1;
+     }
++    *start_para = first;
++    *end_para = last;
++    *start_para_y = first_y;
++}
++
++/* Draws one line, which is `len` bytes of the paragraph from `start`. */
++static pageable void EditDrawLine(struct dc* dc, struct edit_data* ed, struct paragraph* para, size_t start, size_t len, int y) {
++    /* The text is the paragraph's own, with the rest of it after this line, so it is ended here for a moment. */
++    char saved = para->text[start + len];
++    para->text[start + len] = 0;
++    CdDrawTextLine(
++        dc,
++        ed->font,
++        para->text + start,
++        (struct point) {.x = EDIT_MARGIN_PX, .y = y},
++        -1,
++        CdEverythingRegion(),
++        BlackColour(),
++        EDIT_LAYOUT_FLAGS | TEXTLINEOUT_TOP | TEXTLINEOUT_LEFT,
++        NULL,
++        0
++    );
++    para->text[start + len] = saved;
+ }
+ 
+ export pageable void EditPaint(struct window* win) {
+     struct dc* dc = WmBeginPaint(win);
+-    /* WM_ERASEBKGND already happened. So we can focus on actually rendering. */
++    if (dc == NULL) {
++        return;     /* out of memory; the window stays dirty */
++    }
++    /* WM_ERASEBKGND already happened (in WmBeginPaint). So we can focus on actually rendering. */
+ 
+-    struct edit_data* ed = ...;
++    struct edit_data* ed = EditGetData(win);
++    if (ed != NULL && ed->font != NULL && ed->lineheight > 0) {
++        EditEnsureLayout(win, ed);
++        ed->visible_end_y = ed->visible_start_y + win->local_client_bound.h;
+ 
+-    int start_para_idx, end_para_idx;
+-    EditGetVisibleParagraphs(ed, ed->lineheight, ed->visible_start_y, ed->visible_end_y, &start_para_idx, &end_para_idx);
+-    
+-    // TODO: render each of the paragraphs
++        /* Only the lines that can be seen are looked at, or drawn. */
++        int start_para_idx, end_para_idx, y;
++        EditGetVisibleParagraphs(ed, ed->lineheight, ed->visible_start_y - EDIT_MARGIN_PX, ed->visible_end_y, 
++            &start_para_idx, &end_para_idx, &y);
+ 
+-    WmEndPaint(dc);
++        for (int p = start_para_idx; p < end_para_idx; ++p) {
++            struct paragraph* para = &ed->paragraphs[p];
++            for (int line = 0; line < para->vislines_used; ++line, y += ed->lineheight) {
++                int screen_y = y - ed->visible_start_y + EDIT_MARGIN_PX;
++                if (screen_y + ed->lineheight <= 0 || screen_y >= win->local_client_bound.h) {
++                    continue;
++                }
++                struct visline_info* info = EditGetVisline(para, line);
++                EditDrawLine(dc, ed, para, info->start_index_rel_para, EditGetVislineLength(para, line), screen_y);
++            }
++        }
++    }
++
++    WmEndPaint(win, dc);
+ } 
+ 
++/* Replaces all of the text. */
++static pageable int EditSetText(struct window* win, struct edit_data* ed, const char* text) {
++    if (text == NULL) {
++        return EINVAL;
++    }
++    int width = EditPageWidth(win);
++    struct paragraph* paras;
++    int count;
++    int err = EditBuildParagraphs(text, ed->font, width, ed->wrapmode, &paras, &count);
++    if (err != 0) {
++        return err;     /* the old text is as it was */
++    }
++    EditFreeParagraphArray(ed->paragraphs, ed->num_paragraphs);
++    ed->paragraphs = paras;
++    ed->num_paragraphs = count;
++    ed->paragraphs_allocated = count;
++    ed->visible_width = width;
++    ed->visible_start_y = 0;
++    WmInvalidateWindow(win, true);
++    return 0;
++}
++
++static pageable size_t EditTextLength(struct edit_data* ed) {
++    size_t total = 0;
++    for (int i = 0; i < ed->num_paragraphs; ++i) {
++        total += ed->paragraphs[i].text_len;
++    }
++    return total;
++}
++
++/* Copies the text out, as much as fits (with its terminator) in `max` bytes. */
++static pageable void EditGetText(struct edit_data* ed, char* out, size_t max) {
++    size_t used = 0;
++    for (int i = 0; i < ed->num_paragraphs && used + 1 < max; ++i) {
++        size_t n = ed->paragraphs[i].text_len;
++        if (n > max - 1 - used) {
++            n = max - 1 - used;
++        }
++        memcpy(out + used, ed->paragraphs[i].text, n);
++        used += n;
++    }
++    out[used] = 0;
++}
++
++static pageable void EditCreate(struct window* win) {
++    struct edit_data* ed = AllocHeap(sizeof(struct edit_data));
++    if (ed == NULL) {
++        return;     /* the window has no data, and doesn't do anything */
++    }
++    memset(ed, 0, sizeof(*ed));
++    ed->font = WmGetSystemFont();
++    ed->wrapmode = EDIT_WRAP_WORD;
++    if (ed->font == NULL || (ed->lineheight = CdGetFontHeightPx(ed->font)) <= 0) {
++        FreeHeap(ed);
++        return;
++    }
++    /* Starts off empty, which is one paragraph with nothing in it. */
++    if (EditSetText(win, ed, "") != 0) {
++        FreeHeap(ed);
++        return;
++    }
++    win->extra_ptrs[0] = ed;
++}
++
++/* There is no way to destroy a window yet; when there is, its data (EditFreeParagraphArray, and FreeHeap of the data) goes then. */
++
+ indirect export int WmEditWinProc(struct window* win, struct msg msg) {
++    struct edit_data* ed = EditGetData(win);
+     switch (msg.type) {
+     case WM_PAINT:
+         EditPaint(win);
+@@ -239,16 +467,24 @@ indirect export int WmEditWinProc(struct window* win, struct msg msg) {
+         return 0;
+ 
+     case WM_SETWINTEXT:
+-        // construct the paragraphs from the data
++        return ed == NULL ? ENOMEM : EditSetText(win, ed, msg.p_arg);
+ 
+     case WM_GETWINTEXT:
+-        // condense all the paragraphs in return buffer
++        if (msg.p_arg == NULL || msg.i_arg <= 0) {
++            return EINVAL;
++        }
++        if (ed == NULL) {
++            ((char*) msg.p_arg)[0] = 0;
++            return 0;
++        }
++        EditGetText(ed, msg.p_arg, (size_t) msg.i_arg);
++        return 0;
+ 
+     case WM_GETWINTEXTLEN:
+-        // all para lengths combined + any newlines needed
++        return ed == NULL ? 0 : (int) EditTextLength(ed);
+ 
+     case WM_CREATE:
+-        /* TODO: set up the `edit_data`, attach to the window somehow */
++        EditCreate(win);
+         return 0;
+ 
+     default:
+@@ -256,3 +492,7 @@ indirect export int WmEditWinProc(struct window* win, struct msg msg) {
+     }
+ }
+ 
++pageable void WmInitEditControl(void) {
++    /* One extra pointer, for the edit_data. The whole window is client area: the control draws its own border, if it wants one. */
++    WmCreateWindowClassEx(EDIT_CLASS_NAME, NULL, 1, NULL, NULL, WmEditWinProc, CS_ALLCLIENT, NULL);
++}
+diff --git a/drivers/common/winmgr/controls/edit/edit_internal.h b/drivers/common/winmgr/controls/edit/edit_internal.h
+index 2709eb0..ab9565b 100644
+--- a/drivers/common/winmgr/controls/edit/edit_internal.h
++++ b/drivers/common/winmgr/controls/edit/edit_internal.h
+@@ -10,6 +10,7 @@
+ 
+ #define EDIT_LAYOUT_FLAGS   (TEXTLINEOUT_UTF8 | TEXTLINEOUT_STOP_ON_NEWLINE)
+ #define EDIT_INLINE_VISLINES    4
++#define EDIT_MARGIN_PX          2       /* between the text and the edge of the window */
+ 
+ struct visline_info {
+     uint32_t start_index_rel_para;
+@@ -30,17 +31,21 @@ struct paragraph {
+ };
+ 
+ struct edit_data {
++    struct font* font;              /* the system font: not ours, and not counted */
+     int num_paragraphs;
+     int paragraphs_allocated;
+     struct paragraph* paragraphs;
+ 
+     int lineheight;
+-    int visible_width;
++    int visible_width;              /* how wide the lines were made to fit */
+     int visible_start_y;
+     int visible_end_y;
+     int wrapmode;
+ };
+ 
++/* Lays out a paragraph (that has its text) again, at a new width. */
++int EditLayoutParagraph(struct paragraph* para, struct font* font, int page_width_px, int wrapmode);
++
+ int EditComputeParagraphFromText(char* text, struct font* font, struct paragraph* out, int page_width_px, int wrapmode);
+ 
+ struct visline_info* EditGetVisline(struct paragraph* para, int index);
+diff --git a/drivers/common/winmgr/controls/edit/edit_public.h b/drivers/common/winmgr/controls/edit/edit_public.h
+index d6a2389..b5c4ff5 100644
+--- a/drivers/common/winmgr/controls/edit/edit_public.h
++++ b/drivers/common/winmgr/controls/edit/edit_public.h
+@@ -3,3 +3,8 @@
+ #define EDIT_WRAP_NONE      0       /* never: one line, however wide it is */
+ #define EDIT_WRAP_WORD      1       /* at the last space that fits (or in the middle of a word that is too wide for a line) */
+ #define EDIT_WRAP_CHAR      2       /* after the last character that fits */
++
++#define EDIT_CLASS_NAME     "edit"
++
++/* Makes the window class. */
++void WmInitEditControl(void);
+diff --git a/drivers/common/winmgr/test/test_edit.c b/drivers/common/winmgr/test/test_edit.c
+new file mode 100644
+index 0000000..fba505e
+--- /dev/null
++++ b/drivers/common/winmgr/test/test_edit.c
+@@ -0,0 +1,141 @@
++/*
++ * Tests for the edit control (controls/edit/edit.c): the text going in and coming out through the window messages, and
++ * the lines being laid out again when the window changes width. The windows have no app and are left behind when it is
++ * done (there is no way to destroy a window yet). Call RunEditControlTests() once the window manager is running; it is not
++ * part of the driver (the Makefile leaves out test/).
++ */
++
++#include <common.h>
++#include <log.h>
++#include <errno.h>
++#include <string.h>
++#include <_WINMGR/api.h>
++#include <_WINMGR/winmgr_internal.h>
++#include "../controls/edit/edit_internal.h"
++
++static int failures;
++
++#define CHECK(cond)                                                             \
++    do {                                                                        \
++        if (!(cond)) {                                                          \
++            ++failures;                                                         \
++            KeLogPrintf("EDIT CONTROL TEST FAILED: %s (line %d)\n", #cond, __LINE__);   \
++        }                                                                       \
++    } while (0)
++
++static struct window* Make(struct window* parent, const char* cls, int x, int y, int w, int h) {
++    return WmCreateWindow(NULL, parent, cls, (struct rect) {.x = x, .y = y, .w = w, .h = h}, WS_DEFAULT_CLIP, true);
++}
++
++static int SetText(struct window* win, const char* text) {
++    return WmDispatchMessage((struct msg) {.win = win, .type = WM_SETWINTEXT, .p_arg = (void*) text});
++}
++
++static size_t TextLen(struct window* win) {
++    return (size_t) WmDispatchMessage((struct msg) {.win = win, .type = WM_GETWINTEXTLEN});
++}
++
++static int GetText(struct window* win, char* buf, size_t max) {
++    return WmDispatchMessage((struct msg) {.win = win, .type = WM_GETWINTEXT, .p_arg = buf, .i_arg = (int) max});
++}
++
++static int TotalLines(struct edit_data* ed) {
++    int total = 0;
++    for (int i = 0; i < ed->num_paragraphs; ++i) {
++        total += ed->paragraphs[i].vislines_used;
++    }
++    return total;
++}
++
++/* Puts the text in, and checks that the same comes out, and that it is in the right number of paragraphs. */
++static void RoundTrip(struct window* win, const char* text, int expect_paragraphs) {
++    struct edit_data* ed = win->extra_ptrs[0];
++    int err = SetText(win, text);
++    if (err != 0) {
++        KeLogPrintf("EDIT CONTROL TEST: SetText(\"%s\") gave %d\n", text, err);
++    }
++    CHECK(err == 0);
++    CHECK(ed->num_paragraphs == expect_paragraphs);
++    CHECK(TextLen(win) == strlen(text));
++    char buf[400];
++    CHECK(GetText(win, buf, sizeof(buf)) == 0);
++    CHECK(strcmp(buf, text) == 0);
++}
++
++void RunEditControlTests(void) {
++    failures = 0;
++    struct window* top = Make(WmGetDesktop(), NULL, 470, 370, 300, 200);
++    struct window* win = top == NULL ? NULL : Make(top, "edit", 10, 10, 200, 100);
++    CHECK(win != NULL);
++    if (win == NULL) {
++        return;
++    }
++    struct edit_data* ed = win->extra_ptrs[0];
++    CHECK(ed != NULL);
++    if (ed == NULL) {
++        KeLogPrintf("edit control tests: no edit data (no font?)\n");
++        return;
++    }
++
++    /* Starts with nothing, which is one empty paragraph. */
++    CHECK(ed->num_paragraphs == 1 && ed->paragraphs[0].text_len == 0 && ed->paragraphs[0].vislines_used == 1);
++    CHECK(TextLen(win) == 0);
++
++    RoundTrip(win, "Hello", 1);
++    RoundTrip(win, "Hello\nWorld", 2);
++    RoundTrip(win, "Hello\nWorld\n", 3);            /* an empty paragraph after the last newline */
++    RoundTrip(win, "\n\n\n", 4);
++    RoundTrip(win, "", 1);
++
++    /* A character that the font hasn't got can't be laid out, which is reported and leaves the text as it was (the system font
++       has no accented letters at the moment, but if it gets them this is just a round trip like the others). */
++    CHECK(SetText(win, "keep\nthis") == 0);
++    int accented = SetText(win, "Caf\xC3\xA9 \xC3\xB6\n\xC3\xA9");
++    if (accented == 0) {
++        CHECK(ed->num_paragraphs == 2 && TextLen(win) == strlen("Caf\xC3\xA9 \xC3\xB6\n\xC3\xA9"));
++    } else {
++        CHECK(accented == EBFONT);
++        CHECK(ed->num_paragraphs == 2 && TextLen(win) == 9);
++    }
++
++    /* Too small a buffer gets what fits, ended properly. */
++    CHECK(SetText(win, "abcdefghij\nklm") == 0);
++    char small[6];
++    memset(small, 'x', sizeof(small));
++    CHECK(GetText(win, small, 5) == 0);
++    CHECK(strcmp(small, "abcd") == 0 && small[5] == 'x');
++    CHECK(GetText(win, small, 0) == EINVAL);
++    CHECK(GetText(win, NULL, 5) == EINVAL);
++
++    /* Text that is no good leaves what was there. */
++    CHECK(SetText(win, "a\xff" "b") != 0);
++    CHECK(TextLen(win) == 14 && ed->num_paragraphs == 2);
++    CHECK(SetText(win, NULL) == EINVAL);
++    CHECK(TextLen(win) == 14);
++
++    /* Long paragraphs wrap to the window, and are laid out again when it is a different width (which is when it is painted). */
++    const char* text = "The quick brown fox jumps over the lazy dog, and then it carries on for a good while longer than that.\nShort";
++    CHECK(SetText(win, text) == 0);
++    CHECK(ed->num_paragraphs == 2);
++    int narrow_lines = TotalLines(ed);
++    CHECK(ed->paragraphs[0].vislines_used >= 3 && ed->paragraphs[1].vislines_used == 1);
++    for (int p = 0; p < ed->num_paragraphs; ++p) {
++        for (int l = 0; l < ed->paragraphs[p].vislines_used; ++l) {
++            CHECK(EditGetVisline(&ed->paragraphs[p], l)->bounding_width_px <= win->local_client_bound.w);
++        }
++    }
++    WmChangePosition(win, (struct rect) {.x = 10, .y = 10, .w = 280, .h = 100}, true, true);
++    WmDispatchMessage((struct msg) {.win = win, .type = WM_PAINT});
++    CHECK(TotalLines(ed) < narrow_lines);
++    CHECK(ed->visible_width == win->local_client_bound.w - 2 * EDIT_MARGIN_PX);
++    CHECK(TextLen(win) == strlen(text));            /* the text didn't change */
++    WmChangePosition(win, (struct rect) {.x = 10, .y = 10, .w = 200, .h = 100}, true, true);
++    WmDispatchMessage((struct msg) {.win = win, .type = WM_PAINT});
++    CHECK(TotalLines(ed) == narrow_lines);
++
++    if (failures == 0) {
++        KeLogPrintf("edit control tests: ALL PASSED\n");
++    } else {
++        KeLogPrintf("edit control tests: %d FAILED\n", failures);
++    }
++}
+diff --git a/drivers/common/winmgr/test/test_erasebkgnd.c b/drivers/common/winmgr/test/test_erasebkgnd.c
+index 9ea360a..bfa6b1e 100644
+--- a/drivers/common/winmgr/test/test_erasebkgnd.c
++++ b/drivers/common/winmgr/test/test_erasebkgnd.c
+@@ -140,14 +140,15 @@ static void TestChildAsksParent(void) {
+     CHECK(WmPaintParentBackground(child, NULL) == EINVAL);
+     WmReturnDC(dc);
+ 
+-    /* A toplevel window with no background asks the desktop, which is a window like any other (and does the default). */
++    /* A toplevel window with no background asks the desktop, which is a window like any other, and has none to give: its procedure
++       says so (1) and leaves the painting of it to its WM_PAINT. */
+     struct window* other = Make(WmGetDesktop(), "t_clear", 420, 320, 100, 100);
+     struct window* under_other = Make(other, "t_clear", 5, 5, 20, 20);
+     CHECK(other != NULL && under_other != NULL);
+     dc = WmGetDC();
+     CdSetClipRegion(dc, under_other->vis_rgn);
+-    CHECK(WmPaintParentBackground(under_other, dc) == 0);       /* `other` asked the desktop in turn */
+-    CHECK(WmPaintParentBackground(other, dc) == 0);
++    CHECK(WmPaintParentBackground(under_other, dc) == 1);       /* `other` asked the desktop in turn */
++    CHECK(WmPaintParentBackground(other, dc) == 1);
+     WmReturnDC(dc);
+ }
+ 
+diff --git a/drivers/common/winmgr/test/test_paragraph.c b/drivers/common/winmgr/test/test_paragraph.c
+new file mode 100644
+index 0000000..766d32d
+--- /dev/null
++++ b/drivers/common/winmgr/test/test_paragraph.c
+@@ -0,0 +1,269 @@
++/*
++ * Tests for the edit control's paragraph layout (controls/edit/edit.c), in the system font. Call RunEditParagraphTests()
++ * once the window manager is running (it needs the font, from the disk); it is not part of the driver (the Makefile
++ * leaves out test/). Failures are logged and counted, so that this reports on a release build as well.
++ */
++
++#include <common.h>
++#include <string.h>
++#include <errno.h>
++#include <log.h>
++#include <_WINMGR/api.h>
++#include <_WINMGR/winmgr_internal.h>
++#include <CLIPDRAW/font/font_structures.h>
++#include "../controls/edit/edit_internal.h"
++
++static int failures;
++
++#define CHECK(cond)                                                             \
++    do {                                                                        \
++        if (!(cond)) {                                                          \
++            ++failures;                                                         \
++            KeLogPrintf("EDIT TEST FAILED: %s (line %d)\n", #cond, __LINE__);   \
++        }                                                                       \
++    } while (0)
++
++extern struct font* WmGetSystemFont(void);
++
++/* How wide the first `len` bytes of `str` are, on a line of their own. */
++static int WidthOf(struct font* font, const char* str, size_t len) {
++    char buf[600];
++    if (len >= sizeof(buf)) {
++        return -1;
++    }
++    memcpy(buf, str, len);
++    buf[len] = 0;
++    struct rect r;
++    int chars;
++    if (CdGetTextLineBounds(font, buf, (struct point) {0, 0}, -1, &r, EDIT_LAYOUT_FLAGS, &chars, 0) != 0) {
++        return -1;
++    }
++    return r.w;
++}
++
++/* What has to be true of any layout: the lines cover the text, in order, each with a character in it, and break between characters. */
++static void CheckStructure(struct paragraph* p, const char* what) {
++    if (p->vislines_used < 1) {
++        KeLogPrintf("EDIT TEST: no lines in %s\n", what);
++        ++failures;
++        return;
++    }
++    CHECK(p->vislines_used <= p->num_vislines_allocated);
++    CHECK(p->num_vislines_allocated >= EDIT_INLINE_VISLINES);
++    CHECK(p->num_vislines_allocated == EDIT_INLINE_VISLINES || p->more_vislines != NULL);
++    CHECK(p->text != NULL && p->text[p->text_len] == 0 && p->text_allocated > p->text_len);
++    CHECK(EditGetVisline(p, 0)->start_index_rel_para == 0);
++    CHECK(EditGetVisline(p, p->vislines_used) == NULL);
++    CHECK(EditGetVisline(p, -1) == NULL);
++    size_t total = 0;
++    for (int i = 0; i < p->vislines_used; ++i) {
++        struct visline_info* v = EditGetVisline(p, i);
++        size_t len = EditGetVislineLength(p, i);
++        CHECK(v->start_index_rel_para == total);
++        CHECK(len >= 1 || p->text_len == 0);
++        /* Never in the middle of a UTF-8 character. */
++        CHECK(v->start_index_rel_para >= p->text_len || ((uint8_t) p->text[v->start_index_rel_para] & 0xC0) != 0x80);
++        /* A newline is only ever the last character of its line. */
++        for (size_t j = 0; j + 1 < len; ++j) {
++            CHECK(p->text[v->start_index_rel_para + j] != '\n');
++        }
++        total += len;
++    }
++    CHECK(total == p->text_len);
++}
++
++static void TestBasics(struct font* font) {
++    struct paragraph p;
++    CHECK(EditComputeParagraphFromText("", font, &p, 100, EDIT_WRAP_WORD) == 0);
++    CheckStructure(&p, "empty");
++    CHECK(p.text_len == 0 && p.vislines_used == 1 && EditGetVisline(&p, 0)->bounding_width_px == 0);
++    EditFreeParagraph(&p);
++    EditFreeParagraph(&p);          /* twice is fine */
++    CHECK(p.text == NULL && p.vislines_used == 0);
++
++    CHECK(EditComputeParagraphFromText("\n", font, &p, 100, EDIT_WRAP_WORD) == 0);
++    CheckStructure(&p, "newline");
++    CHECK(p.text_len == 1 && p.vislines_used == 1 && EditGetVisline(&p, 0)->bounding_width_px == 0);
++    EditFreeParagraph(&p);
++
++    /* Only the first paragraph is taken, and the text is the control's own copy. */
++    char src[] = "abc\ndef";
++    CHECK(EditComputeParagraphFromText(src, font, &p, 1000, EDIT_WRAP_WORD) == 0);
++    CheckStructure(&p, "two paragraphs");
++    CHECK(p.text_len == 4 && memcmp(p.text, "abc\n", 5) == 0 && p.vislines_used == 1);
++    CHECK(p.text != src);
++    src[0] = 'X';
++    CHECK(p.text[0] == 'a');
++    CHECK(EditGetVisline(&p, 0)->bounding_width_px == WidthOf(font, "abc", 3));
++    EditFreeParagraph(&p);
++
++    /* No newline at the end. */
++    CHECK(EditComputeParagraphFromText("abc", font, &p, 1000, EDIT_WRAP_WORD) == 0);
++    CheckStructure(&p, "no newline");
++    CHECK(p.text_len == 3 && p.vislines_used == 1);
++    EditFreeParagraph(&p);
++
++    /* Bad arguments and bad text. */
++    CHECK(EditComputeParagraphFromText(NULL, font, &p, 100, EDIT_WRAP_WORD) == EINVAL);
++    CHECK(EditComputeParagraphFromText("a", NULL, &p, 100, EDIT_WRAP_WORD) == EINVAL);
++    CHECK(EditComputeParagraphFromText("a", font, NULL, 100, EDIT_WRAP_WORD) == EINVAL);
++    CHECK(EditComputeParagraphFromText("a", font, &p, 100, 99) == EINVAL);
++    CHECK(EditComputeParagraphFromText("ab\xff" "cd", font, &p, 100, EDIT_WRAP_WORD) != 0);
++    CHECK(p.text == NULL && p.more_vislines == NULL);
++}
++
++static void TestNoWrap(struct font* font) {
++    const char* text = "The quick brown fox jumps over the lazy dog and keeps on running for a very long way indeed\n";
++    struct paragraph p;
++    CHECK(EditComputeParagraphFromText((char*) text, font, &p, 50, EDIT_WRAP_NONE) == 0);
++    CheckStructure(&p, "no wrap");
++    CHECK(p.vislines_used == 1);
++    int w = WidthOf(font, text, strlen(text) - 1);
++    CHECK(w > 50 && EditGetVisline(&p, 0)->bounding_width_px == w);
++    EditFreeParagraph(&p);
++}
++
++/* Checks each line of a wrapped paragraph against the font: that it fits, and that it had to stop where it did. */
++static void CheckWrapped(struct font* font, struct paragraph* p, int page, int mode, const char* what) {
++    CheckStructure(p, what);
++    for (int i = 0; i < p->vislines_used; ++i) {
++        struct visline_info* v = EditGetVisline(p, i);
++        const char* line = p->text + v->start_index_rel_para;
++        size_t len = EditGetVislineLength(p, i);
++        size_t shown = len;
++        while (shown > 0 && (line[shown - 1] == '\n' || (mode == EDIT_WRAP_WORD && line[shown - 1] == ' '))) {
++            --shown;
++        }
++        int w = WidthOf(font, line, shown);
++        CHECK(w <= v->bounding_width_px);
++        if (mode == EDIT_WRAP_CHAR) {
++            CHECK(v->bounding_width_px == WidthOf(font, line, len - (line[len - 1] == '\n' ? 1 : 0)));
++        }
++
++        /* It fits, unless it is a single character (or a word, if breaking at words) that is too wide on its own. */
++        bool single = true;
++        for (size_t j = 1; j < shown; ++j) {
++            if (mode == EDIT_WRAP_CHAR ? (((uint8_t) line[j] & 0xC0) != 0x80) : line[j] == ' ') {
++                single = false;
++            }
++        }
++        if (!single) {
++            CHECK(v->bounding_width_px <= page);
++        }
++
++        /* And it stopped as soon as the next character wouldn't fit (a word, for words). */
++        bool last = i == p->vislines_used - 1;
++        if (!last && mode == EDIT_WRAP_CHAR && line[len - 1] != '\n') {
++            int next_bytes = 1;
++            while (((uint8_t) line[len + next_bytes] & 0xC0) == 0x80) {
++                ++next_bytes;
++            }
++            CHECK(WidthOf(font, line, len + (size_t) next_bytes) > page);
++        }
++        if (!last && mode == EDIT_WRAP_WORD && line[len - 1] != '\n') {
++            /* The next line starts a word (not a space), and had that word fitted here the line would have gone on. */
++            CHECK(line[len] != ' ');
++            size_t word_end = len;
++            while (line[word_end] != 0 && line[word_end] != ' ' && line[word_end] != '\n') {
++                ++word_end;
++            }
++            size_t lead = shown;                /* the text up to the end of the first word of the next line */
++            CHECK(WidthOf(font, line, word_end) > page || lead == 0);
++        }
++    }
++}
++
++static void TestWrapping(struct font* font) {
++    const char* text = "The quick brown fox jumps over the lazy dog and keeps on running for a very long way indeed, "
++                       "past the hills and the rivers and the sea\n";
++    for (int mode = EDIT_WRAP_WORD; mode <= EDIT_WRAP_CHAR; ++mode) {
++        for (int page = 1; page <= 400; page += (page < 40 ? 3 : 37)) {
++            struct paragraph p;
++            CHECK(EditComputeParagraphFromText((char*) text, font, &p, page, mode) == 0);
++            CheckWrapped(font, &p, page, mode, "wrapped");
++            if (page == 1) {
++                /* One character to a line at the narrowest (or one word, for words, as there are none of one character in this text but "a"). */
++                CHECK(mode == EDIT_WRAP_WORD || p.vislines_used == (int) strlen(text) - 1);
++            }
++            EditFreeParagraph(&p);
++        }
++    }
++}
++
++static void TestGrowth(struct font* font) {
++    /* Far more lines than there is room for in the paragraph itself, so that more_vislines is made and grown (16, 32, 64, ...). */
++    char text[501];
++    for (int i = 0; i < 500; ++i) {
++        text[i] = 'a' + (i % 26);
++    }
++    text[500] = 0;
++    struct paragraph p;
++    CHECK(EditComputeParagraphFromText(text, font, &p, 14, EDIT_WRAP_CHAR) == 0);
++    CheckWrapped(font, &p, 14, EDIT_WRAP_CHAR, "growth");
++    if (p.vislines_used <= 100) {
++        KeLogPrintf("EDIT TEST: growth made only %d lines\n", p.vislines_used);
++    }
++    CHECK(p.vislines_used > 100);
++    CHECK(p.num_vislines_allocated >= p.vislines_used && p.more_vislines != NULL);
++    EditFreeParagraph(&p);
++}
++
++static void TestHungSpaces(struct font* font) {
++    /* "aaaa" fits exactly, and the spaces after it don't: all of them stay on its line, and the next word starts the next one. */
++    const char* text = "aaaa     aaaa\n";
++    int page = WidthOf(font, "aaaa", 4);
++    struct paragraph p;
++    CHECK(EditComputeParagraphFromText((char*) text, font, &p, page, EDIT_WRAP_WORD) == 0);
++    CheckStructure(&p, "hung spaces");
++    CHECK(p.vislines_used == 2);
++    CHECK(EditGetVisline(&p, 1)->start_index_rel_para == 9);
++    CHECK(EditGetVisline(&p, 0)->bounding_width_px == page);
++    CHECK(EditGetVislineLength(&p, 0) == 9 && EditGetVislineLength(&p, 1) == 5);
++    EditFreeParagraph(&p);
++
++    /* Spaces up to the newline hang on the line, and the newline does not start an empty one. */
++    const char* text2 = "aaaa     \n";
++    CHECK(EditComputeParagraphFromText((char*) text2, font, &p, page, EDIT_WRAP_WORD) == 0);
++    CheckStructure(&p, "hung spaces before newline");
++    CHECK(p.vislines_used == 1);
++    EditFreeParagraph(&p);
++}
++
++static void TestUtf8(struct font* font) {
++    /* Multi-byte characters: indices are in bytes, and breaks are between characters. */
++    const char* text = "h\xC3\xA9llo w\xC3\xB6rld \xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9 \xC3\xB6\xC3\xB6\xC3\xB6\xC3\xB6\n";
++    for (int page = 5; page < 120; page += 7) {
++        for (int mode = EDIT_WRAP_WORD; mode <= EDIT_WRAP_CHAR; ++mode) {
++            struct paragraph p;
++            int err = EditComputeParagraphFromText((char*) text, font, &p, page, mode);
++            if (err == EBFONT) {
++                return;     /* the font has no accented letters: nothing to test */
++            }
++            CHECK(err == 0);
++            if (err == 0) {
++                CheckStructure(&p, "utf8");
++                EditFreeParagraph(&p);
++            }
++        }
++    }
++}
++
++void RunEditParagraphTests(void) {
++    failures = 0;
++    struct font* font = WmGetSystemFont();
++    if (font == NULL) {
++        KeLogPrintf("edit paragraph tests: no system font\n");
++        return;
++    }
++    TestBasics(font);
++    TestNoWrap(font);
++    TestWrapping(font);
++    TestGrowth(font);
++    TestHungSpaces(font);
++    TestUtf8(font);
++    if (failures == 0) {
++        KeLogPrintf("edit paragraph tests: ALL PASSED\n");
++    } else {
++        KeLogPrintf("edit paragraph tests: %d FAILED\n", failures);
++    }
++}
+diff --git a/drivers/common/winmgr/winclass.c b/drivers/common/winmgr/winclass.c
+index f2c3035..01cf8e2 100644
+--- a/drivers/common/winmgr/winclass.c
++++ b/drivers/common/winmgr/winclass.c
+@@ -6,6 +6,7 @@
+ #include <mutex.h>
+ #include <errno.h>
+ #include <_WINMGR/winmgr_internal.h>
++#include "controls/edit/edit_public.h"
+ 
+ static struct spinlock winclass_lock;
+ static struct window_class* classes;
+@@ -96,4 +97,5 @@ pageable void WmInitWindowClassSubsystem() {
+     KeInitSpinlock(&winclass_lock);
+     classes = NULL;
+     WmCreateWindowClass(".DEFAULT", WmDefaultWindowProcedure, 0);
++    WmInitEditControl();
+ }
+diff --git a/kernel/_WINMGR/winmgr_internal.h b/kernel/_WINMGR/winmgr_internal.h
+index a73caa9..e072112 100644
+--- a/kernel/_WINMGR/winmgr_internal.h
++++ b/kernel/_WINMGR/winmgr_internal.h
+@@ -123,6 +123,10 @@ void WmChangePosition(struct window* win, struct rect local_r, bool lock, bool c
+ struct window* WmCreateWindow(struct app* app, struct window* parent, const char* classname, struct rect local_r, int style, bool lock);
+ struct window_class* WmOpenWindowClass(const char* name);
+ struct window_class* WmCreateWindowClass(const char* name, winproc_t proc, int flags);
++/* With `extra_ptrs` pointers in each of its windows (window->extra_ptrs[]) for the class to use, counting after any that `parent` has
++   (`extra_off_out` is where the class's start, if it is not NULL). */
++struct window_class* WmCreateWindowClassEx(const char* name, struct window_class* parent, int extra_ptrs,
++    struct icon* icon, struct cursor* cursor, winproc_t proc, int flags, int* extra_off_out);
+ int WmDefaultWindowProcedure(struct window* win, struct msg msg);
+ struct window* WmGetDesktop(void);
+ int WmCallWinProc(struct window* win, struct msg msg);

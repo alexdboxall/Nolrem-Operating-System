@@ -10,6 +10,7 @@
 
 #define EDIT_LAYOUT_FLAGS   (TEXTLINEOUT_UTF8 | TEXTLINEOUT_STOP_ON_NEWLINE)
 #define EDIT_INLINE_VISLINES    4
+#define EDIT_MARGIN_PX          2       /* between the text and the edge of the window */
 
 struct visline_info {
     uint32_t start_index_rel_para;
@@ -30,16 +31,20 @@ struct paragraph {
 };
 
 struct edit_data {
+    struct font* font;              /* the system font: not ours, and not counted */
     int num_paragraphs;
     int paragraphs_allocated;
     struct paragraph* paragraphs;
 
     int lineheight;
-    int visible_width;
+    int visible_width;              /* how wide the lines were made to fit */
     int visible_start_y;
     int visible_end_y;
     int wrapmode;
 };
+
+/* Lays out a paragraph (that has its text) again, at a new width. */
+int EditLayoutParagraph(struct paragraph* para, struct font* font, int page_width_px, int wrapmode);
 
 int EditComputeParagraphFromText(char* text, struct font* font, struct paragraph* out, int page_width_px, int wrapmode);
 

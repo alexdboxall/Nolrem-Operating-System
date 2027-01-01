@@ -140,14 +140,15 @@ static void TestChildAsksParent(void) {
     CHECK(WmPaintParentBackground(child, NULL) == EINVAL);
     WmReturnDC(dc);
 
-    /* A toplevel window with no background asks the desktop, which is a window like any other (and does the default). */
+    /* A toplevel window with no background asks the desktop, which is a window like any other, and has none to give: its procedure
+       says so (1) and leaves the painting of it to its WM_PAINT. */
     struct window* other = Make(WmGetDesktop(), "t_clear", 420, 320, 100, 100);
     struct window* under_other = Make(other, "t_clear", 5, 5, 20, 20);
     CHECK(other != NULL && under_other != NULL);
     dc = WmGetDC();
     CdSetClipRegion(dc, under_other->vis_rgn);
-    CHECK(WmPaintParentBackground(under_other, dc) == 0);       /* `other` asked the desktop in turn */
-    CHECK(WmPaintParentBackground(other, dc) == 0);
+    CHECK(WmPaintParentBackground(under_other, dc) == 1);       /* `other` asked the desktop in turn */
+    CHECK(WmPaintParentBackground(other, dc) == 1);
     WmReturnDC(dc);
 }
 

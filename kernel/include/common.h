@@ -44,6 +44,22 @@ ssize_t FormatInt(char* out, size_t max, uint64_t v, int base);
 #define export __attribute__((used)) __attribute__((visibility ("default")))
 
 /*
+ * For the entry point of a test that nothing else in the kernel calls (RunTestSuite(), or one that is run by something
+ * outside the kernel, or by hand). 'export' is what keeps a function when nothing refers to it (it is 'used', and it
+ * is in the symbol table), and in a release build a test has no business being there: it is code and strings that are
+ * never run, and everything the test calls is kept alive by it too. So this is 'export' in a debug build, where tests
+ * are run, and nothing in a release build (NDEBUG), where the linker then drops the test and what only it uses.
+ *
+ * To run one of them in a release build, build it with KERNEL_DEFINES="-DKE_KEEP_TESTS=1" (see the Makefile), which
+ * keeps them as in a debug build.
+ */
+#if defined(NDEBUG) && !defined(KE_KEEP_TESTS)
+#define test_export
+#else
+#define test_export export
+#endif
+
+/*
  * Put this on a function that is a target of an indirect call or jump (its address is taken, e.g. it is stored in a
  * table or passed as a callback, or it is found by name and called, like a driver's InitDriver()).
  *

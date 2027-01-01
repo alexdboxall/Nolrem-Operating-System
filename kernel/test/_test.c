@@ -36,7 +36,7 @@ static void FaultInPageableKernel(void) {
 }
 #endif
 
-export void RunTestSuite(void) {
+test_export void RunTestSuite(void) {
 #ifndef NDEBUG
     /*
      * The FPU switching test goes first: it wants the CPU to itself and a timer that ticks, and the worker threads

@@ -259,7 +259,7 @@ static void TestProgram(void) {
     KeDerefObject(b);
 }
 
-export void RunUserModuleTests(void) {
+test_export void RunUserModuleTests(void) {
     RUN_TEST(TestProgram);          /* first, as it is what needs TESTLIB to be found by name */
     RUN_TEST(TestLibrary);
     KeLogPrintf("user module tests: ALL PASSED\n");

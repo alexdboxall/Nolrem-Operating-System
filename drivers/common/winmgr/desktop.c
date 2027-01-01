@@ -34,21 +34,21 @@ indirect int WmDesktopWinProc(struct window* win, struct msg msg) {
         if (dc == NULL) {
             return 0;       /* out of memory; still dirty, so it is painted when there is some */
         }
-        /*if (desktop_bitmap == NULL) {
+        if (desktop_bitmap == NULL && KeGetFreeMemory() > 1024 * 1024 * 4) {
             struct open_mapped_file omf;
             if (KeOpenAndMapFile("drv0:/SYSTEM/WATTLE.BMP", OMF_TRANSPARENT_DECOMPRESS, &omf) == 0) {
                 desktop_bitmap = CdCreateCompatibleBitmapStretched(dc, omf.f, win->local_win_bound.w, win->local_win_bound.h);
                 KeOmfClose(&omf);
             }
-        }*/
-        if (KeIsOutOfMemory() || oom > 0 || desktop_bitmap == NULL) {
-            if (KeIsOutOfMemory() && oom == 0) {
+        }
+        if (KeIsMemoryLow() || oom > 0 || desktop_bitmap == NULL) {
+            if (KeIsMemoryLow() && oom == 0) {
                 WmInvalidateWindow(desktop_window, true);
             }
             oom = 256;
             CdPaintRectWithBrush(dc, 0, 0, win->local_win_bound.w, win->local_win_bound.h, desktop_brush);
         } else {
-            if (oom > 0 && !KeIsMemoryLow()) {
+            if (oom > 0 && !KeIsMemoryRunningLow()) {
                 --oom;
                 if (oom == 0) {
                     WmInvalidateWindow(desktop_window, true);

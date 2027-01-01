@@ -87,5 +87,5 @@ indirect pageable size_t SysCreateWindow(size_t parent_handle, size_t class_hand
 }
 
 export pageableuserexec window_t CreateWindow(window_t parent, window_class_t cls, struct rect rect) {
-    return (window_t) SystemCall(SYS_CreateWindow, (size_t) parent, (size_t) cls, (size_t) &rect, 0);
+    return (window_t) SystemCall(SYS_CreateWindow, (size_t) parent, (size_t) cls, (size_t) &rect, WS_DEFAULT);
 }

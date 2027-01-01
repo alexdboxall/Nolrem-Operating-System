@@ -1,4 +1,5 @@
 #include <machine/x86.h>
+#include <machine/pci.h>
 #include <log.h>
 #include <timeconv.h>
 #include <arch.h>
@@ -18,6 +19,7 @@ pageable void ArchInit(void) {
 }
 
 pageable void ArchInit2(void) {
+    ArchInitPci();
     FloppyInit();
 }
 

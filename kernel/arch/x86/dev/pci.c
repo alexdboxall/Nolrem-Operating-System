@@ -3,6 +3,9 @@
 #include <machine/pci.h>
 #include <assert.h>
 #include <errno.h>
+#include <spinlock.h>
+
+static struct spinlock pci_port_lock;
 
 static inline uint32_t ArchPciReadConfigGetPrecomputedBase(uint8_t bus, uint8_t slot, uint8_t func) {
     uint32_t lbus  = (uint32_t)bus;
@@ -15,18 +18,26 @@ static inline uint32_t ArchPciReadConfigGetPrecomputedBase(uint8_t bus, uint8_t 
 
 static inline uint32_t ArchPciReadConfigU32PrecomputedBase(uint32_t base, uint8_t offset) {
     assert((offset & 3) == 0);
+    KeAcquireSpinlock(&pci_port_lock);
     outl(0xCF8, base | offset);
-    return inl(0xCFC);
+    uint32_t retv = inl(0xCFC);
+    KeReleaseSpinlock(&pci_port_lock);
+    return retv;
 }
 
 export uint32_t ArchPciReadConfigU32(uint8_t bus, uint8_t slot, uint8_t func, uint8_t offset) {
-    offset &= 0xFC;
+    if (func >= 8)  return -1;
+    if (slot >= 32) return -1;
+    if (offset & 3) return -1;
     return ArchPciReadConfigU32PrecomputedBase(
         ArchPciReadConfigGetPrecomputedBase(bus, slot, func), offset
     );
 }
 
 export int ArchPciReadCommonHeader(struct pci_common_header_fields* out, uint8_t bus, uint8_t slot, uint8_t func) {
+    if (func >= 8)  return EINVAL;
+    if (slot >= 32) return EINVAL;
+
     uint32_t base = ArchPciReadConfigGetPrecomputedBase(bus, slot, func);
 
     uint32_t off0 = ArchPciReadConfigU32PrecomputedBase(base, 0x00);
@@ -34,7 +45,6 @@ export int ArchPciReadCommonHeader(struct pci_common_header_fields* out, uint8_t
         /* "No device" */
         return ENODEV;
     }
-
     out->vendor_id = off0 & 0xFFFF;
     out->device_id = off0 >> 16;
 
@@ -51,11 +61,11 @@ export int ArchPciReadCommonHeader(struct pci_common_header_fields* out, uint8_t
     uint32_t offC = ArchPciReadConfigU32PrecomputedBase(base, 0x0C);
     out->cache_line_size = offC & 0xFF;
     out->latency_timer = (offC >> 8) & 0xFF;
-    out->header_type = (offC >> 16) & 0xFF;
+    uint8_t header_type = (offC >> 16) & 0xFF;      /* full 8 bits */
+    out->header_type = header_type & 0x7F;
     out->bist = (offC >> 24) & 0xFF;
 
-    out->multi_function = !!(out->header_type & 0x80);
-    out->header_type &= 0x7F;
+    out->multi_function = !!(header_type & 0x80);
 
     return 0;
 }
@@ -69,7 +79,7 @@ export int ArchPciReadHeader0(struct pci_header_0_fields* out, uint8_t bus, uint
     out->bar[3] = ArchPciReadConfigU32PrecomputedBase(base, 0x1C);
     out->bar[4] = ArchPciReadConfigU32PrecomputedBase(base, 0x20);
     out->bar[5] = ArchPciReadConfigU32PrecomputedBase(base, 0x24);
-    out->carbus_cis_ptr = ArchPciReadConfigU32PrecomputedBase(base, 0x28);
+    out->cardbus_cis_ptr = ArchPciReadConfigU32PrecomputedBase(base, 0x28);
     
     uint32_t off28 = ArchPciReadConfigU32PrecomputedBase(base, 0x2C);
     out->subsystem_vendor_id = off28 & 0xFFFF;
@@ -89,51 +99,56 @@ export int ArchPciReadHeader0(struct pci_header_0_fields* out, uint8_t bus, uint
     return 0;
 }
 
-export uint8_t ArchPciReadBAR8(size_t bar) {
+/* TODO: need to map these into virtual memory... */
+
+export uint8_t ArchPciReadBAR8(size_t bar, size_t offset) {
     if (bar & 1) {
-        return inb(bar & ~3);
+        return inb((bar & ~3) + offset);
     } else {
-        return *((uint8_t*) (bar & ~15));
+        return *((volatile uint8_t*) ((bar & ~15) + offset));
     }
 }
 
-export uint16_t ArchPciReadBAR16(size_t bar) {
+export uint16_t ArchPciReadBAR16(size_t bar, size_t offset) {
     if (bar & 1) {
-        return inw(bar & ~3);
+        return inw((bar & ~3) + offset);
     } else {
-        return *((uint16_t*) (bar & ~15));
+        return *((volatile uint16_t*) ((bar & ~15) + offset));
     }
 }
 
-export uint32_t ArchPciReadBAR32(size_t bar) {
+export uint32_t ArchPciReadBAR32(size_t bar, size_t offset) {
     if (bar & 1) {
-        return inl(bar & ~3);
+        return inl((bar & ~3) + offset);
     } else {
-        return *((uint32_t*) (bar & ~15));
+        return *((volatile uint32_t*) ((bar & ~15) + offset));
     }
 }
 
-export void ArchPciWriteBAR8(size_t bar, uint8_t data) {
+export void ArchPciWriteBAR8(size_t bar, size_t offset, uint8_t data) {
     if (bar & 1) {
-        outb(bar & ~3, data);
+        outb((bar & ~3) + offset, data);
     } else {
-        *((uint8_t*) (bar & ~15)) = data;
+        *((volatile uint8_t*) ((bar & ~15) + offset)) = data;
     }
 }
 
-export void ArchPciWriteBAR16(size_t bar, uint16_t data) {
+export void ArchPciWriteBAR16(size_t bar, size_t offset, uint16_t data) {
     if (bar & 1) {
-        outw(bar & ~3, data);
+        outw((bar & ~3) + offset, data);
     } else {
-        *((uint16_t*) (bar & ~15)) = data;
+        *((volatile uint16_t*) ((bar & ~15) + offset)) = data;
     }
 }
 
-export void ArchPciWriteBAR32(size_t bar, uint32_t data) {
+export void ArchPciWriteBAR32(size_t bar, size_t offset, uint32_t data) {
     if (bar & 1) {
-        outl(bar & ~3, data);
+        outl((bar & ~3) + offset, data);
     } else {
-        *((uint32_t*) (bar & ~15)) = data;
+        *((volatile uint32_t*) ((bar & ~15) + offset)) = data;
     }
 }
 
+void ArchInitPci(void) {
+    InitSpinlock(&pci_port_lock);   
+}

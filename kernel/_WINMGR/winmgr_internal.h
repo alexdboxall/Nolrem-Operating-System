@@ -198,3 +198,5 @@ bool WmIsWindowRemote(struct window* win);
 
 size_t WmGetTextLength(struct window* win);
 int WmGetText(struct window* win, char* out_buffer, size_t max);
+
+void WmDrawBorder(struct dc* dc, int w, int h);

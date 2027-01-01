@@ -51,6 +51,8 @@
 #define PAGE_PCD            (1ULL << 4) // Bit 4: Page-level cache disable
 #define PAGE_ACCESSED       (1ULL << 5) // Bit 5: Set by CPU when read/written
 #define PAGE_DIRTY          (1ULL << 6) // Bit 6: Set by CPU when written to
+#define PAGE_ACCESSED_BIT   5
+#define PAGE_DIRTY_BIT      6
 #define PAGE_SIZE_HUGE      (1ULL << 7) // Bit 7: 2MB/1GB page (or PAT at 4KB PTE level)
 #define PAGE_GLOBAL         (1ULL << 8) // Bit 8: Global translation (don't flush on CR3 switch)
 #define PAGE_NX             (1ULL << 63)// Bit 63: Not executable (PAE only)
@@ -129,10 +131,16 @@ static void x86WriteEntry(size_t table, size_t index, uint64_t value) {
     }
 }
 
-/* For the bits in the low 32 bits only. The CPU can set accessed and dirty at any time, so this has to be atomic. */
-static void x86ClearEntryBits(size_t table, size_t index, uint32_t bits) {
+/*
+ * Clears one of the bits in the low 32 bits of an entry, and says whether it was set. The CPU can set accessed and
+ * dirty at any time, so the reading and the clearing have to be one atomic step: if it was a read and then a clear,
+ * a bit that the CPU set in between would be cleared without ever having been seen.
+ */
+static bool x86TestAndClearEntryBit(size_t table, size_t index, unsigned bit) {
     volatile uint32_t* entry = x86EntryAddress(table, index);
-    asm volatile("lock andl %1, %0" : "+m"(*entry) : "r"(~bits) : "memory", "cc");
+    bool was_set;
+    asm volatile("lock btrl %2, %0" : "+m"(*entry), "=@ccc"(was_set) : "Ir"(bit) : "memory");
+    return was_set;
 }
 
 static size_t x86DirectoryArray(void) {
@@ -213,7 +221,12 @@ static uint64_t x86TranslateToEntry(struct virt_page* vp) {
     uint64_t flags = 0;
 
     flags |= (vp->present && !vp->busy) ? PAGE_PRESENT : 0;
-    flags |= vp->write ? PAGE_WRITE : 0;
+    /*
+     * A page that tracks whether it has been written (see 'track_dirty') is read only until it has been: the first
+     * write faults, and the fault handler sets 'dirty' and comes back through here. The CPU's dirty bit isn't used, as
+     * it can be set at any time by any CPU, and it can't be read and cleared as one step with what it is a copy of.
+     */
+    flags |= (vp->write && (!vp->track_dirty || vp->dirty)) ? PAGE_WRITE : 0;
     flags |= vp->user ? PAGE_USER : 0;
     flags |= (x86_pae_enabled && !vp->executable) ? PAGE_NX : 0;
 
@@ -240,15 +253,20 @@ void ArchReadVirtDirtyAndAccessed(struct virt_page* vp) {
 
     size_t table = x86PageTableOf(vp->virt);
     size_t index = x86PteIndex(vp->virt);
-    uint64_t entry = x86ReadEntry(table, index);
-    vp->dirty = !!(entry & PAGE_DIRTY);
-    vp->accessed = !!(entry & PAGE_ACCESSED);
 
     /*
-     * Clear them, so the next time they mean 'since now'. (It used to clear the bits of the first entry of the table,
-     * not of this entry.) The CPU will not set them again while it has a TLB entry that already says they are set.
+     * Take them, and clear them, so the next time they mean 'since now'. (It used to clear the bits of the first entry
+     * of the table, not of this entry.) The CPU will not set them again while it has a TLB entry that already says they
+     * are set, hence the invalidate.
+     *
+     * 'dirty' is added to and never dropped. For a page that tracks it (see 'track_dirty') it is the kernel's own, set by
+     * the write fault, and the CPU's bit can't say anything it doesn't know. For one that doesn't, this is only ever a
+     * write that got past a read only mapping (the kernel's own code as it is patched), and that has to stay seen.
      */
-    x86ClearEntryBits(table, index, PAGE_DIRTY | PAGE_ACCESSED);
+    if (x86TestAndClearEntryBit(table, index, PAGE_DIRTY_BIT)) {
+        vp->dirty = 1;
+    }
+    vp->accessed = x86TestAndClearEntryBit(table, index, PAGE_ACCESSED_BIT);
     x86Invalidate(vp->virt);
 }
 

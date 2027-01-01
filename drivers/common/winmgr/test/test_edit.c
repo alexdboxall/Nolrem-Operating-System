@@ -65,7 +65,7 @@ static void RoundTrip(struct window* win, const char* text, int expect_paragraph
 void RunEditControlTests(void) {
     failures = 0;
     struct window* top = Make(WmGetDesktop(), NULL, 470, 370, 300, 200);
-    struct window* win = top == NULL ? NULL : Make(top, "edit", 10, 10, 200, 100);
+    struct window* win = top == NULL ? NULL : Make(top, ".edit", 10, 10, 200, 100);
     CHECK(win != NULL);
     if (win == NULL) {
         return;

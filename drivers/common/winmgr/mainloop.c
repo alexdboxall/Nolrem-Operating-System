@@ -517,7 +517,7 @@ static pageable no_inline void WmCreateTestWindows(void) {
         .x = 175, .y = 175, .w = 450, .h = 150
     };
     struct rect w3pos = (struct rect) {
-        .x = 50, .y = 50, .w = 50, .h = 50
+        .x = 50, .y = 50, .w = 300, .h = 150
     };
 
     WmCreateWindowClass("ram", RamMonitorWindowProc, CS_NOVTRESIZE | CS_NOHZRESIZE);
@@ -527,7 +527,7 @@ static pageable no_inline void WmCreateTestWindows(void) {
         struct window* win2 = WmCreateWindow(test_app, WmGetDesktop(), NULL, w2pos, WS_DEFAULT_CLIP, true);
         WmSetManagedWindowText(win2, "Window 2", true);
         if (win2 != NULL) {
-            WmCreateWindow(test_app, win2, NULL, w3pos, WS_DEFAULT_CLIP, true);
+            WmCreateWindow(test_app, win2, ".edit", w3pos, WS_DEFAULT_CLIP, true);
         }
 
         struct window* win = WmCreateWindow(test_app, WmGetDesktop(), "ram", w1pos, WS_DEFAULT_CLIP, true);

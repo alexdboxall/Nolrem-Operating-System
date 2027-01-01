@@ -15,6 +15,7 @@ extern void RunUserFileTests(void);
 extern void RunFpuTests(void);
 extern void RunPhysTests(void);
 extern void RunHeapTests(void);
+extern void RunDirtyTests(void);
 
 extern void RunSfnTests(void);
 extern void RunPartscanTests(void);
@@ -46,6 +47,7 @@ test_export void RunTestSuite(void) {
     RunPhysTests();
     FaultInPageableKernel();
     RunHeapTests();
+    RunDirtyTests();
 
     /* Core kernel tests */
     RunTimerTests();

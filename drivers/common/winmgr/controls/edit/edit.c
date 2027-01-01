@@ -363,6 +363,8 @@ export pageable void EditPaint(struct window* win) {
     }
     /* WM_ERASEBKGND already happened (in WmBeginPaint). So we can focus on actually rendering. */
 
+    WmDrawBorder(dc, win->local_win_bound.w, win->local_win_bound.h);
+
     struct edit_data* ed = EditGetData(win);
     if (ed != NULL && ed->font != NULL && ed->lineheight > 0) {
         EditEnsureLayout(win, ed);

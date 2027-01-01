@@ -10,7 +10,7 @@
 
 #define EDIT_LAYOUT_FLAGS   (TEXTLINEOUT_UTF8 | TEXTLINEOUT_STOP_ON_NEWLINE)
 #define EDIT_INLINE_VISLINES    4
-#define EDIT_MARGIN_PX          2       /* between the text and the edge of the window */
+#define EDIT_MARGIN_PX          5       /* between the text and the edge of the window */
 
 struct visline_info {
     uint32_t start_index_rel_para;

@@ -41,7 +41,6 @@ static pageable no_inline bool WmUseGradientTitlebar(struct dc* dc) {
 static pageable no_inline void WmDefaultNonClientPaint(struct dc* dc, struct window* win) {
     bool has_border = WmDoesWindowShowBorder(win);
     int border_width = has_border ? BORDER_WIDTH : 0;
-    int shadow = has_border ? SHADOW_CUT_IN : 0;
 
     int width = win->local_client_bound.w;
 
@@ -76,48 +75,9 @@ static pageable no_inline void WmDefaultNonClientPaint(struct dc* dc, struct win
     
     KeDerefObject(blue);
 
-    CdPaintRectWithBrush(dc, 
-        0,
-        0,
-        win->local_win_bound.w - shadow,
-        border_width,
-        CdGetStockBrush(STOCK_BRUSH_SYSTEM)
-    );
-    CdPaintRectWithBrush(dc, 
-        0,
-        win->local_win_bound.h - border_width - shadow,
-        win->local_win_bound.w - shadow,
-        border_width,
-        CdGetStockBrush(STOCK_BRUSH_SYSTEM)
-    );
-    CdPaintRectWithBrush(dc, 
-        0,
-        win->local_win_bound.h - shadow,
-        win->local_win_bound.w,
-        border_width,
-        CdGetStockBrush(STOCK_BRUSH_BLACK)
-    );
-    CdPaintRectWithBrush(dc, 
-        0,
-        0,
-        border_width,
-        win->local_win_bound.h - shadow - border_width,
-        CdGetStockBrush(STOCK_BRUSH_SYSTEM)
-    );    
-    CdPaintRectWithBrush(dc, 
-        win->local_win_bound.w - shadow - border_width,
-        0,
-        border_width,
-        win->local_win_bound.h - shadow,
-        CdGetStockBrush(STOCK_BRUSH_SYSTEM)
-    );
-    CdPaintRectWithBrush(dc, 
-        win->local_win_bound.w - shadow,
-        0,
-        border_width,
-        win->local_win_bound.h,
-        CdGetStockBrush(STOCK_BRUSH_BLACK)
-    );
+    if (has_border) {
+        WmDrawBorder(dc, win->local_win_bound.w, win->local_win_bound.h);
+    }
 
     char titlebar_text[96];
     WmGetText(win, titlebar_text, sizeof(titlebar_text));

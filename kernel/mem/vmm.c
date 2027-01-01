@@ -277,6 +277,7 @@ static struct page_origin* KeMarkKernelPageDiscardable(size_t existing_virt, siz
     vp->accessed = 0;
     vp->busy = 0;
     vp->dirty = 0;
+    vp->track_dirty = 0;        /* it is never written (see 'write' above), and ArchPatchKernelCode() goes round the mapping */
     vp->present = 1;
     vp->fixed = false;
     vp->phys = existing_phys;
@@ -476,6 +477,12 @@ static struct virt_page* KeCreateVirtPageOnOrigin(struct vas* vas, size_t virt, 
     vp->dirty = 0;
     vp->present = 0;
     vp->fixed = fixed;
+    /*
+     * A writable page of a file is the one kind where it matters that the kernel knows it has been written (a dirty
+     * page can't be discarded: there is nowhere to put it). An anonymous page never is discarded, so the page table is
+     * left to let it be written straight away, and it doesn't cost a fault to make it dirty.
+     */
+    vp->track_dirty = vp->write && !fixed && po->is_file;
     vp->origin = po;            /* aliases vp->phys - set one or the other */
 
     KeLockVas(vas);
@@ -836,6 +843,16 @@ static void KeLeavePhysPageCriticalSection(struct phys_page* pp) {
     KeCallOnVirtualUsers(pp, KeLeaveCriticalVirt);
     KeReleaseSpinlock(&pp->lock);
 }
+
+#ifndef NDEBUG
+bool KeDebugIsFrameDirty(size_t phys) {
+    struct phys_page* pp = KeGetPhysPage(phys);
+    KeEnterPhysPageCriticalSection(pp);
+    bool dirty = pp->dirty;
+    KeLeavePhysPageCriticalSection(pp);
+    return dirty;
+}
+#endif
 
 indirect static void KeDiscardVirt(struct phys_page* pp, struct virt_page* vp) {
     /* Clear 'present' first: it is what says which arm of the union is live. */
@@ -1231,6 +1248,22 @@ retry:
         bool violation = ((fault_flags & PF_WRITE) && !vp->write)
                       || ((fault_flags & PF_USER)  && !vp->user)
                       || ((fault_flags & PF_FETCH) && !vp->executable);
+        if (!violation && (fault_flags & PF_WRITE) && vp->track_dirty && !vp->dirty) {
+            /*
+             * The first write to a page that is allowed to be written, but is read only in the page table until it has
+             * been (see 'track_dirty'). This is where it becomes dirty: say so, and let the write through. The frame
+             * learns it the next time it is looked at (KeEnterCriticalVirt()), and as that is under this lock, and a
+             * write that comes after it waits for the page to be back (the 'busy' case above), a write can't be missed.
+             *
+             * Nothing else has to be told (other CPUs included): the page only ever goes from read only to writable, so
+             * a stale entry on another CPU is one that faults, finds this has been done, and carries on. A page is never
+             * made read only again while it is here - it can't be clean again without being thrown away.
+             */
+            vp->dirty = 1;
+            KeSynchroniseVirt(vp);
+            KeUnlockVas(vas);
+            return;
+        }
         KeUnlockVas(vas);
         if (violation) {
             /* TODO: depending on the cause/type, this could instead send SIGSEGV*/

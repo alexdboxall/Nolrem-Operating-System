@@ -166,8 +166,8 @@ void KeUpdateDiscardableCount(struct phys_page* pp) {
 
 /*
  * Free memory plus every page that KeDiscardPage() could free. Not exact: the dirty flag in a
- * phys_page is only brought up to date by the VMM looking at the page (the hardware sets its own
- * dirty bit in the mapping), so a file page that was written to since then still counts here, though
+ * phys_page is only brought up to date by the VMM looking at the page (a write is noted in the
+ * mapping, see 'track_dirty'), so a file page that was written to since then still counts here, though
  * the discarder will find it dirty and leave it. Nothing else can make it too low.
  */
 export size_t KeGetFreeMemoryIfDiscarded(void) {

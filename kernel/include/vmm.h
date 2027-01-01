@@ -92,11 +92,26 @@ struct virt_page {
     uint8_t write    : 1;
     uint8_t user     : 1;
     uint8_t accessed : 1;
+    /*
+     * Written to through this mapping, as far as the kernel has seen. For a page with 'track_dirty' that is exact: the
+     * page table says read only until the first write (which faults, see KeHandlePageFault()), and this is what it
+     * sets. It is never cleared while the page is resident. For any other page it is what the CPU's own dirty bit said
+     * the last time it was looked at (see ArchReadVirtDirtyAndAccessed()).
+     */
     uint8_t dirty    : 1;
     uint8_t executable : 1;
     uint8_t fixed    : 1;
+    /*
+     * 'write' is what the mapping allows, but the page table only lets it be written once 'dirty' is set: a write to a
+     * clean page faults first, so it is the kernel that says the page is dirty, and not a bit that the CPU sets whenever
+     * it likes (and another CPU can set again after it has been read). Only for writable pages that come from a file, as
+     * they are the only ones where clean or dirty matters (see KeIsPageDiscardable()).
+     */
+    uint8_t track_dirty : 1;
     uint8_t busy;
 } __attribute__((packed));
+_Static_assert(sizeof(struct virt_page) == sizeof(struct obj_header) + sizeof(struct vas*) + 2 * sizeof(size_t) + 2,
+               "the flags of a virt_page must stay in one byte");
 
 /*
  * One per physical frame, 20 bytes (the table of them has to fit in the identity mapped part of memory, so every
@@ -129,7 +144,7 @@ struct phys_page {
     _Atomic uint16_t refs;                /* phys.c: references to the frame. 0 = free. Atomic, takes no lock. */
     struct spinlock lock;                 /* protects the VMM's fields */
     uint8_t exists : 1;                   /* phys.c: there's actually RAM here (set once at boot, never changes) */
-    uint8_t dirty  : 1;                   /* synced in critical section on eviction */
+    uint8_t dirty  : 1;                   /* collected from the mappings' 'dirty' in a critical section; never cleared while the frame is in use */
     uint8_t discardable_counted : 1;      /* whether this page is in the discardable count (see KeUpdateDiscardableCount) */
     /*
      * How many threads have this frame pinned to get an instruction through (see KeHandlePageFault()): while there
@@ -157,6 +172,12 @@ struct vas {
 #define VP_EXEC     4
 
 void KeInitVmm(void);
+
+/*
+ * Whether the frame at 'phys' is dirty, with what the mappings of it say gathered in first (the way the reclaimer sees
+ * it). It is only there in debug builds, for the tests.
+ */
+bool KeDebugIsFrameDirty(size_t phys);
 
 /* The lock on the page tables of an address space, for what looks at them (KeGetVirtualPageFromVirt()). */
 void KeLockVas(struct vas* vas);
